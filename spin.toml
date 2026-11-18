@@ -1,0 +1,5 @@
+[package]
+name = "spinbind"
+version = "0.1.0"
+# 動作確認用の C などを、spinbind に依存するプロジェクトのビルドに巻き込まない
+exclude = ["examples", "scripts"]

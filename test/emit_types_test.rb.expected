@@ -1,0 +1,6 @@
+Hoge.add /r/core.rb:3 (Integer, Integer) -> Integer
+Hoge.valid? /r/core/text.rb:7 (String) -> bool
+false
+true
+false
+true

@@ -1,0 +1,16 @@
+# spinbind: Spinel 製のコアから Rust / C# バインディングを生成する。
+# コア側の bin/spinbind.rb から `require "spinbind"; Spinbind.run(ARGV)` で使う。
+require "spinbind/util"
+require "spinbind/toml"
+require "spinbind/config"
+require "spinbind/toolchain"
+require "spinbind/ir"
+require "spinbind/contract"
+require "spinbind/rbs"
+require "spinbind/emit_types"
+require "spinbind/types"
+require "spinbind/names"
+require "spinbind/gen_shim"
+require "spinbind/platform/linux"
+require "spinbind/native"
+require "spinbind/cli"

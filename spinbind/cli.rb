@@ -1,0 +1,98 @@
+# コマンドライン入口。コア側の bin/spinbind.rb から Spinbind.run(ARGV) で呼ばれる。
+module Spinbind
+  USAGE = <<TXT
+usage: spin run spinbind [-- OPTIONS]
+
+  spin.toml の [spinbind] に従ってバインディングを生成する。
+
+options:
+  --dump-ir   解析結果（IR）を表示する
+  --no-build  解析だけ行い、ネイティブライブラリをビルドしない
+  -h, --help  このヘルプを表示する
+
+environment:
+  SPINEL_PATH      spinel の実行ファイル（またはそのディレクトリ）。無ければ PATH から探す
+  SPINEL_HDR_DIR   Spinel ランタイムの lib ディレクトリ。無ければ spinel の位置から探す
+  SPINBIND_VERBOSE 実行するコマンドを表示する
+TXT
+
+  def self.run(argv)
+    dump = false
+    build = true
+    argv.each do |a|
+      if a == "-h" || a == "--help"
+        puts USAGE
+        return
+      elsif a == "--dump-ir"
+        dump = true
+      elsif a == "--no-build"
+        build = false
+      else
+        raise Error, "未知のオプションです: #{a}"
+      end
+    end
+    root = Util.find_root(Dir.pwd)
+    raise Error, "spin.toml が見つかりません（コアのディレクトリで実行してください）" if root == ""
+    config = Config.load(root)
+    tc = Toolchain.detect
+    an = analyze(config, tc)
+    model = an.model
+    puts model.dump if dump
+    puts "spinbind: #{model.entries.length} 個のメソッドを解析しました（#{config.package}）"
+    return unless build
+    outs = Native.build(config, tc, model, an.info, an.core_c, Platform::Linux.new)
+    outs.each { |o| puts "spinbind: #{o}" }
+  rescue Error => e
+    $stderr.puts "spinbind: " + e.message
+    exit 1
+  end
+
+  # 解析結果: IR、ビルド材料、spinel が出力したライブラリ用 C のパス
+  class Analysis
+    attr_reader :model, :info, :core_c
+
+    def initialize(model, info, core_c)
+      @model = model
+      @info = info
+      @core_c = core_c
+    end
+  end
+
+  # spinel でライブラリ用の C と契約ヘッダを出力し、IR を作る
+  def self.analyze(config, tc)
+    entry = config.entry_path
+    raise Error, "入口ファイル #{entry} がありません（[spinbind] entry で指定できます）" unless File.exist?(entry)
+    dir = config.build_dir
+    Util.mkdir_p(dir)
+    init_func = "spb_init_" + config.lib_name
+    c_out = File.join(dir, config.lib_name + "_core.c")
+    h_out = File.join(dir, config.lib_name + "_core.h")
+    File.delete(h_out) if File.exist?(h_out)
+    # spin flags の出力は spin が組み立てた絶対パスなので、そのままコマンドラインに足す
+    flags = tc.spin_flags(config.root, dir)
+    # --print-build を付けると、C と契約ヘッダの出力に加えてビルド材料が標準出力に出る
+    info_out = File.join(dir, "build_info.txt")
+    cmd = Util.shq(tc.spinel) + " " + flags + " " + Util.shq(entry) +
+          " -c --print-build --no-line-map --force" +
+          " --ext-init " + init_func +
+          " --ext-entry " + Util.shq(config.entries.join(",")) +
+          " -o " + Util.shq(c_out)
+    raise Error, "spinel でのコンパイルに失敗しました" unless Util.run_filtered(cmd + " > " + Util.shq(info_out), dir)
+    info = BuildInfo.parse(File.read(info_out))
+    raise Error, "契約ヘッダ #{h_out} が出力されませんでした" unless File.exist?(h_out)
+    funcs = Contract.parse(File.read(h_out))
+
+    # 同じ入力で --emit-types を実行し、メソッドの定義場所と推論されたシグネチャを得る
+    # （-S と組み合わせても契約ヘッダは出ないので、C の出力とは別に実行する）
+    j_out = File.join(dir, config.lib_name + "_types.json")
+    File.delete(j_out) if File.exist?(j_out)
+    tcmd = Util.shq(tc.spinel) + " " + flags + " " + Util.shq(entry) +
+           " --emit-types --ext-init " + init_func +
+           " --ext-entry " + Util.shq(config.entries.join(",")) +
+           " -o " + Util.shq(j_out)
+    # C の出力で警告は表示済みなので、ここでは標準エラーごと捨てる
+    raise Error, "spinel --emit-types に失敗しました" unless Util.run(tcmd + " 2> /dev/null", true)
+    defs = EmitTypes.collect(File.read(j_out), config.entries, config.root)
+    Analysis.new(Types.build(config, funcs, defs, init_func), info, c_out)
+  end
+end

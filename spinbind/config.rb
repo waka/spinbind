@@ -1,0 +1,86 @@
+# spin.toml の [spinbind] セクションを読み、既定値を補って検証する。
+module Spinbind
+  class Config
+    TARGETS = ["rust", "csharp"]
+    # Rust の組み込みクレートと衝突する名前
+    RUST_RESERVED = ["core", "std", "alloc", "proc_macro", "test"]
+    KNOWN_KEYS = ["entry", "entries", "out", "targets", "lib"]
+
+    attr_reader :root, :package, :entry, :entries, :out_dir, :targets,
+                :lib_name, :rust_crate, :csharp_namespace
+
+    def self.load(root)
+      path = File.join(root, "spin.toml")
+      raise Error, "#{path} が見つかりません" unless File.exist?(path)
+      Config.new(root, Toml.parse(File.read(path)))
+    end
+
+    def initialize(root, toml)
+      @root = root
+      @package = toml.get("package", "name")
+      raise Error, "spin.toml に [package] name がありません" if @package == ""
+      unless toml.table?("spinbind")
+        raise Error, "spin.toml に [spinbind] セクションがありません（entries = [\"Mod.method\"] を書いてください）"
+      end
+      toml.keys("spinbind").each do |k|
+        raise Error, "[spinbind] の未知のキーです: #{k}" unless KNOWN_KEYS.include?(k)
+      end
+
+      @entry = str_or(toml.get("spinbind", "entry"), @package + ".rb")
+      @entries = toml.get_array("spinbind", "entries")
+      raise Error, "[spinbind] entries が空です（例: entries = [\"Hoge.add\"]）" if @entries.empty?
+      @entries.each { |e| check_entry(e) }
+
+      @out_dir = File.expand_path(str_or(toml.get("spinbind", "out"), "bindings"), root)
+      @targets = toml.has?("spinbind", "targets") ? toml.get_array("spinbind", "targets") : TARGETS.dup
+      @targets.each do |t|
+        raise Error, "[spinbind] targets の未知の値です: #{t}（rust / csharp）" unless TARGETS.include?(t)
+      end
+
+      @lib_name = str_or(toml.get("spinbind", "lib"), @package)
+      check_ident(@lib_name, "[spinbind] lib")
+
+      @rust_crate = str_or(toml.get("spinbind.rust", "crate"), @package)
+      check_ident(@rust_crate, "[spinbind.rust] crate")
+      if @targets.include?("rust") && RUST_RESERVED.include?(@rust_crate)
+        raise Error, "Rust のクレート名 `#{@rust_crate}` は組み込みクレートと衝突します。[spinbind.rust] crate で別の名前を指定してください"
+      end
+
+      @csharp_namespace = str_or(toml.get("spinbind.csharp", "namespace"), Util.pascal(@package))
+    end
+
+    # 入口ファイルの絶対パス
+    def entry_path
+      File.expand_path(@entry, @root)
+    end
+
+    # 中間生成物を置くディレクトリ（spin の build/ 配下なので spin clean で消える）
+    def build_dir
+      File.join(@root, "build", "spinbind")
+    end
+
+    private
+
+    def str_or(v, default)
+      v == "" ? default : v
+    end
+
+    def check_entry(e)
+      dot = e.index(".")
+      if dot.nil? || dot == 0 || dot == e.length - 1
+        raise Error, "[spinbind] entries の `#{e}` は `Module.method` の形で書いてください"
+      end
+      if e.include?("::")
+        raise Error, "[spinbind] entries の `#{e}`: ネストしたモジュールは spinel --ext-entry が未対応です。トップレベルのモジュールに置いてください"
+      end
+    end
+
+    def check_ident(name, what)
+      ok = name.length > 0 && !(name[0] >= "0" && name[0] <= "9")
+      name.each_char do |c|
+        ok = false unless (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c == "_"
+      end
+      raise Error, "#{what} `#{name}` には英数字と _ だけが使えます" unless ok
+    end
+  end
+end

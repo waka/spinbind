@@ -1,0 +1,27 @@
+[package]
+name = "hoge_core"
+version = "0.1.0"
+
+[dependencies]
+spinbind = { path = "../.." }
+
+[spinbind]
+entries = [
+  "Hoge.add",
+  "Hoge.greet",
+  "Hoge.find_index",
+  "Hoge.half",
+  "Hoge.positive?",
+  "Hoge.lengths",
+  "Hoge.sum",
+  "Hoge.word_count",
+  "Hoge.check",
+]
+out = "../bindings"
+targets = ["rust", "csharp"]
+
+[spinbind.rust]
+crate = "hoge_core"
+
+[spinbind.csharp]
+namespace = "Hoge.Core"

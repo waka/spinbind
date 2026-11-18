@@ -1,0 +1,71 @@
+# 共通ユーティリティ: エラー型、シェル引用、外部コマンド実行、PATH 探索。
+module Spinbind
+  # spinbind が利用者に向けて報告するエラー。CLI で捕まえてメッセージだけ表示する。
+  class Error < StandardError
+  end
+
+  module Util
+    # シェルに渡す文字列を単一引用符で囲む
+    def self.shq(s)
+      "'" + s.gsub("'", "'\\\\''") + "'"
+    end
+
+    # コマンドを実行し、成功したかを返す。quiet なら標準出力を捨てる（標準エラーは残す）
+    def self.run(cmd, quiet)
+      $stderr.puts "+ " + cmd if ENV["SPINBIND_VERBOSE"].to_s != ""
+      system(quiet ? cmd + " > /dev/null" : cmd)
+    end
+
+    # コマンドを実行し、成功したかを返す。標準エラーは進捗表示（"Wrote ..."）だけ
+    # 取り除いて表示する（警告やエラーは残す）。標準出力の扱いは cmd 側でリダイレクトする
+    def self.run_filtered(cmd, scratch)
+      tmp = File.join(scratch, "stderr.txt")
+      ok = run(cmd + " 2> " + shq(tmp), false)
+      if File.exist?(tmp)
+        File.read(tmp).split("\n").each do |line|
+          $stderr.puts line unless line.start_with?("Wrote ")
+        end
+        File.delete(tmp)
+      end
+      ok
+    end
+
+    # PATH 上の実行ファイルを探す。見つからなければ ""
+    def self.which(name)
+      ENV["PATH"].to_s.split(":", -1).each do |dir|
+        dir = "." if dir == ""
+        cand = File.join(dir, name)
+        return cand if File.file?(cand) && File.executable?(cand)
+      end
+      ""
+    end
+
+    # dir から上へたどって spin.toml のあるディレクトリを探す。見つからなければ ""
+    def self.find_root(dir)
+      d = File.expand_path(dir)
+      while true
+        return d if File.exist?(File.join(d, "spin.toml"))
+        up = File.expand_path("..", d)
+        return "" if up == d
+        d = up
+      end
+    end
+
+    # ディレクトリを親ごと作る
+    def self.mkdir_p(dir)
+      return if File.directory?(dir)
+      parent = File.dirname(dir)
+      mkdir_p(parent) if parent != dir
+      Dir.mkdir(dir) unless File.directory?(dir)
+    end
+
+    # snake_case / kebab-case を PascalCase にする
+    def self.pascal(name)
+      out = ""
+      name.split(/[_\-]/).each do |w|
+        out += w[0, 1].upcase + w[1, w.length - 1] if w.length > 0
+      end
+      out
+    end
+  end
+end

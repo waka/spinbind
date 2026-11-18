@@ -1,0 +1,20 @@
+Integer => int sp_int
+Integer? => int? sp_oint
+Float? => float? sp_ofloat
+bool => bool sp_bool
+String? => str? sp_String*
+void => void void
+Array[Integer] => int_array sp_IntArray*
+Array[ String ]? => str_array? sp_StrArray*
+Hash[String, Integer] => str_int_hash sp_StrIntHash*
+Hash[Integer,String] => int_str_hash sp_IntStrHash*
+Hash[String, Float] => unsupported
+Symbol => unsupported
+Array[Array[Integer]] => unsupported
+Integer | Hash[String, Integer] | String?
+Array[Integer]?
+error: x.rb:2: 省略可能引数・可変長引数・キーワード引数はエクスポートできません: ?Integer
+sp_Hoge_s_valid_p
+sp_Hoge_s_greet,sp_Hoge_s_nothing
+sp_String* sp_String*:lv_name
+0

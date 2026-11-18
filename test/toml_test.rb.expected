@@ -1,0 +1,11 @@
+hoge_core
+0.1.0
+Hoge.add,Hoge.greet
+../bin#dir
+a"b
+hoge_core
+array-table skipped
+true
+entries,esc,out
+missing ok
+error: spin.toml:2: 文字列が閉じていません

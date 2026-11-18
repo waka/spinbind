@@ -126,6 +126,8 @@ RS
 
 #![allow(clippy::too_many_arguments)]
 
+#[allow(unused_imports)]
+use std::borrow::Borrow;
 use std::fmt;
 
 /// Ruby 側で raise された例外
@@ -259,6 +261,7 @@ unsafe fn take_strings(l: ffi::SpbList) -> Result<Vec<String>> {
     raw.into_iter().map(utf8).collect()
 }
 RS
+      out += nullable_traits
       mods = []
       model.entries.each { |e| mods.push(e.mod) unless mods.include?(e.mod) }
       mods.each do |m|
@@ -268,6 +271,99 @@ RS
         out += "    #[allow(unused_imports)]\n    use std::borrow::Borrow;\n"
         model.entries.select { |e| e.mod == m }.each { |e| out += wrapper(lib, e) }
         out += "}\n"
+      end
+      out
+    end
+
+    # nil 許容の String 配列 / Hash 引数の型。`Option<&dyn トレイト>` にすることで、
+    # ジェネリクスなしで `None` を渡せる（`Some(&map)` は各コレクションから自動で変換される）
+    MAP_TRAITS = [
+      ["StrIntMap", "&str", "i64", "Hash[String, Integer]"],
+      ["StrStrMap", "&str", "&str", "Hash[String, String]"],
+      ["IntIntMap", "i64", "i64", "Hash[Integer, Integer]"],
+      ["IntStrMap", "i64", "&str", "Hash[Integer, String]"]
+    ]
+
+    def self.map_trait(kind)
+      { "str_int_hash" => "StrIntMap", "str_str_hash" => "StrStrMap",
+        "int_int_hash" => "IntIntMap", "int_str_hash" => "IntStrMap" }[kind]
+    end
+
+    def self.nullable_traits
+      out = <<RS
+
+// ---- nil 許容の引数に渡せるコレクション ----
+
+/// nil 許容の `Array[String]` 引数に渡せる型（`Vec<S>`、`[S; N]`、`&[S]`。`S: AsRef<str>`）
+pub trait StrList {
+    /// 要素を順に渡す
+    fn each_str(&self, f: &mut dyn FnMut(&str));
+}
+
+impl<S: AsRef<str>> StrList for Vec<S> {
+    fn each_str(&self, f: &mut dyn FnMut(&str)) {
+        for s in self {
+            f(s.as_ref())
+        }
+    }
+}
+
+impl<S: AsRef<str>, const N: usize> StrList for [S; N] {
+    fn each_str(&self, f: &mut dyn FnMut(&str)) {
+        for s in self {
+            f(s.as_ref())
+        }
+    }
+}
+
+impl<S: AsRef<str>> StrList for &[S] {
+    fn each_str(&self, f: &mut dyn FnMut(&str)) {
+        for s in self.iter() {
+            f(s.as_ref())
+        }
+    }
+}
+RS
+      MAP_TRAITS.each do |name, kt, vt, rbs|
+        kb = kt == "&str" ? "K: AsRef<str>" : "K: Borrow<i64>"
+        vb = vt == "&str" ? "V: AsRef<str>" : "V: Borrow<i64>"
+        ke = kt == "&str" ? "k.as_ref()" : "*Borrow::<i64>::borrow(k)"
+        ve = vt == "&str" ? "v.as_ref()" : "*Borrow::<i64>::borrow(v)"
+        body = "        for (k, v) in self {\n            f(#{ke}, #{ve})\n        }\n"
+        sbody = "        for (k, v) in self.iter() {\n            f(#{ke}, #{ve})\n        }\n"
+        out += <<RS
+
+/// nil 許容の `#{rbs}` 引数に渡せる型（`HashMap`、`BTreeMap`、`Vec<(K, V)>`、`[(K, V); N]`、`&[(K, V)]`）
+pub trait #{name} {
+    /// キーと値の組を順に渡す
+    fn each_pair(&self, f: &mut dyn FnMut(#{kt}, #{vt}));
+}
+
+impl<#{kb}, #{vb}, H> #{name} for std::collections::HashMap<K, V, H> {
+    fn each_pair(&self, f: &mut dyn FnMut(#{kt}, #{vt})) {
+#{body}    }
+}
+
+impl<#{kb}, #{vb}> #{name} for std::collections::BTreeMap<K, V> {
+    fn each_pair(&self, f: &mut dyn FnMut(#{kt}, #{vt})) {
+#{body}    }
+}
+
+impl<#{kb}, #{vb}> #{name} for Vec<(K, V)> {
+    fn each_pair(&self, f: &mut dyn FnMut(#{kt}, #{vt})) {
+#{body}    }
+}
+
+impl<#{kb}, #{vb}, const N: usize> #{name} for [(K, V); N] {
+    fn each_pair(&self, f: &mut dyn FnMut(#{kt}, #{vt})) {
+#{body}    }
+}
+
+impl<#{kb}, #{vb}> #{name} for &[(K, V)] {
+    fn each_pair(&self, f: &mut dyn FnMut(#{kt}, #{vt})) {
+#{sbody}    }
+}
+RS
       end
       out
     end
@@ -307,56 +403,23 @@ RS
             args.push("#{n}.as_ptr()", "#{n}.len()")
           end
         when "str_array"
-          g = "S#{i}"
-          generics.push("#{g}: AsRef<str>")
-          src = n
           if t.nullable
-            sig_params.push("#{n}: Option<&[#{g}]>")
-            src = "#{v}_src"
-            pre += "    let #{src}: &[#{g}] = #{n}.unwrap_or(&[]);\n"
+            sig_params.push("#{n}: Option<&dyn super::StrList>")
+            pre += "    let mut #{v}_ptrs: Vec<*const u8> = Vec::new();\n"
+            pre += "    let mut #{v}_lens: Vec<usize> = Vec::new();\n"
+            pre += "    if let Some(l) = #{n} {\n"
+            pre += "        l.each_str(&mut |s| {\n            #{v}_ptrs.push(s.as_ptr());\n            #{v}_lens.push(s.len());\n        });\n    }\n"
+            args.push("#{v}_ptrs.as_ptr()", "#{v}_lens.as_ptr()", "#{v}_ptrs.len()", "#{n}.is_none() as u8")
           else
+            g = "S#{i}"
+            generics.push("#{g}: AsRef<str>")
             sig_params.push("#{n}: &[#{g}]")
+            pre += "    let #{v}_ptrs: Vec<*const u8> = #{n}.iter().map(|s| s.as_ref().as_ptr()).collect();\n"
+            pre += "    let #{v}_lens: Vec<usize> = #{n}.iter().map(|s| s.as_ref().len()).collect();\n"
+            args.push("#{v}_ptrs.as_ptr()", "#{v}_lens.as_ptr()", "#{n}.len()")
           end
-          pre += "    let #{v}_ptrs: Vec<*const u8> = #{src}.iter().map(|s| s.as_ref().as_ptr()).collect();\n"
-          pre += "    let #{v}_lens: Vec<usize> = #{src}.iter().map(|s| s.as_ref().len()).collect();\n"
-          args.push("#{v}_ptrs.as_ptr()", "#{v}_lens.as_ptr()", "#{src}.len()")
-          args.push("#{n}.is_none() as u8") if t.nullable
         else
-          kstr = t.kind.start_with?("str_")
-          vstr = t.kind.end_with?("_str_hash")
-          kg = "K#{i}"
-          vg = "V#{i}"
-          ig = "I#{i}"
-          generics.push(kstr ? "#{kg}: AsRef<str>" : "#{kg}: std::borrow::Borrow<i64>")
-          generics.push(vstr ? "#{vg}: AsRef<str>" : "#{vg}: std::borrow::Borrow<i64>")
-          generics.push("#{ig}: IntoIterator<Item = (#{kg}, #{vg})>")
-          if t.nullable
-            sig_params.push("#{n}: Option<#{ig}>")
-            pre += "    let #{v}_pairs: Vec<(#{kg}, #{vg})> = match #{n} { Some(it) => it.into_iter().collect(), None => Vec::new() };\n"
-          else
-            sig_params.push("#{n}: #{ig}")
-            pre += "    let #{v}_pairs: Vec<(#{kg}, #{vg})> = #{n}.into_iter().collect();\n"
-          end
-          if kstr
-            pre += "    let #{v}_kp: Vec<*const u8> = #{v}_pairs.iter().map(|(k, _)| k.as_ref().as_ptr()).collect();\n"
-            pre += "    let #{v}_kl: Vec<usize> = #{v}_pairs.iter().map(|(k, _)| k.as_ref().len()).collect();\n"
-            args.push("#{v}_kp.as_ptr()", "#{v}_kl.as_ptr()")
-          else
-            pre += "    let #{v}_k: Vec<i64> = #{v}_pairs.iter().map(|(k, _)| *k.borrow()).collect();\n"
-            args.push("#{v}_k.as_ptr()")
-          end
-          if vstr
-            pre += "    let #{v}_vp: Vec<*const u8> = #{v}_pairs.iter().map(|(_, v)| v.as_ref().as_ptr()).collect();\n"
-            pre += "    let #{v}_vl: Vec<usize> = #{v}_pairs.iter().map(|(_, v)| v.as_ref().len()).collect();\n"
-            args.push("#{v}_vp.as_ptr()", "#{v}_vl.as_ptr()")
-          else
-            pre += "    let #{v}_v: Vec<i64> = #{v}_pairs.iter().map(|(_, v)| *v.borrow()).collect();\n"
-            args.push("#{v}_v.as_ptr()")
-          end
-          args.push("#{v}_pairs.len()")
-          args.push("#{v}_isnil as u8") if t.nullable
-          pre = pre.sub("    let #{v}_pairs: Vec<(#{kg}, #{vg})> = match #{n}",
-                        "    let #{v}_isnil = #{n}.is_none();\n    let #{v}_pairs: Vec<(#{kg}, #{vg})> = match #{n}") if t.nullable
+          pre += hash_param(t, n, v, i, generics, sig_params, args)
         end
       end
 
@@ -374,6 +437,59 @@ RS
       body += "    }\n"
       "\n" + doc + "    pub fn #{fn_name(e.meth)}#{gen}(#{sig_params.join(", ")}) -> Result<#{ret_ty}> {\n" +
         body.split("\n").map { |l| l == "" ? l : "    " + l }.join("\n") + "\n    }\n"
+    end
+
+    # Hash 引数: 前処理のコードを返し、generics / sig_params / args に追記する
+    #   nil 許容:   Option<&dyn XxxMap>（None に型注釈が要らない）
+    #   nil 非許容: impl IntoIterator<Item = (K, V)>（HashMap も Vec<(K, V)> もそのまま渡せる）
+    def self.hash_param(t, n, v, i, generics, sig_params, args)
+      kstr = t.kind.start_with?("str_")
+      vstr = t.kind.end_with?("_str_hash")
+      pre = ""
+      if t.nullable
+        sig_params.push("#{n}: Option<&dyn super::#{map_trait(t.kind)}>")
+        decls = kstr ? ["#{v}_kp: Vec<*const u8>", "#{v}_kl: Vec<usize>"] : ["#{v}_k: Vec<i64>"]
+        decls += vstr ? ["#{v}_vp: Vec<*const u8>", "#{v}_vl: Vec<usize>"] : ["#{v}_v: Vec<i64>"]
+        decls.each { |d| pre += "    let mut #{d} = Vec::new();\n" }
+        pushes = kstr ? ["#{v}_kp.push(pk.as_ptr());", "#{v}_kl.push(pk.len());"] : ["#{v}_k.push(pk);"]
+        pushes += vstr ? ["#{v}_vp.push(pv.as_ptr());", "#{v}_vl.push(pv.len());"] : ["#{v}_v.push(pv);"]
+        pre += "    if let Some(m) = #{n} {\n        m.each_pair(&mut |pk, pv| {\n"
+        pushes.each { |ps| pre += "            #{ps}\n" }
+        pre += "        });\n    }\n"
+        args.push(kstr ? "#{v}_kp.as_ptr()" : "#{v}_k.as_ptr()")
+        args.push("#{v}_kl.as_ptr()") if kstr
+        args.push(vstr ? "#{v}_vp.as_ptr()" : "#{v}_v.as_ptr()")
+        args.push("#{v}_vl.as_ptr()") if vstr
+        args.push(kstr ? "#{v}_kp.len()" : "#{v}_k.len()")
+        args.push("#{n}.is_none() as u8")
+        return pre
+      end
+      kg = "K#{i}"
+      vg = "V#{i}"
+      ig = "I#{i}"
+      generics.push(kstr ? "#{kg}: AsRef<str>" : "#{kg}: std::borrow::Borrow<i64>")
+      generics.push(vstr ? "#{vg}: AsRef<str>" : "#{vg}: std::borrow::Borrow<i64>")
+      generics.push("#{ig}: IntoIterator<Item = (#{kg}, #{vg})>")
+      sig_params.push("#{n}: #{ig}")
+      pre += "    let #{v}_pairs: Vec<(#{kg}, #{vg})> = #{n}.into_iter().collect();\n"
+      if kstr
+        pre += "    let #{v}_kp: Vec<*const u8> = #{v}_pairs.iter().map(|(k, _)| k.as_ref().as_ptr()).collect();\n"
+        pre += "    let #{v}_kl: Vec<usize> = #{v}_pairs.iter().map(|(k, _)| k.as_ref().len()).collect();\n"
+        args.push("#{v}_kp.as_ptr()", "#{v}_kl.as_ptr()")
+      else
+        pre += "    let #{v}_k: Vec<i64> = #{v}_pairs.iter().map(|(k, _)| *k.borrow()).collect();\n"
+        args.push("#{v}_k.as_ptr()")
+      end
+      if vstr
+        pre += "    let #{v}_vp: Vec<*const u8> = #{v}_pairs.iter().map(|(_, v)| v.as_ref().as_ptr()).collect();\n"
+        pre += "    let #{v}_vl: Vec<usize> = #{v}_pairs.iter().map(|(_, v)| v.as_ref().len()).collect();\n"
+        args.push("#{v}_vp.as_ptr()", "#{v}_vl.as_ptr()")
+      else
+        pre += "    let #{v}_v: Vec<i64> = #{v}_pairs.iter().map(|(_, v)| *v.borrow()).collect();\n"
+        args.push("#{v}_v.as_ptr()")
+      end
+      args.push("#{v}_pairs.len()")
+      pre
     end
 
     # 戻り値の型、出力変数の宣言、FFI に渡す出力引数、変換コード

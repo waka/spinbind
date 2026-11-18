@@ -6,6 +6,8 @@
 
 #![allow(clippy::too_many_arguments)]
 
+#[allow(unused_imports)]
+use std::borrow::Borrow;
 use std::fmt;
 
 /// Ruby 側で raise された例外
@@ -140,6 +142,222 @@ unsafe fn take_strings(l: ffi::SpbList) -> Result<Vec<String>> {
     }
     ffi::spb_hoge_core_free(l.ptr);
     raw.into_iter().map(utf8).collect()
+}
+
+// ---- nil 許容の引数に渡せるコレクション ----
+
+/// nil 許容の `Array[String]` 引数に渡せる型（`Vec<S>`、`[S; N]`、`&[S]`。`S: AsRef<str>`）
+pub trait StrList {
+    /// 要素を順に渡す
+    fn each_str(&self, f: &mut dyn FnMut(&str));
+}
+
+impl<S: AsRef<str>> StrList for Vec<S> {
+    fn each_str(&self, f: &mut dyn FnMut(&str)) {
+        for s in self {
+            f(s.as_ref())
+        }
+    }
+}
+
+impl<S: AsRef<str>, const N: usize> StrList for [S; N] {
+    fn each_str(&self, f: &mut dyn FnMut(&str)) {
+        for s in self {
+            f(s.as_ref())
+        }
+    }
+}
+
+impl<S: AsRef<str>> StrList for &[S] {
+    fn each_str(&self, f: &mut dyn FnMut(&str)) {
+        for s in self.iter() {
+            f(s.as_ref())
+        }
+    }
+}
+
+/// nil 許容の `Hash[String, Integer]` 引数に渡せる型（`HashMap`、`BTreeMap`、`Vec<(K, V)>`、`[(K, V); N]`、`&[(K, V)]`）
+pub trait StrIntMap {
+    /// キーと値の組を順に渡す
+    fn each_pair(&self, f: &mut dyn FnMut(&str, i64));
+}
+
+impl<K: AsRef<str>, V: Borrow<i64>, H> StrIntMap for std::collections::HashMap<K, V, H> {
+    fn each_pair(&self, f: &mut dyn FnMut(&str, i64)) {
+        for (k, v) in self {
+            f(k.as_ref(), *Borrow::<i64>::borrow(v))
+        }
+    }
+}
+
+impl<K: AsRef<str>, V: Borrow<i64>> StrIntMap for std::collections::BTreeMap<K, V> {
+    fn each_pair(&self, f: &mut dyn FnMut(&str, i64)) {
+        for (k, v) in self {
+            f(k.as_ref(), *Borrow::<i64>::borrow(v))
+        }
+    }
+}
+
+impl<K: AsRef<str>, V: Borrow<i64>> StrIntMap for Vec<(K, V)> {
+    fn each_pair(&self, f: &mut dyn FnMut(&str, i64)) {
+        for (k, v) in self {
+            f(k.as_ref(), *Borrow::<i64>::borrow(v))
+        }
+    }
+}
+
+impl<K: AsRef<str>, V: Borrow<i64>, const N: usize> StrIntMap for [(K, V); N] {
+    fn each_pair(&self, f: &mut dyn FnMut(&str, i64)) {
+        for (k, v) in self {
+            f(k.as_ref(), *Borrow::<i64>::borrow(v))
+        }
+    }
+}
+
+impl<K: AsRef<str>, V: Borrow<i64>> StrIntMap for &[(K, V)] {
+    fn each_pair(&self, f: &mut dyn FnMut(&str, i64)) {
+        for (k, v) in self.iter() {
+            f(k.as_ref(), *Borrow::<i64>::borrow(v))
+        }
+    }
+}
+
+/// nil 許容の `Hash[String, String]` 引数に渡せる型（`HashMap`、`BTreeMap`、`Vec<(K, V)>`、`[(K, V); N]`、`&[(K, V)]`）
+pub trait StrStrMap {
+    /// キーと値の組を順に渡す
+    fn each_pair(&self, f: &mut dyn FnMut(&str, &str));
+}
+
+impl<K: AsRef<str>, V: AsRef<str>, H> StrStrMap for std::collections::HashMap<K, V, H> {
+    fn each_pair(&self, f: &mut dyn FnMut(&str, &str)) {
+        for (k, v) in self {
+            f(k.as_ref(), v.as_ref())
+        }
+    }
+}
+
+impl<K: AsRef<str>, V: AsRef<str>> StrStrMap for std::collections::BTreeMap<K, V> {
+    fn each_pair(&self, f: &mut dyn FnMut(&str, &str)) {
+        for (k, v) in self {
+            f(k.as_ref(), v.as_ref())
+        }
+    }
+}
+
+impl<K: AsRef<str>, V: AsRef<str>> StrStrMap for Vec<(K, V)> {
+    fn each_pair(&self, f: &mut dyn FnMut(&str, &str)) {
+        for (k, v) in self {
+            f(k.as_ref(), v.as_ref())
+        }
+    }
+}
+
+impl<K: AsRef<str>, V: AsRef<str>, const N: usize> StrStrMap for [(K, V); N] {
+    fn each_pair(&self, f: &mut dyn FnMut(&str, &str)) {
+        for (k, v) in self {
+            f(k.as_ref(), v.as_ref())
+        }
+    }
+}
+
+impl<K: AsRef<str>, V: AsRef<str>> StrStrMap for &[(K, V)] {
+    fn each_pair(&self, f: &mut dyn FnMut(&str, &str)) {
+        for (k, v) in self.iter() {
+            f(k.as_ref(), v.as_ref())
+        }
+    }
+}
+
+/// nil 許容の `Hash[Integer, Integer]` 引数に渡せる型（`HashMap`、`BTreeMap`、`Vec<(K, V)>`、`[(K, V); N]`、`&[(K, V)]`）
+pub trait IntIntMap {
+    /// キーと値の組を順に渡す
+    fn each_pair(&self, f: &mut dyn FnMut(i64, i64));
+}
+
+impl<K: Borrow<i64>, V: Borrow<i64>, H> IntIntMap for std::collections::HashMap<K, V, H> {
+    fn each_pair(&self, f: &mut dyn FnMut(i64, i64)) {
+        for (k, v) in self {
+            f(*Borrow::<i64>::borrow(k), *Borrow::<i64>::borrow(v))
+        }
+    }
+}
+
+impl<K: Borrow<i64>, V: Borrow<i64>> IntIntMap for std::collections::BTreeMap<K, V> {
+    fn each_pair(&self, f: &mut dyn FnMut(i64, i64)) {
+        for (k, v) in self {
+            f(*Borrow::<i64>::borrow(k), *Borrow::<i64>::borrow(v))
+        }
+    }
+}
+
+impl<K: Borrow<i64>, V: Borrow<i64>> IntIntMap for Vec<(K, V)> {
+    fn each_pair(&self, f: &mut dyn FnMut(i64, i64)) {
+        for (k, v) in self {
+            f(*Borrow::<i64>::borrow(k), *Borrow::<i64>::borrow(v))
+        }
+    }
+}
+
+impl<K: Borrow<i64>, V: Borrow<i64>, const N: usize> IntIntMap for [(K, V); N] {
+    fn each_pair(&self, f: &mut dyn FnMut(i64, i64)) {
+        for (k, v) in self {
+            f(*Borrow::<i64>::borrow(k), *Borrow::<i64>::borrow(v))
+        }
+    }
+}
+
+impl<K: Borrow<i64>, V: Borrow<i64>> IntIntMap for &[(K, V)] {
+    fn each_pair(&self, f: &mut dyn FnMut(i64, i64)) {
+        for (k, v) in self.iter() {
+            f(*Borrow::<i64>::borrow(k), *Borrow::<i64>::borrow(v))
+        }
+    }
+}
+
+/// nil 許容の `Hash[Integer, String]` 引数に渡せる型（`HashMap`、`BTreeMap`、`Vec<(K, V)>`、`[(K, V); N]`、`&[(K, V)]`）
+pub trait IntStrMap {
+    /// キーと値の組を順に渡す
+    fn each_pair(&self, f: &mut dyn FnMut(i64, &str));
+}
+
+impl<K: Borrow<i64>, V: AsRef<str>, H> IntStrMap for std::collections::HashMap<K, V, H> {
+    fn each_pair(&self, f: &mut dyn FnMut(i64, &str)) {
+        for (k, v) in self {
+            f(*Borrow::<i64>::borrow(k), v.as_ref())
+        }
+    }
+}
+
+impl<K: Borrow<i64>, V: AsRef<str>> IntStrMap for std::collections::BTreeMap<K, V> {
+    fn each_pair(&self, f: &mut dyn FnMut(i64, &str)) {
+        for (k, v) in self {
+            f(*Borrow::<i64>::borrow(k), v.as_ref())
+        }
+    }
+}
+
+impl<K: Borrow<i64>, V: AsRef<str>> IntStrMap for Vec<(K, V)> {
+    fn each_pair(&self, f: &mut dyn FnMut(i64, &str)) {
+        for (k, v) in self {
+            f(*Borrow::<i64>::borrow(k), v.as_ref())
+        }
+    }
+}
+
+impl<K: Borrow<i64>, V: AsRef<str>, const N: usize> IntStrMap for [(K, V); N] {
+    fn each_pair(&self, f: &mut dyn FnMut(i64, &str)) {
+        for (k, v) in self {
+            f(*Borrow::<i64>::borrow(k), v.as_ref())
+        }
+    }
+}
+
+impl<K: Borrow<i64>, V: AsRef<str>> IntStrMap for &[(K, V)] {
+    fn each_pair(&self, f: &mut dyn FnMut(i64, &str)) {
+        for (k, v) in self.iter() {
+            f(*Borrow::<i64>::borrow(k), v.as_ref())
+        }
+    }
 }
 
 /// Ruby の `Hoge` モジュール

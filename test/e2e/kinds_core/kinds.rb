@@ -48,6 +48,9 @@ module Kinds
   #: (Hash[String, Integer]?) -> Integer
   def self.hsum_opt(h) = h.nil? ? -1 : hsum(h)
 
+  #: (Array[String]?) -> Integer
+  def self.count_strs(a) = a.nil? ? -1 : a.length
+
   #: (Float?) -> Float
   def self.or_zero(x) = x.nil? ? 0.0 : x
 

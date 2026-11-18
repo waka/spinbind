@@ -23,7 +23,22 @@ fn main() {
     println!("swap: {:?}", sorted(k::swap([("k1", "v1"), ("k2", "v2")]).unwrap()));
     println!("squares: {:?}", sorted(k::squares([(1, 3), (2, -4)]).unwrap()));
     println!("tag: {:?}", sorted(k::tag(vec![(1, "a".to_string()), (2, "b".to_string())]).unwrap()));
-    println!("hsum_opt: {} {}", k::hsum_opt(Some([("a", 1), ("b", 2)])).unwrap(), k::hsum_opt(None::<Vec<(&str, i64)>>).unwrap());
+    // nil 許容の Hash / String 配列は Option<&dyn ...>。None に型注釈は要らない
+    let bt: std::collections::BTreeMap<&str, i64> = [("p", 4)].into_iter().collect();
+    println!(
+        "hsum_opt: {} {} {} {}",
+        k::hsum_opt(Some(&[("a", 1), ("b", 2)])).unwrap(),
+        k::hsum_opt(Some(&h)).unwrap(),
+        k::hsum_opt(Some(&bt)).unwrap(),
+        k::hsum_opt(None).unwrap()
+    );
+    let owned = vec!["x".to_string(), "y".to_string()];
+    println!(
+        "count_strs: {} {} {}",
+        k::count_strs(Some(&["a", "b", "c"])).unwrap(),
+        k::count_strs(Some(&owned)).unwrap(),
+        k::count_strs(None).unwrap()
+    );
     println!("or_zero: {} {}", k::or_zero(Some(2.5)).unwrap(), k::or_zero(None).unwrap());
 
     println!("bumped(before): {:?}", k::bumped().unwrap());

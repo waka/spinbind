@@ -157,7 +157,9 @@ spin 自体は `[spinbind]` セクションを読まずに無視するので、`
 | `Hash[Integer, Integer]` | 同上 | `HashMap<i64, i64>` | 同上 | `Dictionary<long, long>` |
 | `Hash[Integer, String]` | 同上 | `HashMap<i64, String>` | 同上 | `Dictionary<long, string>` |
 | `void`（戻り値のみ） | — | `()` | — | `void` |
-| `T?`（`bool` 以外） | `Option<T>` | `Option<T>` | `T?` | `T?` |
+| `T?`（`bool` 以外） | `Option<T>`（※） | `Option<T>` | `T?` | `T?` |
+
+※ Rust で nil 許容の `Array[String]` と Hash の引数は、`Option<&dyn StrList>` や `Option<&dyn StrIntMap>` などになります。`None` は型注釈なしで渡せ、`Some(&...)` には `Vec`、配列、スライス、`HashMap`、`BTreeMap` などをそのまま渡せます。
 
 - 値はすべて境界でコピーされます。ホスト側が Spinel のオブジェクトを保持することはありません。
 - String は UTF-8 として受け渡します。Ruby から UTF-8 として不正なバイト列が返った場合は、`EncodingError` になります。
@@ -227,7 +229,14 @@ fn main() -> Result<(), hoge_core::Error> {
 - メソッド名は `foo?` が `is_foo`、`foo!` が `foo_bang` になります。Rust の予約語は `r#` を付けます。
 - 戻り値は `hoge_core::Result<T>`（`Error { class, message }`）です。
 - Linux では静的ライブラリをリンクするので、実行時に `.so` は要りません。ネイティブライブラリの場所は、環境変数 `SPINBIND_<LIB>_NATIVE_DIR`（`<rid>` のディレクトリそのもの）で上書きできます。
-- nil 許容の Hash 引数に `None` を渡すときは、型注釈が要ります（`None::<Vec<(&str, i64)>>`）。
+- nil 許容の String 配列や Hash の引数は、`Option<&dyn ...>` で受け取ります。
+  ```rust
+  // test/e2e/kinds_core の例
+  kinds::hsum_opt(None)?;                     // 型注釈は不要
+  kinds::hsum_opt(Some(&map))?;               // HashMap / BTreeMap
+  kinds::hsum_opt(Some(&[("a", 1), ("b", 2)]))?;
+  kinds::count_strs(Some(&vec_of_strings))?;  // Vec<String> / [&str; N] / &[S]
+  ```
 
 ### C#
 

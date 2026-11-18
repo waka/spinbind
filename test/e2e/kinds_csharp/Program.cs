@@ -24,6 +24,7 @@ Console.WriteLine($"swap: {Show(Kinds.Swap(new Dictionary<string, string> { ["k1
 Console.WriteLine($"squares: {Show(Kinds.Squares(new Dictionary<long, long> { [1] = 3, [2] = -4 }))}");
 Console.WriteLine($"tag: {Show(Kinds.Tag(new Dictionary<long, string> { [1] = "a", [2] = "b" }))}");
 Console.WriteLine($"hsum_opt: {Kinds.HsumOpt(new Dictionary<string, long> { ["a"] = 1, ["b"] = 2 })} {Kinds.HsumOpt(null)}");
+Console.WriteLine($"count_strs: {Kinds.CountStrs(new[] { "a", "b", "c" })} {Kinds.CountStrs(new List<string> { "x", "y" })} {Kinds.CountStrs(null)}");
 Console.WriteLine($"or_zero: {Kinds.OrZero(2.5)} {Kinds.OrZero(null)}");
 Console.WriteLine($"bumped(before): {Show(Kinds.Bumped())}");
 Kinds.Bump();

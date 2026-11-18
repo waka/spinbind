@@ -1,8 +1,8 @@
-# ネイティブライブラリ（共有 / 静的）をビルドする。
+# ネイティブライブラリをビルドする。
 #
 # コンパイルに必要なフラグは `spinel --print-build -c` が出す材料（cflag / include /
-# define / link / runtime / lib）をそのまま使い、ランタイムと同梱パッケージの
-# オブジェクトだけ位置独立（PIC）版に差し替える。
+# define / link / runtime / lib）を基にし、プラットフォームごとの差（PIC 版ランタイム、
+# Windows 用ランタイムとフラグ）は Platform::* が埋める。
 module Spinbind
   class BuildInfo
     attr_reader :cflags, :includes, :defines, :links, :runtime, :libs
@@ -39,6 +39,8 @@ module Spinbind
   end
 
   module Native
+    PLATFORMS = ["linux", "windows"]
+
     # 非 PIC のアーカイブ / オブジェクトのパスを PIC 版に変える（foo.a -> foo_pic.a）
     def self.pic_path(path)
       dot = path.rindex(".")
@@ -46,60 +48,44 @@ module Spinbind
       path[0, dot] + "_pic" + path[dot, path.length - dot]
     end
 
-    def self.build(config, tc, model, info, core_c, platform)
+    def self.platform(name, tc, scratch)
+      return Platform::Linux.new(scratch) if name == "linux"
+      return Platform::Windows.new(tc, scratch) if name == "windows"
+      raise Error, "[spinbind] platforms の未知の値です: #{name}（#{PLATFORMS.join(" / ")}）"
+    end
+
+    # 公開ヘッダを書き、各プラットフォームのライブラリを作る。作ったファイルのパスを返す
+    def self.build(config, tc, model, info, core_c)
       if info.defines.include?("-DSP_THREADS")
         raise Error, "スレッドを使うコアにはまだ対応していません（Thread / Mutex などを使わない形にしてください）"
       end
-      raise Error, "spinel のビルド情報にランタイムがありません" if info.runtime == ""
-      runtime = pic_path(info.runtime)
-      unless File.exist?(runtime)
-        raise Error, "#{runtime} がありません。Spinel のソースで `make runtime-pic` を実行してください"
-      end
-      links = info.links.map do |l|
-        pl = pic_path(l)
-        unless File.exist?(pl)
-          raise Error, "#{l} の位置独立版 #{pl} がありません（Spinel 同梱パッケージなら `make runtime-pic` で作られます。spin パッケージが同梱する C にはまだ対応していません）"
-        end
-        pl
-      end
-
-      cc = ENV["CC"].to_s == "" ? "cc" : ENV["CC"].to_s
-      scratch = config.build_dir
+      lib = config.lib_name
       native_dir = File.join(config.out_dir, "native")
       Util.mkdir_p(native_dir)
-      lib = config.lib_name
+      header = File.join(native_dir, lib + ".h")
+      File.write(header, GenShim.header(lib, model))
+      shim_c = File.join(config.build_dir, lib + "_shim.c")
+      File.write(shim_c, GenShim.source(lib, model, File.basename(core_c, ".c") + ".h"))
+      exports = model.entries.map { |e| Names.shim_func(lib, e) } + ["spb_#{lib}_free", "spb_#{lib}_error_free"]
 
-      # 公開ヘッダと shim の C を書き出す
-      core_h = File.basename(core_c, ".c") + ".h"
-      File.write(File.join(native_dir, lib + ".h"), GenShim.header(lib, model))
-      shim_c = File.join(scratch, lib + "_shim.c")
-      File.write(shim_c, GenShim.source(lib, model, core_h))
-
-      flags = ["-O2"] + platform.compile_flags + info.cflags + info.defines +
-              info.includes.map { |i| "-I" + Util.shq(i) } +
-              ["-I" + Util.shq(scratch), "-I" + Util.shq(native_dir)]
-      core_o = File.join(scratch, lib + "_core.o")
-      shim_o = File.join(scratch, lib + "_shim.o")
-      [[core_c, core_o], [shim_c, shim_o]].each do |src, obj|
-        cmd = cc + " -c " + flags.join(" ") + " " + Util.shq(src) + " -o " + Util.shq(obj)
-        raise Error, "#{File.basename(src)} のコンパイルに失敗しました" unless Util.run(cmd, true)
+      outs = [header]
+      config.platforms.each do |name|
+        scratch = File.join(config.build_dir, name)
+        Util.mkdir_p(scratch)
+        pf = platform(name, tc, scratch)
+        out_dir = File.join(native_dir, pf.rid)
+        Util.mkdir_p(out_dir)
+        flags = pf.compile_flags(info) + ["-I" + Util.shq(config.build_dir), "-I" + Util.shq(native_dir)]
+        objs = []
+        [core_c, shim_c].each do |src|
+          obj = File.join(scratch, File.basename(src, ".c") + ".o")
+          cmd = Util.shq(pf.cc) + " -c " + flags.join(" ") + " " + Util.shq(src) + " -o " + Util.shq(obj)
+          raise Error, "#{File.basename(src)} の #{pf.rid} 向けコンパイルに失敗しました" unless Util.run(cmd, true)
+          objs.push(obj)
+        end
+        outs.concat(pf.link(lib, objs + pf.runtime_inputs(info), info, exports, out_dir, scratch))
       end
-
-      objs = [core_o, shim_o] + links + [runtime]
-      prefix = "spb_" + lib + "_"
-      shared = File.join(native_dir, platform.shared_lib_name(lib))
-      cmd = platform.shared_link_cmd(cc, shared, objs, info.libs, prefix, scratch)
-      raise Error, "共有ライブラリのリンクに失敗しました" unless Util.run(cmd, true)
-
-      symbols = model.entries.map { |e| Names.shim_func(lib, e) } + [prefix + "free", prefix + "error_free"]
-      static = File.join(native_dir, platform.static_lib_name(lib))
-      platform.static_lib_cmds(cc, static, objs, prefix, symbols, scratch).each do |c|
-        raise Error, "静的ライブラリの作成に失敗しました" unless Util.run(c, true)
-      end
-
-      # 静的リンクする側が追加でリンクすべきシステムライブラリ（1 行 1 フラグ）
-      File.write(File.join(native_dir, lib + ".libs"), info.libs.join("\n") + "\n")
-      [shared, static]
+      outs
     end
   end
 end

@@ -1,0 +1,7 @@
+[package]
+name = "hoge_app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+hoge_core = { path = "../../bindings/rust" }

@@ -1,0 +1,23 @@
+[package]
+name = "kinds"
+version = "0.1.0"
+
+[dependencies]
+spinbind = { path = "../../.." }
+
+[spinbind]
+entries = [
+  "Kinds.flip", "Kinds.echo_opt", "Kinds.count_opt", "Kinds.upcase_all", "Kinds.doubles",
+  "Kinds.hsum", "Kinds.swap", "Kinds.squares", "Kinds.tag", "Kinds.hsum_opt",
+  "Kinds.or_zero", "Kinds.bump", "Kinds.bumped", "Kinds.split_opt", "Kinds.counts_opt",
+  "Kinds.binary", "Kinds.nil_elem",
+]
+out = "bindings"
+targets = ["rust", "csharp"]
+platforms = ["linux", "windows"]
+
+[spinbind.rust]
+crate = "kinds_core"
+
+[spinbind.csharp]
+namespace = "KindsCore"

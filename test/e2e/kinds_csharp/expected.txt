@@ -1,0 +1,19 @@
+flip: False
+echo_opt: "x" "" null
+count_opt: 2 0 -1
+upcase_all: ["AB", "", "SS"]
+doubles: [3, -4]
+hsum(Dictionary): 7
+hsum(pairs): 11
+swap: {v1=k1, v2=k2}
+squares: {1=9, 2=16}
+tag: {10=<a>, 20=<b>}
+hsum_opt: 3 -1
+or_zero: 2.5 0
+bumped(before): 0
+bumped(after): 2
+split_opt: ["a", "b"] null
+counts_opt: {n=3} null
+binary: EncodingError
+nil_elem: [1, 2]
+null arg: ArgumentNullException

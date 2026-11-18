@@ -1,0 +1,15 @@
+add: 42
+greet: Hello, C#!
+find_index(9): 2
+find_index(4): null
+half(7): 3.5
+half(null): null
+positive?(-3): False
+lengths: 1 3 0
+lengths(list): 3 2
+sum: 3.75
+sum(empty): 0
+word_count: a=1 b=3 c=1
+check(0) raised ArgumentError: n must be positive
+check(5): 5
+threads: ok

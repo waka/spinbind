@@ -4,10 +4,10 @@ module Spinbind
     TARGETS = ["rust", "csharp"]
     # Rust の組み込みクレートと衝突する名前
     RUST_RESERVED = ["core", "std", "alloc", "proc_macro", "test"]
-    KNOWN_KEYS = ["entry", "entries", "out", "targets", "lib"]
+    KNOWN_KEYS = ["entry", "entries", "out", "targets", "lib", "platforms"]
 
     attr_reader :root, :package, :entry, :entries, :out_dir, :targets,
-                :lib_name, :rust_crate, :csharp_namespace
+                :lib_name, :platforms, :rust_crate, :csharp_namespace
 
     def self.load(root)
       path = File.join(root, "spin.toml")
@@ -35,6 +35,12 @@ module Spinbind
       @targets = toml.has?("spinbind", "targets") ? toml.get_array("spinbind", "targets") : TARGETS.dup
       @targets.each do |t|
         raise Error, "[spinbind] targets の未知の値です: #{t}（rust / csharp）" unless TARGETS.include?(t)
+      end
+
+      # ネイティブライブラリを作るプラットフォーム（既定は linux。windows は mingw-w64 でクロスビルド）
+      @platforms = toml.has?("spinbind", "platforms") ? toml.get_array("spinbind", "platforms") : ["linux"]
+      @platforms.each do |pf|
+        raise Error, "[spinbind] platforms の未知の値です: #{pf}（linux / windows）" unless ["linux", "windows"].include?(pf)
       end
 
       @lib_name = str_or(toml.get("spinbind", "lib"), @package)

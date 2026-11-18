@@ -12,10 +12,10 @@ static void show_err(spb_error *e) {
 
 /* 別スレッドから大量に呼ぶ（mutex での直列化と GC を確認する） */
 static void *worker(void *arg) {
-  long id = (long)arg;
+  intptr_t id = (intptr_t)arg;
   for (int i = 0; i < 2000; i++) {
     char buf[64];
-    int n = snprintf(buf, sizeof buf, "w%ld-%d", id, i);
+    int n = snprintf(buf, sizeof buf, "w%ld-%d", (long)id, i);
     spb_bytes out; spb_error err;
     if (spb_hoge_core_hoge_greet((const uint8_t *)buf, (size_t)n, &out, &err) != 0) { show_err(&err); return (void *)1; }
     char want[96];
@@ -85,7 +85,7 @@ int main(void) {
   if (spb_hoge_core_hoge_check(5, &i64, &err) == 0) printf("check(5): %lld\n", (long long)i64);
 
   pthread_t th[4];
-  for (long t = 0; t < 4; t++) pthread_create(&th[t], NULL, worker, (void *)t);
+  for (intptr_t t = 0; t < 4; t++) pthread_create(&th[t], NULL, worker, (void *)t);
   int bad = 0;
   for (int t = 0; t < 4; t++) { void *r; pthread_join(th[t], &r); bad |= r != 0; }
   printf("threads: %s\n", bad ? "NG" : "ok");

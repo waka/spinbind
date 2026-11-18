@@ -1,0 +1,504 @@
+# C# のプロジェクト（.csproj と .g.cs）を生成する。
+#
+# - Ruby のモジュールごとに static class を作り、メソッドを PascalCase で公開する
+#   （`Hoge.find_index` -> `Hoge.FindIndex`、`valid?` -> `IsValid`）
+# - raise は SpinelException、nil 許容は `long?` / `string?` など
+# - 引数は呼び出しごとにアンマネージドメモリへコピーし（ArgBuffer）、呼び出し後に解放する
+# - ネイティブライブラリ（bindings/native/<rid>/）は参照するアプリの出力ディレクトリへコピーされる
+module Spinbind
+  module GenCsharp
+    KEYWORDS = ["abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked",
+                "class", "const", "continue", "decimal", "default", "delegate", "do", "double", "else",
+                "enum", "event", "explicit", "extern", "false", "finally", "fixed", "float", "for",
+                "foreach", "goto", "if", "implicit", "in", "int", "interface", "internal", "is", "lock",
+                "long", "namespace", "new", "null", "object", "operator", "out", "override", "params",
+                "private", "protected", "public", "readonly", "ref", "return", "sbyte", "sealed",
+                "short", "sizeof", "stackalloc", "static", "string", "struct", "switch", "this", "throw",
+                "true", "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort", "using",
+                "virtual", "void", "volatile", "while"]
+
+    C2CS = {
+      "int64_t" => "long", "double" => "double", "uint8_t" => "byte", "size_t" => "nuint",
+      "const uint8_t *" => "byte*", "const int64_t *" => "long*", "const double *" => "double*",
+      "const uint8_t *const *" => "byte**", "const size_t *" => "nuint*",
+      "int64_t *" => "long*", "double *" => "double*", "uint8_t *" => "byte*",
+      "spb_bytes *" => "SpbBytes*", "spb_list *" => "SpbList*", "spb_error *" => "SpbError*"
+    }
+
+    def self.ident(name)
+      KEYWORDS.include?(name) ? "@" + name : name
+    end
+
+    # snake_case -> camelCase（引数名）
+    def self.camel(name)
+      parts = name.split("_").reject { |w| w == "" }
+      return name if parts.empty?
+      out = parts[0]
+      parts[1, parts.length - 1].each { |w| out += w[0, 1].upcase + w[1, w.length - 1] }
+      out
+    end
+
+    # Ruby のメソッド名 -> C# のメソッド名
+    def self.method_name(meth)
+      return "Is" + Util.pascal(meth[0, meth.length - 1]) if meth.end_with?("?")
+      return Util.pascal(meth[0, meth.length - 1]) + "Bang" if meth.end_with?("!")
+      Util.pascal(meth)
+    end
+
+    def self.cs_type(t)
+      base = case t.kind
+             when "int" then "long"
+             when "float" then "double"
+             when "bool" then "bool"
+             when "str" then "string"
+             when "int_array" then "long[]"
+             when "float_array" then "double[]"
+             when "str_array" then "string[]"
+             else
+               k = t.kind.start_with?("str_") ? "string" : "long"
+               v = t.kind.end_with?("_str_hash") ? "string" : "long"
+               "Dictionary<#{k}, #{v}>"
+             end
+      t.nullable ? base + "?" : base
+    end
+
+    # 引数の型（受け取りは広めにする）
+    def self.cs_param_type(t)
+      base = case t.kind
+             when "str_array" then "IReadOnlyList<string>"
+             when "str_int_hash", "str_str_hash", "int_int_hash", "int_str_hash"
+               k = t.kind.start_with?("str_") ? "string" : "long"
+               v = t.kind.end_with?("_str_hash") ? "string" : "long"
+               "IEnumerable<KeyValuePair<#{k}, #{v}>>"
+             else
+               return cs_type(t)
+             end
+      t.nullable ? base + "?" : base
+    end
+
+    def self.ffi_param(decl)
+      name = GenShim.param_name(decl)
+      ctype = decl[0, decl.length - name.length].strip
+      ct = C2CS[ctype]
+      raise Error, "内部エラー: C# に変換できない C の型 `#{ctype}`" if ct.nil?
+      ct + " " + ident(name)
+    end
+
+    def self.generate(config, model)
+      dir = File.join(config.out_dir, "csharp")
+      Util.mkdir_p(dir)
+      ns = config.csharp_namespace
+      File.write(File.join(dir, ns + ".csproj"), csproj(config))
+      File.write(File.join(dir, "Native.g.cs"), native_cs(config, model))
+      mods = []
+      model.entries.each { |e| mods.push(e.mod) unless mods.include?(e.mod) }
+      mods.each do |m|
+        File.write(File.join(dir, m + ".g.cs"), module_cs(config, m, model.entries.select { |e| e.mod == m }))
+      end
+      dir
+    end
+
+    def self.csproj(config)
+      lib = config.lib_name
+      ns = config.csharp_namespace
+      items = ""
+      config.platforms.each do |pf|
+        if pf == "windows"
+          f = "win-x64/#{lib}.dll"
+          items += "    <None Include=\"../native/#{f}\" Link=\"#{lib}.dll\" Condition=\"Exists('../native/#{f}')\" CopyToOutputDirectory=\"PreserveNewest\" Visible=\"false\" />\n"
+        else
+          ["x64", "arm64"].each do |a|
+            f = "linux-#{a}/lib#{lib}.so"
+            items += "    <None Include=\"../native/#{f}\" Link=\"lib#{lib}.so\" Condition=\"Exists('../native/#{f}') And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == '#{a == "x64" ? "X64" : "Arm64"}'\" CopyToOutputDirectory=\"PreserveNewest\" Visible=\"false\" />\n"
+          end
+        end
+      end
+      <<XML
+<!-- Generated by spinbind. Do not edit. -->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>#{ns}</RootNamespace>
+    <AssemblyName>#{ns}</AssemblyName>
+  </PropertyGroup>
+
+  <!-- ネイティブライブラリ。参照するアプリの出力ディレクトリにコピーされる -->
+  <ItemGroup>
+#{items}  </ItemGroup>
+
+</Project>
+XML
+    end
+
+    def self.native_cs(config, model)
+      lib = config.lib_name
+      ns = config.csharp_namespace
+      decls = ""
+      model.entries.each do |e|
+        params = GenShim.all_params(e).map { |d| ffi_param(d) }
+        decls += "        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]\n"
+        decls += "        internal static extern int #{Names.shim_func(lib, e)}(#{params.join(", ")});\n\n"
+      end
+      <<CS
+// <auto-generated>Generated by spinbind. Do not edit.</auto-generated>
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace #{ns}
+{
+    /// <summary>Ruby 側で raise された例外</summary>
+    public sealed class SpinelException : Exception
+    {
+        /// <summary>例外クラス名（ArgumentError など）</summary>
+        public string ClassName { get; }
+
+        /// <summary>Ruby の例外メッセージ</summary>
+        public string RubyMessage { get; }
+
+        public SpinelException(string className, string message)
+            : base(className + ": " + message)
+        {
+            ClassName = className;
+            RubyMessage = message;
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct SpbBytes
+    {
+        public byte* Ptr;
+        public nuint Len;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe struct SpbList
+    {
+        public void* Ptr;
+        public nuint Len;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SpbError
+    {
+        public SpbBytes Cls;
+        public SpbBytes Msg;
+    }
+
+    internal static unsafe class Native
+    {
+        internal const string Lib = "#{lib}";
+
+#{decls}        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void spb_#{lib}_free(void* ptr);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void spb_#{lib}_error_free(SpbError* err);
+    }
+
+    internal static unsafe class Interop
+    {
+        private static readonly UTF8Encoding Strict = new UTF8Encoding(false, true);
+
+        internal static void Check(int rc, SpbError* err)
+        {
+            if (rc == 0) return;
+            string cls = Lossy(err->Cls);
+            string msg = Lossy(err->Msg);
+            Native.spb_#{lib}_error_free(err);
+            throw new SpinelException(cls, msg);
+        }
+
+        private static string Lossy(SpbBytes b) =>
+            b.Ptr == null || b.Len == 0 ? "" : Encoding.UTF8.GetString(b.Ptr, checked((int)b.Len));
+
+        private static string Decode(byte* p, nuint len)
+        {
+            if (len == 0) return "";
+            try
+            {
+                return Strict.GetString(p, checked((int)len));
+            }
+            catch (DecoderFallbackException e)
+            {
+                throw new SpinelException("EncodingError", "spinbind: string returned from Ruby is not valid UTF-8: " + e.Message);
+            }
+        }
+
+        internal static string TakeString(SpbBytes b)
+        {
+            try { return Decode(b.Ptr, b.Len); }
+            finally { Native.spb_#{lib}_free(b.Ptr); }
+        }
+
+        internal static long[] TakeLongs(SpbList l)
+        {
+            try
+            {
+                var a = new long[checked((int)l.Len)];
+                if (a.Length > 0) new ReadOnlySpan<long>(l.Ptr, a.Length).CopyTo(a);
+                return a;
+            }
+            finally { Native.spb_#{lib}_free(l.Ptr); }
+        }
+
+        internal static double[] TakeDoubles(SpbList l)
+        {
+            try
+            {
+                var a = new double[checked((int)l.Len)];
+                if (a.Length > 0) new ReadOnlySpan<double>(l.Ptr, a.Length).CopyTo(a);
+                return a;
+            }
+            finally { Native.spb_#{lib}_free(l.Ptr); }
+        }
+
+        internal static string[] TakeStrings(SpbList l)
+        {
+            try
+            {
+                var t = (SpbBytes*)l.Ptr;
+                var a = new string[checked((int)l.Len)];
+                for (int i = 0; i < a.Length; i++) a[i] = Decode(t[i].Ptr, t[i].Len);
+                return a;
+            }
+            finally { Native.spb_#{lib}_free(l.Ptr); }
+        }
+
+        internal static Dictionary<TK, TV> ToDict<TK, TV>(TK[] keys, TV[] vals) where TK : notnull
+        {
+            var d = new Dictionary<TK, TV>(keys.Length);
+            for (int i = 0; i < keys.Length; i++) d[keys[i]] = vals[i];
+            return d;
+        }
+
+        internal static KeyValuePair<TK, TV>[] Pairs<TK, TV>(IEnumerable<KeyValuePair<TK, TV>>? e) =>
+            e is null ? Array.Empty<KeyValuePair<TK, TV>>() : new List<KeyValuePair<TK, TV>>(e).ToArray();
+
+        internal static TK[] Keys<TK, TV>(KeyValuePair<TK, TV>[] p)
+        {
+            var a = new TK[p.Length];
+            for (int i = 0; i < p.Length; i++) a[i] = p[i].Key;
+            return a;
+        }
+
+        internal static TV[] Values<TK, TV>(KeyValuePair<TK, TV>[] p)
+        {
+            var a = new TV[p.Length];
+            for (int i = 0; i < p.Length; i++) a[i] = p[i].Value;
+            return a;
+        }
+    }
+
+    /// <summary>1 回の呼び出しの引数を置くアンマネージドメモリ。Dispose でまとめて解放する</summary>
+    internal sealed unsafe class ArgBuffer : IDisposable
+    {
+        private readonly List<IntPtr> _allocs = new List<IntPtr>();
+
+        private void* Alloc(nuint size)
+        {
+            void* p = NativeMemory.Alloc(size == 0 ? 1 : size);
+            _allocs.Add((IntPtr)p);
+            return p;
+        }
+
+        public byte* Utf8(string? s, out nuint len)
+        {
+            if (s is null) { len = 0; return null; }
+            byte[] bytes = Encoding.UTF8.GetBytes(s);
+            len = (nuint)bytes.Length;
+            byte* p = (byte*)Alloc(len);
+            bytes.CopyTo(new Span<byte>(p, bytes.Length));
+            return p;
+        }
+
+        public long* Longs(long[]? a, out nuint len)
+        {
+            if (a is null) { len = 0; return null; }
+            len = (nuint)a.Length;
+            long* p = (long*)Alloc(len * sizeof(long));
+            a.CopyTo(new Span<long>(p, a.Length));
+            return p;
+        }
+
+        public double* Doubles(double[]? a, out nuint len)
+        {
+            if (a is null) { len = 0; return null; }
+            len = (nuint)a.Length;
+            double* p = (double*)Alloc(len * sizeof(double));
+            a.CopyTo(new Span<double>(p, a.Length));
+            return p;
+        }
+
+        public byte** Strings(IReadOnlyList<string>? a, out nuint* lens, out nuint len)
+        {
+            int n = a is null ? 0 : a.Count;
+            len = (nuint)n;
+            byte** ptrs = (byte**)Alloc((nuint)n * (nuint)sizeof(byte*));
+            lens = (nuint*)Alloc((nuint)n * (nuint)sizeof(nuint));
+            for (int i = 0; i < n; i++)
+            {
+                string s = a![i];
+                if (s is null) throw new ArgumentNullException(nameof(a), "null element");
+                ptrs[i] = Utf8(s, out nuint l);
+                lens[i] = l;
+            }
+            return ptrs;
+        }
+
+        public void Dispose()
+        {
+            foreach (var p in _allocs) NativeMemory.Free((void*)p);
+            _allocs.Clear();
+        }
+    }
+}
+CS
+    end
+
+    def self.module_cs(config, mod, entries)
+      body = ""
+      entries.each { |e| body += method_cs(config.lib_name, e) }
+      <<CS
+// <auto-generated>Generated by spinbind. Do not edit.</auto-generated>
+#nullable enable
+using System;
+using System.Collections.Generic;
+
+namespace #{config.csharp_namespace}
+{
+    /// <summary>Ruby の <c>#{mod}</c> モジュール</summary>
+    public static unsafe class #{mod}
+    {
+#{body.chomp}
+    }
+}
+CS
+    end
+
+    def self.method_cs(lib, e)
+      sig = []
+      pre = []
+      args = []
+      needs_buf = false
+      e.params.each do |p|
+        n = ident(camel(p.name))
+        x = camel(p.name)
+        t = p.ty
+        sig.push(cs_param_type(t) + " " + n)
+        nil_flag = "(byte)(#{n} is null ? 1 : 0)"
+        # null 非許容の参照型に null が来たら、Ruby に渡す前に止める
+        if !t.nullable && !["int", "float", "bool"].include?(t.kind)
+          pre.push("ArgumentNullException.ThrowIfNull(#{n});")
+        end
+        case t.kind
+        when "int", "float"
+          args.push(t.nullable ? "#{n}.GetValueOrDefault()" : n)
+          args.push(nil_flag) if t.nullable
+          next
+        when "bool"
+          args.push("(byte)(#{n} ? 1 : 0)")
+          next
+        when "str"
+          pre.push("byte* p_#{x} = spbArgs.Utf8(#{n}, out nuint n_#{x});")
+          args.push("p_#{x}", "n_#{x}")
+        when "int_array"
+          pre.push("long* p_#{x} = spbArgs.Longs(#{n}, out nuint n_#{x});")
+          args.push("p_#{x}", "n_#{x}")
+        when "float_array"
+          pre.push("double* p_#{x} = spbArgs.Doubles(#{n}, out nuint n_#{x});")
+          args.push("p_#{x}", "n_#{x}")
+        when "str_array"
+          pre.push("byte** p_#{x} = spbArgs.Strings(#{n}, out nuint* l_#{x}, out nuint n_#{x});")
+          args.push("p_#{x}", "l_#{x}", "n_#{x}")
+        else
+          pre.push("var kv_#{x} = Interop.Pairs(#{n});")
+          if t.kind.start_with?("str_")
+            pre.push("byte** pk_#{x} = spbArgs.Strings(Interop.Keys(kv_#{x}), out nuint* lk_#{x}, out nuint n_#{x});")
+            args.push("pk_#{x}", "lk_#{x}")
+          else
+            pre.push("long* pk_#{x} = spbArgs.Longs(Interop.Keys(kv_#{x}), out nuint n_#{x});")
+            args.push("pk_#{x}")
+          end
+          if t.kind.end_with?("_str_hash")
+            pre.push("byte** pv_#{x} = spbArgs.Strings(Interop.Values(kv_#{x}), out nuint* lv_#{x}, out _);")
+            args.push("pv_#{x}", "lv_#{x}")
+          else
+            pre.push("long* pv_#{x} = spbArgs.Longs(Interop.Values(kv_#{x}), out _);")
+            args.push("pv_#{x}")
+          end
+          args.push("n_#{x}")
+        end
+        needs_buf = true
+        args.push(nil_flag) if t.nullable
+      end
+
+      r = e.ret
+      outs = []
+      ret = []
+      case r.kind
+      when "void"
+        nil
+      when "int", "float"
+        outs.push("#{r.kind == "int" ? "long" : "double"} spbOut = default;")
+        args.push("&spbOut")
+        ret.push("return spbOut;")
+      when "bool"
+        outs.push("byte spbOut = 0;")
+        args.push("&spbOut")
+        ret.push("return spbOut != 0;")
+      when "str"
+        outs.push("SpbBytes spbOut = default;")
+        args.push("&spbOut")
+        ret.push("return Interop.TakeString(spbOut);")
+      when "int_array", "float_array", "str_array"
+        outs.push("SpbList spbOut = default;")
+        args.push("&spbOut")
+        fn = { "int_array" => "TakeLongs", "float_array" => "TakeDoubles", "str_array" => "TakeStrings" }[r.kind]
+        ret.push("return Interop.#{fn}(spbOut);")
+      else
+        outs.push("SpbList spbOutKeys = default;", "SpbList spbOutVals = default;")
+        args.push("&spbOutKeys", "&spbOutVals")
+        kf = r.kind.start_with?("str_") ? "TakeStrings" : "TakeLongs"
+        vf = r.kind.end_with?("_str_hash") ? "TakeStrings" : "TakeLongs"
+        ret.push("var spbKeys = Interop.#{kf}(spbOutKeys);", "var spbVals = Interop.#{vf}(spbOutVals);",
+                 "return Interop.ToDict(spbKeys, spbVals);")
+      end
+      if r.nullable
+        outs.push("byte spbOutNil = 0;")
+        args.push("&spbOutNil")
+        if r.kind == "int" || r.kind == "float"
+          ret = ["if (spbOutNil != 0) return null;", "return spbOut;"]
+        else
+          ret.unshift("if (spbOutNil != 0) return null;")
+        end
+      end
+      outs.push("SpbError spbErr = default;")
+      args.push("&spbErr")
+
+      lines = []
+      lines.push("using var spbArgs = new ArgBuffer();") if needs_buf
+      lines.concat(pre)
+      lines.concat(outs)
+      lines.push("int spbRc = Native.#{Names.shim_func(lib, e)}(#{args.join(", ")});")
+      lines.push("Interop.Check(spbRc, &spbErr);")
+      lines.concat(ret)
+      rbs = "(#{e.params.map { |p| p.ty.rbs }.join(", ")}) -> #{r.rbs}"
+      rtype = r.void? ? "void" : cs_type(r)
+      <<CS
+        /// <summary><c>#{e.ruby_name}</c>: <c>#{rbs.gsub("<", "&lt;").gsub(">", "&gt;")}</c></summary>
+        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        public static #{rtype} #{method_name(e.meth)}(#{sig.join(", ")})
+        {
+#{lines.map { |l| "            " + l }.join("\n")}
+        }
+
+CS
+    end
+  end
+end

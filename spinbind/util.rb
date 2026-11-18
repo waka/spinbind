@@ -30,6 +30,22 @@ module Spinbind
       ok
     end
 
+    # コマンドを実行して標準出力を文字列で返す（前後の空白は除く）。失敗したら nil
+    def self.capture(cmd, scratch)
+      tmp = File.join(scratch, "capture.txt")
+      ok = run(cmd + " > " + shq(tmp), false)
+      out = File.exist?(tmp) ? File.read(tmp).strip : ""
+      File.delete(tmp) if File.exist?(tmp)
+      ok ? out : nil
+    end
+
+    # .NET の RID 風のアーキテクチャ名（x64 / arm64）
+    def self.arch(scratch)
+      m = capture("uname -m", scratch).to_s
+      return "arm64" if m == "aarch64" || m == "arm64"
+      "x64"
+    end
+
     # PATH 上の実行ファイルを探す。見つからなければ ""
     def self.which(name)
       ENV["PATH"].to_s.split(":", -1).each do |dir|

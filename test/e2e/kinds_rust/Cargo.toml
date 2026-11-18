@@ -1,0 +1,7 @@
+[package]
+name = "kinds_rust"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+kinds_core = { path = "../kinds_core/bindings/rust" }

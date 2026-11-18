@@ -1,5 +1,9 @@
 #!/bin/sh
-# examples/core から バインディングを生成し、C のホストで共有 / 静的ライブラリの両方を確認する。
+# examples/core からバインディングを生成し、C のホスト（共有 / 静的ライブラリ）と
+# Rust のアプリで確認する。test/e2e/kinds_core では全種類の型を Rust から往復させる。
+# WSL で Windows の実行ファイルを起動できる場合は、Windows 用 DLL も C のホストで確認する。
+# C# は .NET 8 SDK（WSL、または WSL 相互運用で Windows 側）があれば examples/app/csharp と test/e2e/kinds_csharp を実行する。
+#
 # spinel / spin が PATH に無い場合は SPINEL_PATH で場所を指定する。
 set -eu
 cd "$(dirname "$0")/.."
@@ -15,11 +19,60 @@ trap 'rm -rf "$TMP"' EXIT
 (cd examples/core && spin run spinbind)
 
 N="$ROOT/examples/bindings/native"
+L="$N/linux-$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')"
 C="$ROOT/examples/app/c"
-cc -O1 -Wall -I"$N" "$C/main.c" -L"$N" -lhoge_core -Wl,-rpath,"$N" -lpthread -o "$TMP/host_so"
-cc -O1 -Wall -I"$N" "$C/main.c" "$N/libhoge_core.a" $(cat "$N/hoge_core.libs") -lpthread -o "$TMP/host_a"
+cc -O1 -Wall -I"$N" "$C/main.c" -L"$L" -lhoge_core -Wl,-rpath,"$L" -lpthread -o "$TMP/host_so"
+cc -O1 -Wall -I"$N" "$C/main.c" "$L/libhoge_core.a" $(cat "$L/hoge_core.libs") -lpthread -o "$TMP/host_a"
 for v in so a; do
   "$TMP/host_$v" | tr '\000' ' ' > "$TMP/out_$v.txt"
   diff -u "$C/expected.txt" "$TMP/out_$v.txt"
   echo "e2e: C host ($v) ok"
 done
+
+# Windows: WSL の相互運用で .exe を起動できるときだけ
+W="$N/win-x64"
+MINGW=$(command -v x86_64-w64-mingw32-gcc-posix || true)
+if [ -f "$W/hoge_core.dll" ] && [ -n "$MINGW" ] && [ -e /proc/sys/fs/binfmt_misc/WSLInterop ]; then
+  # Windows 側から見える場所に置いて実行する
+  "$MINGW" -O1 -I"$N" "$C/main.c" "$W/libhoge_core.dll.a" -static -o "$TMP/host.exe"
+  cp "$W/hoge_core.dll" "$TMP/"
+  (cd "$TMP" && ./host.exe) | tr -d '\r' | tr '\000' ' ' > "$TMP/out_win.txt"
+  diff -u "$C/expected.txt" "$TMP/out_win.txt"
+  echo "e2e: C host (Windows DLL) ok"
+else
+  echo "e2e: Windows DLL の確認をスキップ（DLL・mingw-w64・WSL 相互運用のいずれかが無い）"
+fi
+
+# Rust: examples/app/rust と、全種類の型を通す test/e2e/kinds_rust
+(cd examples/app/rust && cargo run -q) > "$TMP/out_rust.txt"
+diff -u examples/app/rust/expected.txt "$TMP/out_rust.txt"
+echo "e2e: Rust app ok"
+
+(cd test/e2e/kinds_core && spin run spinbind)
+(cd test/e2e/kinds_rust && cargo run -q) > "$TMP/out_kinds.txt"
+diff -u test/e2e/kinds_rust/expected.txt "$TMP/out_kinds.txt"
+echo "e2e: Rust kinds ok"
+
+# C#: WSL の dotnet があればそれを、無ければ WSL 相互運用で Windows 側の dotnet.exe を使う
+DOTNET=""
+if command -v dotnet > /dev/null 2>&1; then
+  DOTNET=dotnet
+  CSROOT="$ROOT"
+elif [ -e /proc/sys/fs/binfmt_misc/WSLInterop ] && [ -x "/mnt/c/Program Files/dotnet/dotnet.exe" ] &&
+     "/mnt/c/Program Files/dotnet/dotnet.exe" --list-sdks 2>/dev/null | grep -q '^8\.'; then
+  DOTNET="/mnt/c/Program Files/dotnet/dotnet.exe"
+  # Windows の dotnet は WSL のファイルシステム上だと遅く不安定なので、Windows 側の一時ディレクトリへコピーする
+  WTEMP=$(wslpath "$(cmd.exe /c 'echo %TEMP%' 2>/dev/null | tr -d '\r')")
+  CSROOT="$WTEMP/spinbind-e2e"
+  rm -rf "$CSROOT"
+  scripts/export-csharp-check.sh "$CSROOT" > /dev/null
+fi
+if [ -n "$DOTNET" ]; then
+  for app in examples/app/csharp test/e2e/kinds_csharp; do
+    (cd "$CSROOT/$app" && "$DOTNET" run) | tr -d '\r' > "$TMP/out_cs.txt"
+    diff -u "$app/expected.txt" "$TMP/out_cs.txt"
+    echo "e2e: C# $app ok"
+  done
+else
+  echo "e2e: C# の確認をスキップ（.NET 8 SDK が無い）"
+fi

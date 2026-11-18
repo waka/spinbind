@@ -19,9 +19,10 @@ entries = [
 ]
 out = "../bindings"
 targets = ["rust", "csharp"]
+platforms = ["linux", "windows"]
 
 [spinbind.rust]
 crate = "hoge_core"
 
 [spinbind.csharp]
-namespace = "Hoge.Core"
+namespace = "HogeCore"

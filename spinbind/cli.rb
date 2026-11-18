@@ -3,17 +3,21 @@ module Spinbind
   USAGE = <<TXT
 usage: spin run spinbind [-- OPTIONS]
 
-  spin.toml の [spinbind] に従ってバインディングを生成する。
+  spin.toml の [spinbind] に従って、ネイティブライブラリと Rust / C# のバインディングを生成する。
 
 options:
   --dump-ir   解析結果（IR）を表示する
-  --no-build  解析だけ行い、ネイティブライブラリをビルドしない
+  --no-build  解析だけ行う（ネイティブライブラリもバインディングも生成しない）
   -h, --help  このヘルプを表示する
 
 environment:
-  SPINEL_PATH      spinel の実行ファイル（またはそのディレクトリ）。無ければ PATH から探す
-  SPINEL_HDR_DIR   Spinel ランタイムの lib ディレクトリ。無ければ spinel の位置から探す
-  SPINBIND_VERBOSE 実行するコマンドを表示する
+  SPINEL_PATH                spinel の実行ファイル（またはそのディレクトリ）。無ければ PATH から探す
+  SPINEL_HDR_DIR             Spinel ランタイムの lib ディレクトリ。無ければ spinel の位置から探す
+  CC                         Linux 向けの C コンパイラ（既定: cc）
+  SPINBIND_MINGW_CC          Windows 向けの C コンパイラ（既定: x86_64-w64-mingw32-gcc-posix）
+  SPINEL_WINDOWS_RUNTIME_DIR Windows 用にクロスビルドした Spinel（無ければ自動でビルドしてキャッシュする）
+  XDG_CACHE_HOME             キャッシュの場所（既定: ~/.cache）
+  SPINBIND_VERBOSE           実行するコマンドを表示する
 TXT
 
   def self.run(argv)

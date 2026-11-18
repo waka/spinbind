@@ -1,3 +1,4 @@
 .claude/
 /build/
 /examples/bindings/native/lib*
+/examples/bindings/native/*/

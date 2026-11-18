@@ -30,7 +30,8 @@ module Spinbind
       "const uint8_t *" => "*const u8", "const int64_t *" => "*const i64", "const double *" => "*const f64",
       "const uint8_t *const *" => "*const *const u8", "const size_t *" => "*const usize",
       "int64_t *" => "*mut i64", "double *" => "*mut f64", "uint8_t *" => "*mut u8",
-      "spb_bytes *" => "*mut SpbBytes", "spb_list *" => "*mut SpbList", "spb_error *" => "*mut SpbError"
+      "spb_bytes *" => "*mut SpbBytes", "spb_list *" => "*mut SpbList", "spb_error *" => "*mut SpbError",
+      "void *" => "*mut std::ffi::c_void", "void **" => "*mut *mut std::ffi::c_void"
     }
 
     def self.ffi_param(decl)
@@ -195,6 +196,8 @@ RS
       end
       out += <<RS
         pub fn spb_#{lib}_free(ptr: *mut std::ffi::c_void);
+        pub fn spb_#{lib}_retain(handle: *mut std::ffi::c_void);
+        pub fn spb_#{lib}_release(handle: *mut std::ffi::c_void);
         pub fn spb_#{lib}_error_free(err: *mut SpbError);
     }
 }
@@ -262,14 +265,15 @@ unsafe fn take_strings(l: ffi::SpbList) -> Result<Vec<String>> {
 }
 RS
       out += nullable_traits
+      model.classes.each { |c| out += class_rs(lib, model, c) }
       mods = []
-      model.entries.each { |e| mods.push(e.mod) unless mods.include?(e.mod) }
+      model.functions.each { |e| mods.push(e.mod) unless mods.include?(e.mod) }
       mods.each do |m|
         out += "\n/// Ruby の `#{m}` モジュール\npub mod #{ident(Names.snake(m))} {\n"
-        out += "    #[allow(unused_imports)]\n    use super::{ffi, Result};\n"
+        out += "    #[allow(unused_imports)]\n    use crate::{ffi, Result};\n"
         out += "    #[allow(unused_imports)]\n    use std::collections::HashMap;\n"
         out += "    #[allow(unused_imports)]\n    use std::borrow::Borrow;\n"
-        model.entries.select { |e| e.mod == m }.each { |e| out += wrapper(lib, e) }
+        model.functions.select { |e| e.mod == m }.each { |e| out += wrapper(lib, e) }
         out += "}\n"
       end
       out
@@ -368,6 +372,63 @@ RS
       out
     end
 
+    # ---- クラス ----
+
+    def self.class_rs(lib, model, cls)
+      members = ""
+      model.members(cls).each { |e| members += wrapper(lib, e) }
+      <<RS
+
+/// Ruby の `#{cls}` クラスのインスタンス（への参照）
+///
+/// `Clone` は同じ Ruby オブジェクトへの参照を増やす（中身は複製しない）。
+/// 最後の参照が `Drop` されると、Ruby 側で GC の対象になる。
+pub struct #{cls} {
+    h: std::ptr::NonNull<std::ffi::c_void>,
+}
+
+// 呼び出しはライブラリ内部で直列化されるので、どのスレッドからでも使える
+unsafe impl Send for #{cls} {}
+unsafe impl Sync for #{cls} {}
+
+impl #{cls} {
+    #[doc(hidden)]
+    pub(crate) fn spb_from_handle(h: *mut std::ffi::c_void) -> Self {
+        #{cls} { h: std::ptr::NonNull::new(h).expect("spinbind: null object handle") }
+    }
+
+    #[doc(hidden)]
+    pub(crate) fn spb_handle(&self) -> *mut std::ffi::c_void {
+        self.h.as_ptr()
+    }
+
+    /// 同じ Ruby オブジェクトを指しているか（Ruby の `equal?`）
+    pub fn same_object(&self, other: &Self) -> bool {
+        self.h == other.h
+    }
+#{members}}
+
+impl Clone for #{cls} {
+    fn clone(&self) -> Self {
+        unsafe { ffi::spb_#{lib}_retain(self.spb_handle()) };
+        #{cls} { h: self.h }
+    }
+}
+
+impl Drop for #{cls} {
+    fn drop(&mut self) {
+        unsafe { ffi::spb_#{lib}_release(self.spb_handle()) };
+    }
+}
+
+impl fmt::Debug for #{cls} {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{cls}({:p})", self.h.as_ptr())
+    }
+}
+RS
+    end
+
     # ---- 1 メソッド分のラッパー ----
 
     def self.wrapper(lib, e)
@@ -375,7 +436,12 @@ RS
       sig_params = []
       pre = ""
       args = []
-      e.params.each_with_index do |p, i|
+      if e.role == "method"
+        # レシーバ（ファサードの self_）は &self
+        sig_params.push("&self")
+        args.push("self.spb_handle()")
+      end
+      e.host_params.each_with_index do |p, i|
         n = ident(p.name)
         v = "v_" + p.name
         t = p.ty
@@ -392,6 +458,14 @@ RS
         when "bool"
           sig_params.push("#{n}: bool")
           args.push("#{n} as u8")
+        when "obj"
+          if t.nullable
+            sig_params.push("#{n}: Option<&crate::#{t.cls}>")
+            args.push("#{n}.map_or(std::ptr::null_mut(), |o| o.spb_handle())")
+          else
+            sig_params.push("#{n}: &crate::#{t.cls}")
+            args.push("#{n}.spb_handle()")
+          end
         when "str", "int_array", "float_array"
           rt = { "str" => "&str", "int_array" => "&[i64]", "float_array" => "&[f64]" }[t.kind]
           if t.nullable
@@ -404,7 +478,7 @@ RS
           end
         when "str_array"
           if t.nullable
-            sig_params.push("#{n}: Option<&dyn super::StrList>")
+            sig_params.push("#{n}: Option<&dyn crate::StrList>")
             pre += "    let mut #{v}_ptrs: Vec<*const u8> = Vec::new();\n"
             pre += "    let mut #{v}_lens: Vec<usize> = Vec::new();\n"
             pre += "    if let Some(l) = #{n} {\n"
@@ -428,14 +502,15 @@ RS
       args.concat(out_args)
       args.push("&mut err")
       gen = generics.empty? ? "" : "<" + generics.join(", ") + ">"
-      doc = "    /// `#{e.ruby_name}`: `(#{e.params.map { |p| p.ty.rbs }.join(", ")}) -> #{r.rbs}`\n"
+      doc = "    /// `#{e.ruby_name}`: `(#{e.host_params.map { |p| p.ty.rbs }.join(", ")}) -> #{r.rbs}`\n"
       body = pre + out_decl + "    let mut err = ffi::SpbError::empty();\n"
       body += "    unsafe {\n"
       body += "        let rc = ffi::#{Names.shim_func(lib, e)}(#{args.join(", ")});\n"
-      body += "        super::check(rc, &mut err)?;\n"
+      body += "        crate::check(rc, &mut err)?;\n"
       body += conv
       body += "    }\n"
-      "\n" + doc + "    pub fn #{fn_name(e.meth)}#{gen}(#{sig_params.join(", ")}) -> Result<#{ret_ty}> {\n" +
+      name = e.role == "fn" ? fn_name(e.meth) : (e.role == "ctor" ? "new" : fn_name(e.rmeth))
+      "\n" + doc + "    pub fn #{name}#{gen}(#{sig_params.join(", ")}) -> Result<#{ret_ty}> {\n" +
         body.split("\n").map { |l| l == "" ? l : "    " + l }.join("\n") + "\n    }\n"
     end
 
@@ -447,7 +522,7 @@ RS
       vstr = t.kind.end_with?("_str_hash")
       pre = ""
       if t.nullable
-        sig_params.push("#{n}: Option<&dyn super::#{map_trait(t.kind)}>")
+        sig_params.push("#{n}: Option<&dyn crate::#{map_trait(t.kind)}>")
         decls = kstr ? ["#{v}_kp: Vec<*const u8>", "#{v}_kl: Vec<usize>"] : ["#{v}_k: Vec<i64>"]
         decls += vstr ? ["#{v}_vp: Vec<*const u8>", "#{v}_vl: Vec<usize>"] : ["#{v}_v: Vec<i64>"]
         decls.each { |d| pre += "    let mut #{d} = Vec::new();\n" }
@@ -510,25 +585,34 @@ RS
         decl = "    let mut out: u8 = 0;\n"
         args.push("&mut out")
         return ["bool", decl, args, "        Ok(out != 0)\n"]
+      when "obj"
+        # 返ったハンドルは参照を 1 つ持っているので、そのまま構造体に包む（Drop で release）
+        decl = "    let mut out: *mut std::ffi::c_void = std::ptr::null_mut();\n"
+        args.push("&mut out")
+        if r.nullable
+          return ["Option<crate::#{r.cls}>", decl, args,
+                  "        if out.is_null() {\n            return Ok(None);\n        }\n        Ok(Some(crate::#{r.cls}::spb_from_handle(out)))\n"]
+        end
+        return ["crate::#{r.cls}", decl, args, "        Ok(crate::#{r.cls}::spb_from_handle(out))\n"]
       when "str"
         base = "String"
         decl = "    let mut out = ffi::SpbBytes::empty();\n"
         args.push("&mut out")
-        conv = "super::take_string(out)?"
+        conv = "crate::take_string(out)?"
       when "int_array", "float_array", "str_array"
         base = { "int_array" => "Vec<i64>", "float_array" => "Vec<f64>", "str_array" => "Vec<String>" }[r.kind]
         decl = "    let mut out = ffi::SpbList::empty();\n"
         args.push("&mut out")
-        conv = { "int_array" => "super::take_i64s(out)", "float_array" => "super::take_f64s(out)",
-                 "str_array" => "super::take_strings(out)?" }[r.kind]
+        conv = { "int_array" => "crate::take_i64s(out)", "float_array" => "crate::take_f64s(out)",
+                 "str_array" => "crate::take_strings(out)?" }[r.kind]
       else
         kstr = r.kind.start_with?("str_")
         vstr = r.kind.end_with?("_str_hash")
         base = "HashMap<#{kstr ? "String" : "i64"}, #{vstr ? "String" : "i64"}>"
         decl = "    let mut out_k = ffi::SpbList::empty();\n    let mut out_v = ffi::SpbList::empty();\n"
         args.push("&mut out_k", "&mut out_v")
-        ks = kstr ? "super::take_strings(out_k)?" : "super::take_i64s(out_k)"
-        vs = vstr ? "super::take_strings(out_v)?" : "super::take_i64s(out_v)"
+        ks = kstr ? "crate::take_strings(out_k)?" : "crate::take_i64s(out_k)"
+        vs = vstr ? "crate::take_strings(out_v)?" : "crate::take_i64s(out_v)"
         conv = "{ let ks = #{ks}; let vs = #{vs}; ks.into_iter().zip(vs).collect::<#{base}>() }"
       end
       if r.nullable

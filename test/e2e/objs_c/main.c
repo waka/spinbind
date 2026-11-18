@@ -1,0 +1,66 @@
+/* オブジェクトのハンドルを C から確認する（寿命・GC・解放済みハンドルの検出） */
+#include <stdio.h>
+#include <string.h>
+#include "objs.h"
+
+static void show_err(spb_error *e) {
+  printf("raised %s: %s\n", (char *)e->cls.ptr, (char *)e->msg.ptr);
+  spb_objs_error_free(e);
+}
+
+int main(void) {
+  spb_error err;
+  void *apple = NULL, *pear = NULL, *list = NULL, *cheap = NULL;
+  int64_t n;
+  spb_bytes s;
+
+  spb_objs_item_new((const uint8_t *)"apple", 5, 120, &apple, &err);
+  spb_objs_item_new((const uint8_t *)"pear", 4, 90, &pear, &err);
+  spb_objs_shop_total(apple, pear, &n, &err);
+  printf("total: %lld\n", (long long)n);
+  spb_objs_shop_total(apple, NULL, &n, &err);
+  printf("total(nil): %lld\n", (long long)n);
+
+  /* 同じオブジェクトが返ると同じハンドルになる */
+  spb_objs_shop_cheapest(apple, pear, &cheap, &err);
+  printf("cheapest is pear: %d\n", cheap == pear);
+  spb_objs_release(cheap);
+
+  /* 状態を持つ（インスタンス変数の書き換えが見える） */
+  spb_objs_item_discount(apple, 50, &err);
+  spb_objs_shop_label(apple, &s, &err);
+  printf("label: %s\n", (char *)s.ptr);
+  spb_objs_free(s.ptr);
+
+  /* 大量に割り当てて GC を起こしても、ハンドルで持っているオブジェクトは残る */
+  spb_objs_todo_list_new(1000000, &list, &err);
+  for (int i = 0; i < 200000; i++) {
+    char buf[32];
+    int len = snprintf(buf, sizeof buf, "task-%d", i);
+    void *tmp = NULL;
+    spb_objs_item_new((const uint8_t *)buf, (size_t)len, i, &tmp, &err);
+    spb_objs_release(tmp);                       /* すぐ手放す → GC で回収される */
+    if (i % 1000 == 0) spb_objs_todo_list_add(list, (const uint8_t *)buf, (size_t)len, &n, &err);
+  }
+  printf("list size: %lld\n", (long long)n);
+  spb_objs_item_name(pear, &s, &err);
+  printf("pear still alive: %s\n", (char *)s.ptr);
+  spb_objs_free(s.ptr);
+
+  /* 例外 */
+  void *small = NULL;
+  spb_objs_todo_list_new(1, &small, &err);
+  spb_objs_todo_list_add(small, (const uint8_t *)"a", 1, &n, &err);
+  if (spb_objs_todo_list_add(small, (const uint8_t *)"b", 1, &n, &err)) show_err(&err);
+
+  /* 解放済みのハンドルは検出される */
+  spb_objs_release(small);
+  if (spb_objs_todo_list_add(small, (const uint8_t *)"c", 1, &n, &err)) show_err(&err);
+  /* NULL は nil 非許容の引数には渡せない */
+  if (spb_objs_shop_total(NULL, NULL, &n, &err)) show_err(&err);
+
+  spb_objs_release(apple);
+  spb_objs_release(pear);
+  spb_objs_release(list);
+  return 0;
+}

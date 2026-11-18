@@ -25,10 +25,12 @@ module Spinbind
             when "str_int_hash" then ["const uint8_t *const *#{n}_keys", "const size_t *#{n}_key_lens", "const int64_t *#{n}_vals", "size_t #{n}_len"]
             when "str_str_hash" then ["const uint8_t *const *#{n}_keys", "const size_t *#{n}_key_lens", "const uint8_t *const *#{n}_vals", "const size_t *#{n}_val_lens", "size_t #{n}_len"]
             when "int_int_hash" then ["const int64_t *#{n}_keys", "const int64_t *#{n}_vals", "size_t #{n}_len"]
+            when "obj" then ["void *#{n}"]
             when "int_str_hash" then ["const int64_t *#{n}_keys", "const uint8_t *const *#{n}_vals", "const size_t *#{n}_val_lens", "size_t #{n}_len"]
             else raise Error, "内部エラー: 未対応の引数型 #{t.kind}"
             end
-      out.push("uint8_t #{n}_nil") if t.nullable
+      # オブジェクトの nil は NULL ハンドルで表すので、nil フラグは付けない
+      out.push("uint8_t #{n}_nil") if t.nullable && !t.obj?
       out
     end
 
@@ -41,9 +43,10 @@ module Spinbind
             when "bool" then ["uint8_t *spb_out"]
             when "str" then ["spb_bytes *spb_out"]
             when "int_array", "float_array", "str_array" then ["spb_list *spb_out"]
+            when "obj" then ["void **spb_out"]
             else ["spb_list *spb_out_keys", "spb_list *spb_out_vals"]
             end
-      out.push("uint8_t *spb_out_nil") if t.nullable
+      out.push("uint8_t *spb_out_nil") if t.nullable && !t.obj?
       out
     end
 
@@ -101,7 +104,8 @@ typedef struct { void *ptr; size_t len; } spb_list;
 typedef struct { spb_bytes cls; spb_bytes msg; } spb_error;
 #endif
 
-/* 戻り値: 0 = 成功、1 = 例外（spb_err に内容。#{lib}_error_free で解放） */
+/* 戻り値: 0 = 成功、1 = 例外（spb_err に内容。spb_#{lib}_error_free で解放）
+   オブジェクトは void * のハンドルで受け渡す（nil は NULL） */
 C
       model.entries.each do |e|
         out += "\n/* #{e.ruby_name}: (#{e.params.map { |p| p.ty.rbs }.join(", ")}) -> #{e.ret.rbs} */\n"
@@ -111,6 +115,10 @@ C
 
 /* 戻り値として受け取った spb_bytes / spb_list の ptr を解放する */
 SPB_API void spb_#{lib}_free(void *ptr);
+/* オブジェクトのハンドル（void *）。戻り値で受け取ったハンドルは参照を 1 つ持っている。
+   使い終わったら release する。複製するときは retain する */
+SPB_API void spb_#{lib}_retain(void *handle);
+SPB_API void spb_#{lib}_release(void *handle);
 /* spb_error の中身を解放する */
 SPB_API void spb_#{lib}_error_free(spb_error *err);
 
@@ -160,6 +168,101 @@ static void spb__set_err(spb_error *err, const char *cls, const char *msg) {
   err->msg.len = strlen((const char *)err->msg.ptr);
 }
 
+/* ---- オブジェクトのハンドル表 ----
+   ホストに渡したオブジェクトを {ポインタ → 参照数} で持ち、GC の globals フックで mark して
+   回収されないようにする。Spinel の GC は非移動なので、ポインタをそのままハンドルにできる */
+static void **spb__hkeys;
+static size_t *spb__hcount;
+static size_t spb__hcap, spb__hused, spb__hdead;
+#define SPB__TOMB ((void *)1)
+static void (*spb__prev_mark)(void);
+
+static size_t spb__hslot(void *p) {
+  uintptr_t x = (uintptr_t)p;
+  x ^= x >> 17; x *= 0xed5ad4bbu; x ^= x >> 11;
+  return (size_t)x & (spb__hcap - 1);
+}
+
+/* p のスロット。無ければ (size_t)-1 */
+static size_t spb__hfind(void *p) {
+  if (!spb__hcap || !p) return (size_t)-1;
+  for (size_t i = spb__hslot(p);; i = (i + 1) & (spb__hcap - 1)) {
+    if (spb__hkeys[i] == p) return i;
+    if (!spb__hkeys[i]) return (size_t)-1;
+  }
+}
+
+static void spb__hgrow(void) {
+  size_t oc = spb__hcap;
+  void **ok = spb__hkeys;
+  size_t *on = spb__hcount;
+  spb__hcap = oc ? (spb__hused * 4 > oc ? oc * 2 : oc) : 64;
+  spb__hkeys = (void **)calloc(spb__hcap, sizeof(void *));
+  spb__hcount = (size_t *)calloc(spb__hcap, sizeof(size_t));
+  if (!spb__hkeys || !spb__hcount) abort();
+  spb__hdead = 0;
+  for (size_t j = 0; j < oc; j++) {
+    if (!ok[j] || ok[j] == SPB__TOMB) continue;
+    size_t i = spb__hslot(ok[j]);
+    while (spb__hkeys[i]) i = (i + 1) & (spb__hcap - 1);
+    spb__hkeys[i] = ok[j];
+    spb__hcount[i] = on[j];
+  }
+  free(ok);
+  free(on);
+}
+
+/* 参照を 1 つ増やす（表に無ければ加える） */
+static void spb__hretain(void *p) {
+  size_t i = spb__hfind(p);
+  if (i != (size_t)-1) { spb__hcount[i]++; return; }
+  if ((spb__hused + spb__hdead + 1) * 10 >= spb__hcap * 7) spb__hgrow();
+  i = spb__hslot(p);
+  while (spb__hkeys[i] && spb__hkeys[i] != SPB__TOMB) i = (i + 1) & (spb__hcap - 1);
+  if (spb__hkeys[i] == SPB__TOMB) spb__hdead--;
+  spb__hkeys[i] = p;
+  spb__hcount[i] = 1;
+  spb__hused++;
+}
+
+/* 参照を 1 つ減らし、0 になったら表から外す（以後は GC の対象） */
+static void spb__hrelease(void *p) {
+  size_t i = spb__hfind(p);
+  if (i == (size_t)-1) return;
+  if (--spb__hcount[i] == 0) {
+    spb__hkeys[i] = SPB__TOMB;
+    spb__hused--;
+    spb__hdead++;
+  }
+}
+
+static void spb__mark_handles(void) {
+  if (spb__prev_mark) spb__prev_mark();
+  for (size_t i = 0; i < spb__hcap; i++) {
+    if (spb__hkeys[i] && spb__hkeys[i] != SPB__TOMB) sp_gc_mark(spb__hkeys[i]);
+  }
+}
+
+/* ホストから来たハンドルを確かめてオブジェクトに戻す */
+static void *spb__unwrap(void *h, int nullable) {
+  if (!h) {
+    if (nullable) return NULL;
+    sp_raise_cls("TypeError", "spinbind: nil (NULL handle) given for a non-nullable object");
+  }
+  if (spb__hfind(h) == (size_t)-1) sp_raise_cls("ArgumentError", "spinbind: invalid or released object handle");
+  return h;
+}
+
+/* ホストへ返すオブジェクトをハンドルにする（参照を 1 つ持たせる） */
+static void *spb__wrap(void *p, int nullable, const char *what) {
+  if (!p) {
+    if (nullable) return NULL;
+    sp_raise_cls("TypeError", what);
+  }
+  spb__hretain(p);
+  return p;
+}
+
 static void spb__init_body(void *ctx) { (void)ctx; #{model.init_func}(); }
 
 /* ロックを取り、必要なら初期化してから body を _try の中で実行する */
@@ -175,6 +278,9 @@ static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
       spb__state = 2;
     } else {
       spb__state = 1;
+      /* ハンドル表を GC の root にする（init が globals フックを設定した後に連鎖させる） */
+      spb__prev_mark = sp_gc_mark_globals_hook;
+      sp_gc_mark_globals_hook = spb__mark_handles;
     }
   }
   if (spb__state == 2) {
@@ -262,6 +368,20 @@ C
 
 SPB_API void spb_#{lib}_free(void *ptr) { free(ptr); }
 
+SPB_API void spb_#{lib}_retain(void *handle) {
+  if (!handle) return;
+  pthread_mutex_lock(&spb__lock);
+  if (spb__hfind(handle) != (size_t)-1) spb__hretain(handle);
+  pthread_mutex_unlock(&spb__lock);
+}
+
+SPB_API void spb_#{lib}_release(void *handle) {
+  if (!handle) return;
+  pthread_mutex_lock(&spb__lock);
+  spb__hrelease(handle);
+  pthread_mutex_unlock(&spb__lock);
+}
+
 SPB_API void spb_#{lib}_error_free(spb_error *err) {
   if (!err) return;
   free(err->cls.ptr);
@@ -321,6 +441,9 @@ C
         return "  sp_bool #{a} = c->#{n} != 0;\n"
       when "str"
         return "  sp_String *#{a} = #{nil_test} ? NULL : spb__mk_str(c->#{n}, c->#{n}_len);\n  SP_GC_ROOT(#{a});\n"
+      when "obj"
+        # ハンドル表にあるオブジェクトなので、GC root への登録は要らない
+        return "  #{t.ctype.sub("*", " *")}#{a} = (#{t.ctype.sub("*", " *")})spb__unwrap(c->#{n}, #{t.nullable ? 1 : 0});\n"
       end
       ctor = { "int_array" => "sp_IntArray", "float_array" => "sp_FloatArray", "str_array" => "sp_StrArray",
                "str_int_hash" => "sp_StrIntHash", "str_str_hash" => "sp_StrStrHash",
@@ -354,6 +477,8 @@ C
         return "  *c->spb_out = r;\n"
       when "bool"
         return "  *c->spb_out = r ? 1 : 0;\n"
+      when "obj"
+        return "  *c->spb_out = spb__wrap(r, #{t.nullable ? 1 : 0}, \"spinbind: #{t.rbs} expected but got nil\");\n"
       end
       conv = case t.kind
              when "str" then "spb__out_str(r, c->spb_out);"

@@ -2,13 +2,13 @@
 require "spinbind"
 
 def show(rbs)
-  k = Spinbind::Types.kind_of(rbs)
-  puts k.nil? ? "#{rbs} => unsupported" : "#{rbs} => #{k[0]}#{k[1] ? "?" : ""} #{Spinbind::Types.expected_ctype(k[0], k[1])}"
+  k = Spinbind::Types.kind_of(rbs, ["TodoList"])
+  puts k.nil? ? "#{rbs} => unsupported" : "#{rbs} => #{k[0]}#{k[1] ? "?" : ""} #{k[0] == "obj" ? k[2] : Spinbind::Types.expected_ctype(k[0], k[1])}"
 end
 
 ["Integer", "Integer?", "Float?", "bool", "String?", "void",
  "Array[Integer]", "Array[ String ]?", "Hash[String, Integer]", "Hash[Integer,String]",
- "Hash[String, Float]", "Symbol", "Array[Array[Integer]]"].each { |r| show(r) }
+ "Hash[String, Float]", "Symbol", "Array[Array[Integer]]", "TodoList?"].each { |r| show(r) }
 
 s = Spinbind::Rbs.parse_sig("(Integer a, Hash[String, Integer], String?) -> Array[Integer]?", "x.rb:1")
 puts s.params.join(" | ")

@@ -53,6 +53,18 @@ echo "e2e: Rust app ok"
 diff -u test/e2e/kinds_rust/expected.txt "$TMP/out_kinds.txt"
 echo "e2e: Rust kinds ok"
 
+# オブジェクトの受け渡し: test/e2e/objs_core を C（静的ライブラリ）と Rust で確認する
+(cd test/e2e/objs_core && spin run spinbind)
+ON="$ROOT/test/e2e/objs_core/bindings/native"
+OL="$ON/$(basename "$L")"
+cc -O1 -Wall -I"$ON" test/e2e/objs_c/main.c "$OL/libobjs.a" $(cat "$OL/objs.libs") -lpthread -o "$TMP/objs_host"
+"$TMP/objs_host" > "$TMP/out_objs_c.txt"
+diff -u test/e2e/objs_c/expected.txt "$TMP/out_objs_c.txt"
+echo "e2e: C objs ok"
+(cd test/e2e/objs_rust && cargo run -q) > "$TMP/out_objs_rust.txt"
+diff -u test/e2e/objs_rust/expected.txt "$TMP/out_objs_rust.txt"
+echo "e2e: Rust objs ok"
+
 # C#: WSL の dotnet があればそれを、無ければ WSL 相互運用で Windows 側の dotnet.exe を使う
 DOTNET=""
 if command -v dotnet > /dev/null 2>&1; then
@@ -68,7 +80,7 @@ elif [ -e /proc/sys/fs/binfmt_misc/WSLInterop ] && [ -x "/mnt/c/Program Files/do
   scripts/export-csharp-check.sh "$CSROOT" > /dev/null
 fi
 if [ -n "$DOTNET" ]; then
-  for app in examples/app/csharp test/e2e/kinds_csharp; do
+  for app in examples/app/csharp test/e2e/kinds_csharp test/e2e/objs_csharp; do
     (cd "$CSROOT/$app" && "$DOTNET" run) | tr -d '\r' > "$TMP/out_cs.txt"
     diff -u "$app/expected.txt" "$TMP/out_cs.txt"
     echo "e2e: C# $app ok"

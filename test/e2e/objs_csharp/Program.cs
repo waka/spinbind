@@ -1,0 +1,71 @@
+// オブジェクトの受け渡しを C# から通す e2e テスト
+using ObjsCore;
+
+using var apple = new Item("apple", 120);
+using var pear = new Item("pear", 90);
+Console.WriteLine($"name/price: {apple.Name()} {apple.Price()}");
+Console.WriteLine($"total: {Shop.Total(apple, pear)} {Shop.Total(apple, null)}");
+
+// 同じ Ruby オブジェクトが返ると SameObject が真になる
+using (var cheap = Shop.Cheapest(apple, pear))
+{
+    Console.WriteLine($"cheapest is pear: {cheap.SameObject(pear)}");
+}
+
+apple.Discount(50);
+Console.WriteLine($"label: {Shop.Label(apple)}");
+Console.WriteLine($"label(null): {Shop.Label(null)}");
+
+using var list = new TodoList(3);
+Console.WriteLine($"empty? {list.IsEmpty()}");
+list.Add("milk");
+list.Add("bread");
+using var other = new TodoList(5);
+other.Add("butter");
+using var merged = list.Merge(other);
+Console.WriteLine($"merged: {string.Join(",", merged.Items())} cap={merged.Cap()}");
+Console.WriteLine($"find: {merged.Find("br") ?? "null"} {merged.Find("zz") ?? "null"}");
+
+list.Add("eggs");
+try
+{
+    list.Add("jam");
+    Console.WriteLine("unexpected ok");
+}
+catch (SpinelException e)
+{
+    Console.WriteLine($"full: {e.ClassName}: {e.RubyMessage}");
+}
+
+// Dispose 済みの参照は使えない
+var gone = new Item("gone", 1);
+gone.Dispose();
+try
+{
+    gone.Name();
+}
+catch (ObjectDisposedException)
+{
+    Console.WriteLine("disposed: ObjectDisposedException");
+}
+
+// Dispose せずに捨てたものはファイナライザで解放される。持っている参照は生き残る
+for (int i = 0; i < 100_000; i++)
+{
+    _ = new Item($"tmp-{i}", i);
+}
+GC.Collect();
+GC.WaitForPendingFinalizers();
+for (int i = 0; i < 100_000; i++)
+{
+    using var tmp = new Item($"tmp2-{i}", i);
+}
+Console.WriteLine($"pear still alive: {pear.Name()}");
+
+// 複数スレッドから使う
+using var shared = new TodoList(10_000);
+Parallel.For(0, 4, t =>
+{
+    for (int i = 0; i < 1000; i++) shared.Add($"t{t}-{i}");
+});
+Console.WriteLine($"threads: {shared.Items().Length}");

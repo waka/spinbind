@@ -81,6 +81,26 @@ namespace HogeCore
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern void spb_hoge_core_error_free(SpbError* err);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void spb_hoge_core_retain(void* handle);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void spb_hoge_core_release(void* handle);
+    }
+
+    /// <summary>Ruby オブジェクトへの参照。解放されると Ruby 側で GC の対象になる（Dispose し忘れてもファイナライザで解放される）</summary>
+    internal sealed unsafe class SpbHandle : SafeHandle
+    {
+        internal SpbHandle(IntPtr h) : base(IntPtr.Zero, true) { SetHandle(h); }
+
+        public override bool IsInvalid => handle == IntPtr.Zero;
+
+        protected override bool ReleaseHandle()
+        {
+            Native.spb_hoge_core_release((void*)handle);
+            return true;
+        }
     }
 
     internal static unsafe class Interop

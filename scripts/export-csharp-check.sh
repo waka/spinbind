@@ -7,7 +7,8 @@ set -eu
 cd "$(dirname "$0")/.."
 DEST=$1
 for p in examples/bindings/csharp examples/bindings/native/win-x64 examples/app/csharp \
-         test/e2e/kinds_core/bindings/csharp test/e2e/kinds_core/bindings/native/win-x64 test/e2e/kinds_csharp; do
+         test/e2e/kinds_core/bindings/csharp test/e2e/kinds_core/bindings/native/win-x64 test/e2e/kinds_csharp \
+         test/e2e/objs_core/bindings/csharp test/e2e/objs_core/bindings/native/win-x64 test/e2e/objs_csharp; do
   [ -e "$p" ] || { echo "$p がありません（先にバインディングを生成してください）" >&2; exit 1; }
   mkdir -p "$DEST/$p"
   # bin/ obj/ は持っていかない
@@ -18,4 +19,4 @@ for p in examples/bindings/csharp examples/bindings/native/win-x64 examples/app/
 done
 echo "コピーしました: $DEST"
 echo "Windows で次を実行し、出力を expected.txt と比べてください:"
-printf '%s\n' '  cd examples\app\csharp; dotnet run' '  cd test\e2e\kinds_csharp; dotnet run'
+printf '%s\n' '  cd examples\app\csharp; dotnet run' '  cd test\e2e\kinds_csharp; dotnet run' '  cd test\e2e\objs_csharp; dotnet run'

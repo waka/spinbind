@@ -1,0 +1,12 @@
+name/price: apple 120
+total: 210 120
+cheapest is pear: True
+label: apple: 60
+label(null): (none)
+empty? True
+merged: milk,bread,butter cap=8
+find: bread null
+full: ArgumentError: list is full
+disposed: ObjectDisposedException
+pear still alive: pear
+threads: 4000

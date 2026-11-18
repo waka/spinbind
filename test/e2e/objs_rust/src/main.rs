@@ -1,0 +1,60 @@
+// オブジェクトの受け渡しを Rust から通す e2e テスト
+use objs::{shop, Item, TodoList};
+
+fn main() -> objs::Result<()> {
+    let apple = Item::new("apple", 120)?;
+    let pear = Item::new("pear", 90)?;
+    println!("name/price: {} {}", apple.name()?, apple.price()?);
+    println!("total: {} {}", shop::total(&apple, Some(&pear))?, shop::total(&apple, None)?);
+
+    // 同じ Ruby オブジェクトが返ると same_object が真になる
+    let cheap = shop::cheapest(&apple, &pear)?;
+    println!("cheapest is pear: {}", cheap.same_object(&pear));
+
+    // 状態の変化は、同じオブジェクトを指す別の参照からも見える
+    let alias = apple.clone();
+    apple.discount(50)?;
+    println!("label via alias: {}", shop::label(Some(&alias))?);
+    println!("label(nil): {}", shop::label(None)?);
+
+    let list = TodoList::new(3)?;
+    println!("empty? {}", list.is_empty()?);
+    list.add("milk")?;
+    list.add("bread")?;
+    let other = TodoList::new(5)?;
+    other.add("butter")?;
+    let merged = list.merge(&other)?;
+    println!("merged: {:?} cap={}", merged.items()?, merged.cap()?);
+    println!("find: {:?} {:?}", merged.find("br")?, merged.find("zz")?);
+
+    list.add("eggs")?;
+    match list.add("jam") {
+        Ok(_) => println!("unexpected ok"),
+        Err(e) => println!("full: {}: {}", e.class, e.message),
+    }
+
+    // 大量に作って捨てる（Drop で release → GC で回収）。持っている参照は生き残る
+    for i in 0..100_000 {
+        let tmp = Item::new(&format!("tmp-{}", i), i)?;
+        drop(tmp);
+    }
+    println!("pear still alive: {}", pear.name()?);
+
+    // 別スレッドからも使える（Send + Sync）
+    let shared = std::sync::Arc::new(TodoList::new(10_000)?);
+    let hs: Vec<_> = (0..4)
+        .map(|t| {
+            let l = shared.clone();
+            std::thread::spawn(move || {
+                for i in 0..1000 {
+                    l.add(&format!("t{}-{}", t, i)).unwrap();
+                }
+            })
+        })
+        .collect();
+    for h in hs {
+        h.join().unwrap();
+    }
+    println!("threads: {}", shared.items()?.len());
+    Ok(())
+}

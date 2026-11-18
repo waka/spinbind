@@ -4,10 +4,10 @@ module Spinbind
     TARGETS = ["rust", "csharp"]
     # Rust の組み込みクレートと衝突する名前
     RUST_RESERVED = ["core", "std", "alloc", "proc_macro", "test"]
-    KNOWN_KEYS = ["entry", "entries", "out", "targets", "lib", "platforms"]
+    KNOWN_KEYS = ["entry", "entries", "classes", "out", "targets", "lib", "platforms"]
 
     attr_reader :root, :package, :entry, :entries, :out_dir, :targets,
-                :lib_name, :platforms, :rust_crate, :csharp_namespace
+                :lib_name, :platforms, :rust_crate, :csharp_namespace, :classes
 
     def self.load(root)
       path = File.join(root, "spin.toml")
@@ -28,8 +28,17 @@ module Spinbind
 
       @entry = str_or(toml.get("spinbind", "entry"), @package + ".rb")
       @entries = toml.get_array("spinbind", "entries")
-      raise Error, "[spinbind] entries が空です（例: entries = [\"Hoge.add\"]）" if @entries.empty?
       @entries.each { |e| check_entry(e) }
+      # new と public インスタンスメソッドを公開するクラス
+      @classes = toml.get_array("spinbind", "classes")
+      @classes.each do |c|
+        if c.include?("::") || !(c[0] >= "A" && c[0] <= "Z")
+          raise Error, "[spinbind] classes の `#{c}` はトップレベルのクラス名で書いてください（ネストしたクラスは未対応です）"
+        end
+      end
+      if @entries.empty? && @classes.empty?
+        raise Error, "[spinbind] entries も classes も空です（例: entries = [\"Hoge.add\"]、classes = [\"TodoList\"]）"
+      end
 
       @out_dir = File.expand_path(str_or(toml.get("spinbind", "out"), "bindings"), root)
       @targets = toml.has?("spinbind", "targets") ? toml.get_array("spinbind", "targets") : TARGETS.dup

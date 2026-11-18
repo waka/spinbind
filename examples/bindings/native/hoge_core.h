@@ -28,7 +28,8 @@ typedef struct { void *ptr; size_t len; } spb_list;
 typedef struct { spb_bytes cls; spb_bytes msg; } spb_error;
 #endif
 
-/* 戻り値: 0 = 成功、1 = 例外（spb_err に内容。hoge_core_error_free で解放） */
+/* 戻り値: 0 = 成功、1 = 例外（spb_err に内容。spb_hoge_core_error_free で解放）
+   オブジェクトは void * のハンドルで受け渡す（nil は NULL） */
 
 /* Hoge.add: (Integer, Integer) -> Integer */
 SPB_API int32_t spb_hoge_core_hoge_add(int64_t a, int64_t b, int64_t *spb_out, spb_error *spb_err);
@@ -59,6 +60,10 @@ SPB_API int32_t spb_hoge_core_hoge_check(int64_t n, int64_t *spb_out, spb_error 
 
 /* 戻り値として受け取った spb_bytes / spb_list の ptr を解放する */
 SPB_API void spb_hoge_core_free(void *ptr);
+/* オブジェクトのハンドル（void *）。戻り値で受け取ったハンドルは参照を 1 つ持っている。
+   使い終わったら release する。複製するときは retain する */
+SPB_API void spb_hoge_core_retain(void *handle);
+SPB_API void spb_hoge_core_release(void *handle);
 /* spb_error の中身を解放する */
 SPB_API void spb_hoge_core_error_free(spb_error *err);
 

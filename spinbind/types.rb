@@ -18,25 +18,27 @@ module Spinbind
     SUPPORTED = "Integer, Float, bool, String, それらの `?`、Array[Integer|Float|String]、" \
                 "Hash[String, Integer|String]、Hash[Integer, Integer|String]"
 
-    # RBS の型表記を [kind, nullable] にする。未対応なら nil
-    def self.kind_of(rbs)
+    # RBS の型表記を [kind, nullable, クラス名] にする。未対応なら nil。
+    # classes は [spinbind] classes（インスタンスを受け渡せるクラス）
+    def self.kind_of(rbs, classes)
       t = rbs.strip
       nullable = false
       if t.end_with?("?")
         nullable = true
         t = t[0, t.length - 1].strip
       end
-      return ["void", false] if t == "void" && !nullable
+      return ["void", false, ""] if t == "void" && !nullable
       k = SCALARS[t]
-      return [k, nullable] unless k.nil?
+      return [k, nullable, ""] unless k.nil?
+      return ["obj", nullable, t] if classes.include?(t)
       if t.start_with?("Array[") && t.end_with?("]")
         e = ELEMS[t[6, t.length - 7].strip]
-        return [e + "_array", nullable] unless e.nil?
+        return [e + "_array", nullable, ""] unless e.nil?
       end
       if t.start_with?("Hash[") && t.end_with?("]")
         kv = Rbs.split_top(t[5, t.length - 6]).map { |x| x.strip }.join(",")
         h = HASHES[kv]
-        return [h, nullable] unless h.nil?
+        return [h, nullable, ""] unless h.nil?
       end
       nil
     end
@@ -48,11 +50,27 @@ module Spinbind
       CTYPES[kind]
     end
 
-    def self.make_ty(rbs, ctype, what)
-      k = kind_of(rbs)
-      raise Error, "#{what}: 型 `#{rbs}` はエクスポートできません（対応: #{SUPPORTED}）" if k.nil?
+    def self.make_ty(rbs, ctype, what, classes)
+      k = kind_of(rbs, classes)
+      if k.nil?
+        b = base(rbs)
+        if b.length > 0 && b[0] >= "A" && b[0] <= "Z" && !b.include?("[")
+          raise Error, "#{what}: クラス `#{b}` のインスタンスを受け渡すには、[spinbind] classes に `#{b}` を追加してください"
+        end
+        raise Error, "#{what}: 型 `#{rbs}` はエクスポートできません（対応: #{SUPPORTED}、[spinbind] classes のクラス）"
+      end
       if k[0] == "bool" && k[1]
         raise Error, "#{what}: `bool?` はエクスポートできません"
+      end
+      if k[0] == "obj"
+        if ctype == "sp_" + k[2]
+          raise Error, "#{what}: クラス #{k[2]} は spinel が値型（構造体の値渡し）にしたため、インスタンスを受け渡せません" \
+                       "（Spinel は不変で小さなクラスを値型にすることがあります）"
+        end
+        if ctype != "sp_" + k[2] + "*"
+          raise Error, "#{what}: RBS は `#{rbs}` ですが、spinel のコンパイル結果は `#{ctype}` です"
+        end
+        return Ty.new("obj", k[1], rbs, ctype, k[2])
       end
       exp = expected_ctype(k[0], k[1])
       if exp != ctype
@@ -79,56 +97,63 @@ module Spinbind
       true
     end
 
-    # 設定・契約ヘッダ・--emit-types の定義情報から IR を作る
-    def self.build(config, funcs, defs, init_func)
+    # 設定・契約ヘッダ・--emit-types の定義情報から IR を作る。
+    # names は公開する "Mod.meth"（ファサード関数を含む）、fns はファサード関数の対応表
+    def self.build(config, funcs, defs, init_func, names, fns)
       entries = []
       errors = []
-      config.entries.each do |name|
+      names.each do |name|
+        fn = fns.find { |x| x.entry == name }
+        label = fn.nil? ? name : (fn.role == "ctor" ? fn.cls + ".new" : fn.cls + "#" + fn.rmeth)
         dot = name.index(".")
         mod = name[0, dot]
         meth = name[dot + 1, name.length - dot - 1]
         cname = Contract.c_func_name(mod, meth)
         f = funcs[cname]
         if f.nil?
-          errors.push("#{name}: 契約ヘッダに #{cname} がありません")
+          errors.push("#{label}: 契約ヘッダに #{cname} がありません")
           next
         end
         d = defs[name]
         if d.nil?
-          errors.push("#{name}: spinel の型情報に定義が見つかりません")
+          errors.push("#{label}: spinel の型情報に定義が見つかりません")
           next
         end
         begin
           sig = Rbs.annotation_at(d.file, d.line, config.root)
           inferred = Rbs.parse_sig(d.signature, "spinel の推論")
           if sig.nil?
-            errors.push("#{name}: inline RBS 注釈がありません（spinel の推論では `#: #{d.signature}`。nil を返しうるなら `?` を付けて def の直前に書いてください）")
+            errors.push("#{label}: inline RBS 注釈がありません（spinel の推論では `#: #{d.signature}`。nil を返しうるなら `?` を付けて def の直前に書いてください）")
             next
           end
           if sig.params.length != f.params.length
-            errors.push("#{name} (#{sig.location}): RBS の引数は #{sig.params.length} 個ですが、メソッドは #{f.params.length} 個です")
+            errors.push("#{label} (#{sig.location}): RBS の引数は #{sig.params.length} 個ですが、メソッドは #{f.params.length} 個です")
             next
           end
           unless same_shape?(sig, inferred)
-            errors.push("#{name} (#{sig.location}): RBS 注釈が spinel に適用されていません（推論結果は `#{d.signature}`）")
+            errors.push("#{label} (#{sig.location}): RBS 注釈が spinel に適用されていません（推論結果は `#{d.signature}`）")
             next
           end
           params = []
           f.params.each_with_index do |cp, i|
             pname = cp[1].start_with?("lv_") ? cp[1][3, cp[1].length - 3] : cp[1]
-            params.push(Param.new(pname, make_ty(sig.params[i], cp[0], "#{name} (#{sig.location}) の引数 #{pname}")))
+            params.push(Param.new(pname, make_ty(sig.params[i], cp[0], "#{label} の引数 #{pname}", config.classes)))
           end
-          ret = make_ty(sig.ret, f.ret, "#{name} (#{sig.location}) の戻り値")
+          ret = make_ty(sig.ret, f.ret, "#{label} の戻り値", config.classes)
           params.each do |p|
-            raise Error, "#{name} (#{sig.location}) の引数 #{p.name}: void は引数にできません" if p.ty.void?
+            raise Error, "#{label} の引数 #{p.name}: void は引数にできません" if p.ty.void?
           end
-          entries.push(Entry.new(mod, meth, cname, params, ret, sig.location))
+          if fn.nil?
+            entries.push(Entry.new(mod, meth, cname, params, ret, sig.location))
+          else
+            entries.push(Entry.new(mod, meth, cname, params, ret, fn.location, fn.role, fn.cls, fn.rmeth))
+          end
         rescue Error => e
           errors.push(e.message)
         end
       end
       raise Error, "エクスポートできないメソッドがあります:\n  " + errors.join("\n  ") unless errors.empty?
-      Model.new(init_func, init_func + "_try", entries)
+      Model.new(init_func, init_func + "_try", entries, config.classes)
     end
   end
 end

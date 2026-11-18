@@ -8,14 +8,20 @@ module Spinbind
   #   nullable: nil になりうるか（RBS の `T?`）
   #   rbs:      元の RBS 表記
   #   ctype:    契約ヘッダ上の C の型
+  #   cls:      kind が "obj"（公開クラスのインスタンス）のときのクラス名
   class Ty
-    attr_reader :kind, :nullable, :rbs, :ctype
+    attr_reader :kind, :nullable, :rbs, :ctype, :cls
 
-    def initialize(kind, nullable, rbs, ctype)
+    def initialize(kind, nullable, rbs, ctype, cls = "")
       @kind = kind
       @nullable = nullable
       @rbs = rbs
       @ctype = ctype
+      @cls = cls
+    end
+
+    def obj?
+      @kind == "obj"
     end
 
     def array?
@@ -44,31 +50,55 @@ module Spinbind
   #   mod / meth: Ruby のモジュール名とメソッド名（"Hoge", "valid?"）
   #   c_func:     契約ヘッダ上の関数名（"sp_Hoge_s_valid_p"）
   #   location:   RBS 注釈のある場所（"hoge.rb:12"）
+  #   role:       "fn"（モジュール関数）/ "ctor"（クラスの new）/ "method"（インスタンスメソッド）
+  #   cls, rmeth: role が ctor / method のときの元のクラス名とメソッド名。
+  #               method の場合、params の先頭はレシーバ（self_）
   class Entry
-    attr_reader :mod, :meth, :c_func, :params, :ret, :location
+    attr_reader :mod, :meth, :c_func, :params, :ret, :location, :role, :cls, :rmeth
 
-    def initialize(mod, meth, c_func, params, ret, location)
+    def initialize(mod, meth, c_func, params, ret, location, role = "fn", cls = "", rmeth = "")
       @mod = mod
       @meth = meth
       @c_func = c_func
       @params = params
       @ret = ret
       @location = location
+      @role = role
+      @cls = cls
+      @rmeth = rmeth == "" ? meth : rmeth
     end
 
     def ruby_name
+      return @cls + ".new" if @role == "ctor"
+      return @cls + "#" + @rmeth if @role == "method"
       @mod + "." + @meth
+    end
+
+    # ホスト側から見える引数（インスタンスメソッドのレシーバを除く）
+    def host_params
+      @role == "method" ? @params[1, @params.length - 1] : @params
     end
   end
 
   # 生成対象全体
   class Model
-    attr_reader :init_func, :try_func, :entries
+    attr_reader :init_func, :try_func, :entries, :classes
 
-    def initialize(init_func, try_func, entries)
+    def initialize(init_func, try_func, entries, classes = [])
       @init_func = init_func
       @try_func = try_func
       @entries = entries
+      @classes = classes
+    end
+
+    # モジュール関数だけ
+    def functions
+      @entries.select { |e| e.role == "fn" }
+    end
+
+    # クラス cls の new とインスタンスメソッド
+    def members(cls)
+      @entries.select { |e| e.role != "fn" && e.cls == cls }
     end
 
     # 人が読むための IR ダンプ

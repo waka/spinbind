@@ -1,0 +1,9 @@
+total: 210
+total(nil): 120
+cheapest is pear: 1
+label: apple: 60
+list size: 200
+pear still alive: pear
+raised ArgumentError: list is full
+raised ArgumentError: spinbind: invalid or released object handle
+raised TypeError: spinbind: nil (NULL handle) given for a non-nullable object

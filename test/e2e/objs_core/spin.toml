@@ -1,0 +1,16 @@
+[package]
+name = "objs"
+version = "0.1.0"
+
+[dependencies]
+spinbind = { path = "../../.." }
+
+[spinbind]
+entries = ["Shop.total", "Shop.cheapest", "Shop.label"]
+classes = ["TodoList", "Item"]
+out = "bindings"
+targets = ["rust", "csharp"]
+platforms = ["linux", "windows"]
+
+[spinbind.csharp]
+namespace = "ObjsCore"

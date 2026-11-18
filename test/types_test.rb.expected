@@ -11,6 +11,7 @@ Hash[Integer,String] => int_str_hash sp_IntStrHash*
 Hash[String, Float] => unsupported
 Symbol => unsupported
 Array[Array[Integer]] => unsupported
+TodoList? => obj? TodoList
 Integer | Hash[String, Integer] | String?
 Array[Integer]?
 error: x.rb:2: 省略可能引数・可変長引数・キーワード引数はエクスポートできません: ?Integer

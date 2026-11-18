@@ -66,7 +66,8 @@ module Spinbind
       File.write(header, GenShim.header(lib, model))
       shim_c = File.join(config.build_dir, lib + "_shim.c")
       File.write(shim_c, GenShim.source(lib, model, File.basename(core_c, ".c") + ".h"))
-      exports = model.entries.map { |e| Names.shim_func(lib, e) } + ["spb_#{lib}_free", "spb_#{lib}_error_free"]
+      exports = model.entries.map { |e| Names.shim_func(lib, e) } +
+                ["spb_#{lib}_free", "spb_#{lib}_error_free", "spb_#{lib}_retain", "spb_#{lib}_release"]
 
       outs = [header]
       config.platforms.each do |name|

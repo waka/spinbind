@@ -78,6 +78,8 @@ pub mod ffi {
         pub fn spb_hoge_core_hoge_word_count(text: *const u8, text_len: usize, spb_out_keys: *mut SpbList, spb_out_vals: *mut SpbList, spb_err: *mut SpbError) -> i32;
         pub fn spb_hoge_core_hoge_check(n: i64, spb_out: *mut i64, spb_err: *mut SpbError) -> i32;
         pub fn spb_hoge_core_free(ptr: *mut std::ffi::c_void);
+        pub fn spb_hoge_core_retain(handle: *mut std::ffi::c_void);
+        pub fn spb_hoge_core_release(handle: *mut std::ffi::c_void);
         pub fn spb_hoge_core_error_free(err: *mut SpbError);
     }
 }
@@ -363,7 +365,7 @@ impl<K: Borrow<i64>, V: AsRef<str>> IntStrMap for &[(K, V)] {
 /// Ruby の `Hoge` モジュール
 pub mod hoge {
     #[allow(unused_imports)]
-    use super::{ffi, Result};
+    use crate::{ffi, Result};
     #[allow(unused_imports)]
     use std::collections::HashMap;
     #[allow(unused_imports)]
@@ -375,7 +377,7 @@ pub mod hoge {
         let mut err = ffi::SpbError::empty();
         unsafe {
             let rc = ffi::spb_hoge_core_hoge_add(a, b, &mut out, &mut err);
-            super::check(rc, &mut err)?;
+            crate::check(rc, &mut err)?;
             Ok(out)
         }
     }
@@ -386,8 +388,8 @@ pub mod hoge {
         let mut err = ffi::SpbError::empty();
         unsafe {
             let rc = ffi::spb_hoge_core_hoge_greet(name.as_ptr(), name.len(), &mut out, &mut err);
-            super::check(rc, &mut err)?;
-            super::take_string(out)
+            crate::check(rc, &mut err)?;
+            crate::take_string(out)
         }
     }
 
@@ -398,7 +400,7 @@ pub mod hoge {
         let mut err = ffi::SpbError::empty();
         unsafe {
             let rc = ffi::spb_hoge_core_hoge_find_index(list.as_ptr(), list.len(), v, &mut out, &mut out_nil, &mut err);
-            super::check(rc, &mut err)?;
+            crate::check(rc, &mut err)?;
             if out_nil != 0 {
                 return Ok(None);
             }
@@ -413,7 +415,7 @@ pub mod hoge {
         let mut err = ffi::SpbError::empty();
         unsafe {
             let rc = ffi::spb_hoge_core_hoge_half(n.unwrap_or_default(), n.is_none() as u8, &mut out, &mut out_nil, &mut err);
-            super::check(rc, &mut err)?;
+            crate::check(rc, &mut err)?;
             if out_nil != 0 {
                 return Ok(None);
             }
@@ -427,7 +429,7 @@ pub mod hoge {
         let mut err = ffi::SpbError::empty();
         unsafe {
             let rc = ffi::spb_hoge_core_hoge_positive_p(n, &mut out, &mut err);
-            super::check(rc, &mut err)?;
+            crate::check(rc, &mut err)?;
             Ok(out != 0)
         }
     }
@@ -440,8 +442,8 @@ pub mod hoge {
         let mut err = ffi::SpbError::empty();
         unsafe {
             let rc = ffi::spb_hoge_core_hoge_lengths(v_words_ptrs.as_ptr(), v_words_lens.as_ptr(), words.len(), &mut out, &mut err);
-            super::check(rc, &mut err)?;
-            Ok(super::take_i64s(out))
+            crate::check(rc, &mut err)?;
+            Ok(crate::take_i64s(out))
         }
     }
 
@@ -451,7 +453,7 @@ pub mod hoge {
         let mut err = ffi::SpbError::empty();
         unsafe {
             let rc = ffi::spb_hoge_core_hoge_sum(xs.as_ptr(), xs.len(), &mut out, &mut err);
-            super::check(rc, &mut err)?;
+            crate::check(rc, &mut err)?;
             Ok(out)
         }
     }
@@ -463,8 +465,8 @@ pub mod hoge {
         let mut err = ffi::SpbError::empty();
         unsafe {
             let rc = ffi::spb_hoge_core_hoge_word_count(text.as_ptr(), text.len(), &mut out_k, &mut out_v, &mut err);
-            super::check(rc, &mut err)?;
-            Ok({ let ks = super::take_strings(out_k)?; let vs = super::take_i64s(out_v); ks.into_iter().zip(vs).collect::<HashMap<String, i64>>() })
+            crate::check(rc, &mut err)?;
+            Ok({ let ks = crate::take_strings(out_k)?; let vs = crate::take_i64s(out_v); ks.into_iter().zip(vs).collect::<HashMap<String, i64>>() })
         }
     }
 
@@ -474,7 +476,7 @@ pub mod hoge {
         let mut err = ffi::SpbError::empty();
         unsafe {
             let rc = ffi::spb_hoge_core_hoge_check(n, &mut out, &mut err);
-            super::check(rc, &mut err)?;
+            crate::check(rc, &mut err)?;
             Ok(out)
         }
     }

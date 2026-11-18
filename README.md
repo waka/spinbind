@@ -125,7 +125,8 @@ spin run spinbind [-- OPTIONS]
 
 | キー | 既定値 | 意味 |
 |---|---|---|
-| `entries` | （必須） | 公開するメソッド。`"Module.method"` の形で並べる（`spin ext` の `[ext] entries` と同じ書式）。対象は `def self.xxx` だけ |
+| `entries` | `[]` | 公開するモジュール関数。`"Module.method"` の形で並べる（`spin ext` の `[ext] entries` と同じ書式）。対象は `def self.xxx` だけ |
+| `classes` | `[]` | インスタンスを受け渡すクラス。`new` と public インスタンスメソッドが公開される（後述の「クラスとオブジェクト」）。`entries` と `classes` のどちらかは必須 |
 | `entry` | `"<package name>.rb"` | spinel に渡す入口ファイル。公開するメソッドがすべて `require` で届く必要がある |
 | `out` | `"bindings"` | 出力先ディレクトリ（`spin.toml` からの相対パス） |
 | `targets` | `["rust", "csharp"]` | 生成するバインディング |
@@ -157,14 +158,15 @@ spin 自体は `[spinbind]` セクションを読まずに無視するので、`
 | `Hash[Integer, Integer]` | 同上 | `HashMap<i64, i64>` | 同上 | `Dictionary<long, long>` |
 | `Hash[Integer, String]` | 同上 | `HashMap<i64, String>` | 同上 | `Dictionary<long, string>` |
 | `void`（戻り値のみ） | — | `()` | — | `void` |
+| `classes` のクラス（例: `TodoList`） | `&TodoList` | `TodoList` | `TodoList` | `TodoList` |
 | `T?`（`bool` 以外） | `Option<T>`（※） | `Option<T>` | `T?` | `T?` |
 
 ※ Rust で nil 許容の `Array[String]` と Hash の引数は、`Option<&dyn StrList>` や `Option<&dyn StrIntMap>` などになります。`None` は型注釈なしで渡せ、`Some(&...)` には `Vec`、配列、スライス、`HashMap`、`BTreeMap` などをそのまま渡せます。
 
-- 値はすべて境界でコピーされます。ホスト側が Spinel のオブジェクトを保持することはありません。
+- `classes` のクラス以外の値は、すべて境界でコピーされます。
 - String は UTF-8 として受け渡します。Ruby から UTF-8 として不正なバイト列が返った場合は、`EncodingError` になります。
 - Hash のキーは C 文字列として渡るので、NUL 文字を含むキーは扱えません。
-- 上の表にない型はエラーになります。対応していないのは、Symbol、ネストした配列、`Hash[String, Float]`、オブジェクト、ブロックなどです。
+- 上の表にない型はエラーになります。対応していないのは、Symbol、ネストした配列、`Hash[String, Float]`、オブジェクトの配列や Hash、ブロックなどです。
 
 ### エラーになる例
 
@@ -179,6 +181,94 @@ spinbind: エクスポートできないメソッドがあります:
 ```
 
 最後の例は、Spinel の推論で nil になりうると判断された値です（モジュールのインスタンス変数など）。注釈を `Integer?` に変えるか、nil にならない書き方にしてください。
+
+## クラスとオブジェクト
+
+`[spinbind] classes` に書いたクラスは、インスタンスをホスト（Rust / C#）との間で受け渡せます。ホストは Ruby オブジェクトへの参照を持ち、メソッドを呼べます。
+
+```toml
+[spinbind]
+entries = ["Shop.total"]
+classes = ["TodoList", "Item"]
+```
+
+```ruby
+class TodoList
+  #: (Integer) -> void
+  def initialize(cap) = (@items = []; @cap = cap)
+
+  #: (String) -> Integer
+  def add(title)
+    raise ArgumentError, "list is full" if @items.size >= @cap
+    @items << title
+    @items.size
+  end
+
+  #: () -> Array[String]
+  def items = @items.dup
+
+  private
+
+  def secret = 42        # private は公開されない
+end
+
+module Shop
+  #: (Item, Item?) -> Integer
+  def self.total(a, b) = b.nil? ? a.price : a.price + b.price
+end
+```
+
+- **公開されるもの**: `new` と、public なインスタンスメソッドがすべて公開されます。`initialize` と公開するメソッドには、inline RBS が必須です（`initialize` の戻り値は `void` と書きます）。公開したくないメソッドは `private` にしてください。
+- **ほかの型での利用**: `classes` のクラスは、モジュール関数やほかのメソッドの引数・戻り値にも使えます（nil 許容の `TodoList?` も使えます）。
+- **参照の意味**: Ruby と同じく参照の受け渡しです。同じオブジェクトを指す参照はどれも、状態の変化を共有します。同じ Ruby オブジェクトが返ってきた場合は、同じハンドルになります。
+- **寿命**: ホストが参照を持っている間は、Ruby 側の GC から守られます。最後の参照を手放すと、GC の対象になります。
+
+### Rust
+
+```rust
+use objs::{shop, Item, TodoList};
+
+let list = TodoList::new(3)?;            // TodoList.new
+list.add("milk")?;                        // &self で呼べる
+let items: Vec<String> = list.items()?;
+let alias = list.clone();                 // 同じ Ruby オブジェクトへの参照を増やす
+assert!(alias.same_object(&list));
+let apple = Item::new("apple", 120)?;
+shop::total(&apple, None)?;
+```
+
+- クラスはクレート直下の構造体になります（`objs::TodoList`）。
+- `Drop` で参照を手放し、`Clone` で参照を増やします（中身は複製しません）。同一性は `same_object` で比べます。
+- `Send + Sync` なので、`Arc` で共有して複数のスレッドから呼べます。
+
+### C#
+
+```csharp
+using ObjsCore;
+
+using var list = new TodoList(3);         // TodoList.new
+list.Add("milk");
+string[] items = list.Items();
+using var apple = new Item("apple", 120);
+Shop.Total(apple, null);
+```
+
+- クラスは `IDisposable` な `public sealed class` になります。`Dispose` で参照を手放します。
+- `Dispose` を忘れても、ファイナライザが参照を手放します（`SafeHandle` を使っています）。
+- `Dispose` 済みの参照を使うと `ObjectDisposedException` になります。同一性は `SameObject` で比べます。
+
+### 公開できないもの
+
+次のものは、メソッドごとに理由を示してエラーまたは警告になります。
+
+| 対象 | 扱い |
+|---|---|
+| RBS 注釈の無い public メソッド | エラー（`private` にするか、注釈を書く） |
+| Spinel が値型（構造体の値渡し）にしたクラス | エラー（Spinel は不変で小さなクラスを値型にすることがあります） |
+| `classes` に無いクラスを使う引数・戻り値 | エラー（`classes` に追加するよう案内する） |
+| ブロックを取るメソッド、継承したメソッド、`attr_*` で作ったメソッド | 警告を出して飛ばす（未対応） |
+| 省略可能引数・可変長引数のあるメソッド | エラー |
+| クラスメソッド（`def self.xxx`） | 公開しない（モジュール関数として `entries` に書く） |
 
 ## 生成されるもの
 
@@ -196,10 +286,10 @@ bindings/
   rust/
     Cargo.toml  build.rs  src/lib.rs
   csharp/
-    <namespace>.csproj  Native.g.cs  <Module>.g.cs
+    <namespace>.csproj  Native.g.cs  <Module>.g.cs  <Class>.g.cs
 ```
 
-中間生成物（spinel が出力した C、shim の C、オブジェクトファイル）は `core/build/spinbind/` に置かれます。`spin clean` で消えます。
+中間生成物は `core/build/spinbind/` に置かれ、`spin clean` で消えます。中身は、spinel が出力した C、shim の C、オブジェクトファイル、クラス用に生成したファサード（`spinbind_facade.rb`）です。
 
 ### Rust
 
@@ -276,6 +366,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - **引数**: String は `(const uint8_t *, size_t)`、配列は `(ptr, len)`、String の配列は `(ptrs, lens, len)` で渡します。Hash はキーの列と値の列、および要素数で渡します。nil 許容の引数には、末尾に `uint8_t <name>_nil` が付きます。
 - **戻り値**: 出力引数 `spb_out` に書き込まれます（Hash は `spb_out_keys` と `spb_out_vals`）。nil 許容の戻り値には `spb_out_nil` が付きます。
 - **解放**: 受け取った `spb_bytes` / `spb_list` の `ptr` は `spb_<lib>_free` で解放します。String の配列は1回で全体を解放できます。例外の内容は `spb_<lib>_error_free` で解放します。
+- **オブジェクト**: `void *` のハンドルで受け渡します（nil は `NULL`）。関数名は `spb_<lib>_<class>_new`、`spb_<lib>_<class>_<method>` で、インスタンスメソッドの第1引数はレシーバです。戻り値で受け取ったハンドルは参照を1つ持っているので、使い終わったら `spb_<lib>_release` で手放します。複製するときは `spb_<lib>_retain` で参照を増やします。手放したハンドルを渡すと `ArgumentError` になります。
 - **スレッド**: 呼び出しはライブラリ内部で直列化されるので、どのスレッドから呼んでも構いません。初期化（コアのトップレベルの実行）は、最初の呼び出しのときに自動で行われます。
 
 ## Windows 用 DLL について
@@ -288,12 +379,12 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 
 ## 制限事項
 
-- 公開できるのは、トップレベルのモジュールの `def self.xxx` だけです（`A::B.m` は spinel の `--ext-entry` が対応していません）。
+- 公開できるのは、トップレベルのモジュールの `def self.xxx` と、トップレベルのクラスだけです（`A::B.m` は spinel の `--ext-entry` が対応していません）。
 - 省略可能引数、可変長引数、キーワード引数、ブロックを取るメソッドは公開できません。
 - 引数を破壊的に変更するメソッドは、spinel がコンパイルを拒否します（値はコピーで渡るので、変更しても呼び出し側には届きません）。
 - スレッドを使うコア、および C を同梱する spin パッケージ（`[package] sources`）には、まだ対応していません。
 - macOS は未対応です。
-- オブジェクトの受け渡し（`--ext-class`）は未対応です。
+- オブジェクトの配列や Hash（`Array[TodoList]` など）、継承とポリモーフィズム、クラスメソッドは未対応です。
 
 ## 開発
 
@@ -318,6 +409,6 @@ scripts/export-csharp-check.sh /mnt/c/Users/<name>/spinbind-check
 |---|---|
 | `spinbind/` | 本体（設定、解析、shim / Rust / C# の生成、ネイティブビルド） |
 | `test/` | ユニットテスト |
-| `test/e2e/` | 全種類の型を通す結合テスト用のコアとアプリ |
+| `test/e2e/` | 結合テスト用のコアとアプリ（`kinds_*`: 全種類の型、`objs_*`: クラスとオブジェクト） |
 | `examples/` | 使用例（コア、生成物、C / Rust / C# のアプリ） |
 | `scripts/` | 結合テストと補助スクリプト |

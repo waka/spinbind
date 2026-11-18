@@ -8,12 +8,13 @@ require "json"
 
 module Spinbind
   class DefInfo
-    attr_reader :file, :line, :signature
+    attr_reader :file, :line, :signature, :params   # params: 引数名の配列（分かる場合）
 
-    def initialize(file, line, signature)
+    def initialize(file, line, signature, params = [])
       @file = file
       @line = line
       @signature = signature
+      @params = params
     end
   end
 

@@ -1,0 +1,11 @@
+name/price: apple 120
+total: 210 120
+cheapest is pear: true
+label via alias: apple: 60
+label(nil): (none)
+empty? true
+merged: ["milk", "bread", "butter"] cap=8
+find: Some("bread") None
+full: ArgumentError: list is full
+pear still alive: pear
+threads: 4000

@@ -85,12 +85,21 @@ TXT
     File.delete(h_out) if File.exist?(h_out)
     # spin flags の出力は spin が組み立てた絶対パスなので、そのままコマンドラインに足す
     flags = tc.spin_flags(config.root, dir)
+    # クラスを公開する場合は、ファサードを生成してそれを spinel の入口にする
+    entries = config.entries.dup
+    fns = []
+    unless config.classes.empty?
+      res = Facade.generate(config, tc, flags, dir)
+      entry = res[0]
+      fns = res[1]
+      fns.each { |f| entries.push(f.entry) }
+    end
     # --print-build を付けると、C と契約ヘッダの出力に加えてビルド材料が標準出力に出る
     info_out = File.join(dir, "build_info.txt")
     cmd = Util.shq(tc.spinel) + " " + flags + " " + Util.shq(entry) +
           " -c --print-build --no-line-map --force" +
           " --ext-init " + init_func +
-          " --ext-entry " + Util.shq(config.entries.join(",")) +
+          " --ext-entry " + Util.shq(entries.join(",")) +
           " -o " + Util.shq(c_out)
     raise Error, "spinel でのコンパイルに失敗しました" unless Util.run_filtered(cmd + " > " + Util.shq(info_out), dir)
     info = BuildInfo.parse(File.read(info_out))
@@ -103,11 +112,11 @@ TXT
     File.delete(j_out) if File.exist?(j_out)
     tcmd = Util.shq(tc.spinel) + " " + flags + " " + Util.shq(entry) +
            " --emit-types --ext-init " + init_func +
-           " --ext-entry " + Util.shq(config.entries.join(",")) +
+           " --ext-entry " + Util.shq(entries.join(",")) +
            " -o " + Util.shq(j_out)
     # C の出力で警告は表示済みなので、ここでは標準エラーごと捨てる
     raise Error, "spinel --emit-types に失敗しました" unless Util.run(tcmd + " 2> /dev/null", true)
-    defs = EmitTypes.collect(File.read(j_out), config.entries, config.root)
-    Analysis.new(Types.build(config, funcs, defs, init_func), info, c_out)
+    defs = EmitTypes.collect(File.read(j_out), entries, config.root)
+    Analysis.new(Types.build(config, funcs, defs, init_func, entries, fns), info, c_out)
   end
 end

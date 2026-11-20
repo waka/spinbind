@@ -1,0 +1,13 @@
+[package]
+name = "thr"
+version = "0.1.0"
+
+[dependencies]
+spinbind = { path = "../../.." }
+
+[spinbind]
+entries = ["Thr.add", "Thr.churn", "Thr.churned", "Thr.ticks", "Thr.gc_count", "Thr.fail"]
+classes = ["Tally"]
+out = "bindings"
+targets = ["rust"]
+platforms = ["linux"]

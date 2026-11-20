@@ -1,0 +1,8 @@
+churn returned 0
+hosts: 4 threads x 20000 calls ok
+churned 300000
+tally 300800
+gc ran: yes
+ticker advances: yes
+fail: ArgumentError: boom
+released: ArgumentError

@@ -65,6 +65,25 @@ echo "e2e: C objs ok"
 diff -u test/e2e/objs_rust/expected.txt "$TMP/out_objs_rust.txt"
 echo "e2e: Rust objs ok"
 
+# スレッドを使うコア: test/e2e/thr_core を C（静的 / 共有ライブラリ）で確認する。
+# 複数のホストスレッドからの呼び出し、裏の Thread が GC を起こしている間の呼び出し、
+# 呼び出しから戻った後も動き続ける Thread（init で起こしたものを含む）
+(cd test/e2e/thr_core && spin run spinbind)
+TN="$ROOT/test/e2e/thr_core/bindings/native"
+TL="$TN/$(basename "$L")"
+cc -O1 -Wall -I"$TN" test/e2e/thr_c/main.c "$TL/libthr.a" $(cat "$TL/thr.libs") -lpthread -o "$TMP/thr_a"
+cc -O1 -Wall -I"$TN" test/e2e/thr_c/main.c -L"$TL" -lthr -Wl,-rpath,"$TL" -lpthread -o "$TMP/thr_so"
+for v in a so; do
+  timeout 120 "$TMP/thr_$v" > "$TMP/out_thr_$v.txt"
+  diff -u test/e2e/thr_c/expected.txt "$TMP/out_thr_$v.txt"
+  echo "e2e: C threads ($v) ok"
+done
+# C# と同じく実行時に dlopen で読み込む（static TLS に頼らないビルドになっていること）
+cc -O1 -Wall -I"$TN" test/e2e/thr_c/dlopen.c -ldl -o "$TMP/thr_dl"
+timeout 120 "$TMP/thr_dl" "$TL/libthr.so" > "$TMP/out_thr_dl.txt"
+diff -u test/e2e/thr_c/expected_dlopen.txt "$TMP/out_thr_dl.txt"
+echo "e2e: C threads (dlopen) ok"
+
 # C#: WSL の dotnet があればそれを、無ければ WSL 相互運用で Windows 側の dotnet.exe を使う
 DOTNET=""
 if command -v dotnet > /dev/null 2>&1; then

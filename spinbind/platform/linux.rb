@@ -17,9 +17,14 @@ module Spinbind
         ENV["CC"].to_s == "" ? "cc" : ENV["CC"].to_s
       end
 
-      # spinel --print-build の材料から、コンパイルフラグを作る。公開シンボル以外は隠す
+      # spinel --print-build の材料から、コンパイルフラグを作る。公開シンボル以外は隠す。
+      # --print-build は実行ファイル向けの材料なので、スレッドを使うコアに付く
+      # -ftls-model=initial-exec は外す。この指定の .so は dlopen（C# など）で読み込むと
+      # ランタイムのスレッドローカル状態（1 スレッドあたり約 600 KB）を static TLS に置けず失敗する。
+      # libspinel_rt_mt_pic.a も同じ理由でこの指定なしでビルドされている（Spinel の docs/spin.md）
       def compile_flags(info)
-        ["-O2", "-fPIC", "-fvisibility=hidden"] + info.cflags + info.defines +
+        cflags = info.cflags.reject { |f| f.start_with?("-ftls-model=") }
+        ["-O2", "-fPIC", "-fvisibility=hidden"] + cflags + info.defines +
           info.includes.map { |i| "-I" + Util.shq(i) }
       end
 

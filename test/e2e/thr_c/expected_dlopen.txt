@@ -1,0 +1,3 @@
+dlopen add 42
+dlopen churned 100000
+dlopen gc ran: yes

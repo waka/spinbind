@@ -3,7 +3,8 @@
 # ホスト（Rust / C#）から見える型は C の基本型・ポインタ・長さだけにして、
 # Spinel ランタイムの型（sp_String など）・GC・例外（longjmp）はすべて shim の中で扱う。
 #
-#   - 呼び出しはグローバル mutex で直列化する（ランタイムはシングルスレッド前提）
+#   - 呼び出しはグローバル mutex で直列化する。スレッドを使うコア（-DSP_THREADS）では
+#     専用のディスパッチスレッドで実行し、ホストのスレッドは Spinel に触れない
 #   - 初回呼び出しで init を実行する。init が raise したら以後の呼び出しはその例外を返す
 #   - エントリ本体は init の _try ヘルパーの中で実行し、raise を C の中で止める
 #   - 引数は shim 内で Spinel の値に組み立て、呼び出し中は GC root に登録する
@@ -265,12 +266,11 @@ static void *spb__wrap(void *p, int nullable, const char *what) {
 
 static void spb__init_body(void *ctx) { (void)ctx; #{model.init_func}(); }
 
-/* ロックを取り、必要なら初期化してから body を _try の中で実行する */
-static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
+/* 必要なら初期化してから body を _try の中で実行する。Spinel に触れてよいスレッドで、
+   呼び出しが直列化された状態で呼ぶ */
+static int32_t spb__run(void (*body)(void *), void *ctx, spb_error *err) {
   const char *cls = 0, *msg = 0;
   int32_t rc = 0;
-  if (err) memset(err, 0, sizeof *err);
-  pthread_mutex_lock(&spb__lock);
   if (spb__state == 0) {
     if (#{model.try_func}(spb__init_body, 0, &cls, &msg)) {
       spb__init_cls = spb__dup(cls ? cls : "StandardError");
@@ -290,9 +290,135 @@ static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
     spb__set_err(err, cls ? cls : "StandardError", msg);
     rc = 1;
   }
+  return rc;
+}
+
+#ifdef SP_THREADS
+/* ---- スレッドを使うコア: ディスパッチスレッド ----
+   Spinel の worker 0 は init を実行した OS スレッドに縛られ、GC の stop-the-world は
+   その worker が safepoint に来るか world の外に出るのを待つ。そこで shim 専用の
+   スレッドを 1 本立てて init もすべての呼び出しもそこで実行し、ホストのスレッドは
+   依頼を置いて完了を待つだけにする。ディスパッチスレッドは依頼を待つ間 world の外に出る */
+typedef struct {
+  void (*body)(void *);
+  void *ctx;
+  spb_error *err;
+  int32_t rc;
+  int done;                      /* atomic */
+} spb__req;
+
+/* 依頼の受け渡しは 1 件のスロット。待つ側はまず短くスピンし、来なければ条件変数で眠る。
+   通知は相手が眠っているときだけ送る（眠る前に立てるフラグと、スロットへの書き込みを
+   どちらも seq_cst にして、取りこぼしを防ぐ） */
+static pthread_mutex_t spb__qlock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t spb__qcv = PTHREAD_COND_INITIALIZER;   /* 依頼が置かれた */
+static pthread_cond_t spb__dcv = PTHREAD_COND_INITIALIZER;   /* 依頼が終わった */
+static spb__req *spb__pending;   /* atomic */
+static int spb__disp_sleeping;   /* atomic: ディスパッチスレッドが qcv で眠っている */
+static int spb__host_sleeping;   /* atomic: ホストのスレッドが dcv で眠っている */
+static pthread_once_t spb__once = PTHREAD_ONCE_INIT;
+static pthread_t spb__thread;
+static int spb__start_failed;
+#define SPB__SPIN 4000
+
+static inline void spb__pause(void) {
+#if defined(__x86_64__) || defined(__i386__)
+  __builtin_ia32_pause();
+#elif defined(__aarch64__)
+  __asm__ __volatile__("yield");
+#endif
+}
+
+static spb__req *spb__take(void) {
+  spb__req *r;
+  for (int i = 0; i < SPB__SPIN; i++) {
+    if ((r = __atomic_load_n(&spb__pending, __ATOMIC_ACQUIRE))) return r;
+    spb__pause();
+  }
+  pthread_mutex_lock(&spb__qlock);
+  __atomic_store_n(&spb__disp_sleeping, 1, __ATOMIC_SEQ_CST);
+  while (!(r = __atomic_load_n(&spb__pending, __ATOMIC_SEQ_CST))) pthread_cond_wait(&spb__qcv, &spb__qlock);
+  __atomic_store_n(&spb__disp_sleeping, 0, __ATOMIC_RELAXED);
+  pthread_mutex_unlock(&spb__qlock);
+  return r;
+}
+
+static void *spb__dispatch_main(void *arg) {
+  (void)arg;
+  for (;;) {
+    /* 依頼を待つ間は world の外にいる（GC はこのスレッドを待たない） */
+    sp_native_enter();
+    spb__req *r = spb__take();
+    sp_native_leave();
+    r->rc = spb__run(r->body, r->ctx, r->err);
+    __atomic_store_n(&spb__pending, NULL, __ATOMIC_RELAXED);
+    /* done を立てた後の r はホストのスタックから消えうるので触らない */
+    __atomic_store_n(&r->done, 1, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&spb__host_sleeping, __ATOMIC_SEQ_CST)) {
+      pthread_mutex_lock(&spb__qlock);
+      pthread_cond_broadcast(&spb__dcv);
+      pthread_mutex_unlock(&spb__qlock);
+    }
+  }
+  return NULL;
+}
+
+static void spb__start(void) {
+  pthread_attr_t a;
+  if (pthread_attr_init(&a) != 0) { spb__start_failed = 1; return; }
+  /* プロセスのメインスレッドと同じ程度のスタックを持たせる */
+  pthread_attr_setstacksize(&a, (size_t)8 << 20);
+  pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+  if (pthread_create(&spb__thread, &a, spb__dispatch_main, NULL) != 0) spb__start_failed = 1;
+  pthread_attr_destroy(&a);
+}
+
+/* 依頼をディスパッチスレッドに渡して終わるのを待つ。ホストの呼び出しは spb__lock で 1 本ずつにする */
+static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
+  if (err) memset(err, 0, sizeof *err);
+  pthread_once(&spb__once, spb__start);
+  if (spb__start_failed) {
+    spb__set_err(err, "ThreadError", "spinbind: failed to start the dispatch thread");
+    return 1;
+  }
+  if (pthread_equal(pthread_self(), spb__thread)) {
+    /* 呼び出しの中（コールバックなど）からの再入。待つと自分を待ってデッドロックする */
+    spb__set_err(err, "ThreadError", "spinbind: reentrant call into the core from inside a call");
+    return 1;
+  }
+  spb__req r = { body, ctx, err, 0, 0 };
+  pthread_mutex_lock(&spb__lock);
+  __atomic_store_n(&spb__pending, &r, __ATOMIC_SEQ_CST);
+  if (__atomic_load_n(&spb__disp_sleeping, __ATOMIC_SEQ_CST)) {
+    pthread_mutex_lock(&spb__qlock);
+    pthread_cond_signal(&spb__qcv);
+    pthread_mutex_unlock(&spb__qlock);
+  }
+  int spun = 0;
+  for (int i = 0; i < SPB__SPIN; i++) {
+    if (__atomic_load_n(&r.done, __ATOMIC_ACQUIRE)) { spun = 1; break; }
+    spb__pause();
+  }
+  if (!spun) {
+    pthread_mutex_lock(&spb__qlock);
+    __atomic_store_n(&spb__host_sleeping, 1, __ATOMIC_SEQ_CST);
+    while (!__atomic_load_n(&r.done, __ATOMIC_SEQ_CST)) pthread_cond_wait(&spb__dcv, &spb__qlock);
+    __atomic_store_n(&spb__host_sleeping, 0, __ATOMIC_RELAXED);
+    pthread_mutex_unlock(&spb__qlock);
+  }
+  pthread_mutex_unlock(&spb__lock);
+  return r.rc;
+}
+#else
+/* ---- スレッドを使わないコア: 呼び出し元のスレッドで、mutex で直列化して実行する ---- */
+static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
+  if (err) memset(err, 0, sizeof *err);
+  pthread_mutex_lock(&spb__lock);
+  int32_t rc = spb__run(body, ctx, err);
   pthread_mutex_unlock(&spb__lock);
   return rc;
 }
+#endif
 
 static void *spb__alloc(size_t n) {
   void *p = malloc(n ? n : 1);
@@ -368,18 +494,19 @@ C
 
 SPB_API void spb_#{lib}_free(void *ptr) { free(ptr); }
 
+/* ハンドル表は GC の mark から読まれるので、書き換えは呼び出しと同じ経路で行う
+   （スレッドを使うコアでは、ディスパッチスレッドが world の中にいる間だけ書き換わる） */
+static void spb__retain_body(void *h) { if (spb__hfind(h) != (size_t)-1) spb__hretain(h); }
+static void spb__release_body(void *h) { spb__hrelease(h); }
+
 SPB_API void spb_#{lib}_retain(void *handle) {
   if (!handle) return;
-  pthread_mutex_lock(&spb__lock);
-  if (spb__hfind(handle) != (size_t)-1) spb__hretain(handle);
-  pthread_mutex_unlock(&spb__lock);
+  spb__call(spb__retain_body, handle, NULL);
 }
 
 SPB_API void spb_#{lib}_release(void *handle) {
   if (!handle) return;
-  pthread_mutex_lock(&spb__lock);
-  spb__hrelease(handle);
-  pthread_mutex_unlock(&spb__lock);
+  spb__call(spb__release_body, handle, NULL);
 }
 
 SPB_API void spb_#{lib}_error_free(spb_error *err) {

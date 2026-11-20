@@ -34,7 +34,7 @@ your-project/
 | 必須 | Spinel の PIC 版ランタイム（Spinel のソースで `make runtime-pic`） |
 | Windows 用 DLL | mingw-w64（`sudo apt install --no-install-recommends gcc-mingw-w64-x86-64-posix`）、`make`、Spinel のソース（git リポジトリ） |
 | Rust から使う | Rust（cargo） |
-| C# から使う | .NET 8 SDK |
+| C# から使う | .NET 10 SDK |
 
 ## セットアップ
 
@@ -331,6 +331,7 @@ fn main() -> Result<(), hoge_core::Error> {
 - Ruby のモジュールごとに Rust のモジュールができます（`Hoge` は `hoge_core::hoge`）。
 - メソッド名は `foo?` が `is_foo`、`foo!` が `foo_bang` になります。Rust の予約語は `r#` を付けます。
 - 戻り値は `hoge_core::Result<T>`（`Error { class, message }`）です。
+- Windows では DLL を `raw-dylib` で参照するので、インポートライブラリは要りません。既定の msvc ターゲットでも gnu ターゲットでも使えます。ビルド時に DLL を `target/<profile>`（と `deps/`、`examples/`）へコピーするので、`cargo run` や `cargo test` でそのまま動きます。配布するときは、exe と同じ場所に `<lib>.dll` を置いてください。
 - Linux では静的ライブラリをリンクするので、実行時に `.so` は要りません。ネイティブライブラリの場所は、環境変数 `SPINBIND_<LIB>_NATIVE_DIR`（`<rid>` のディレクトリそのもの）で上書きできます。
 - nil 許容の String 配列や Hash の引数は、`Option<&dyn ...>` で受け取ります。
   ```rust
@@ -412,13 +413,13 @@ spin test
 SPINEL_PATH=~/src/github.com/waka/spinel scripts/e2e.sh
 
 # Windows 側で手動確認するために、C# のアプリと DLL をコピーする
-scripts/export-csharp-check.sh /mnt/c/Users/<name>/spinbind-check
+scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 ```
 
 `scripts/e2e.sh` の Windows と C# の確認は、それぞれの環境があるときだけ実行されます。
 
 - **Windows DLL**: mingw-w64 と WSL 相互運用が必要です。
-- **C#**: .NET 8 SDK が必要です。WSL に無ければ、Windows 側の `dotnet.exe` を使います。
+- **C#**: .NET 10 SDK が必要です。WSL に無ければ、Windows 側の `dotnet.exe` を使います。
 
 | ディレクトリ | 内容 |
 |---|---|

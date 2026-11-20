@@ -2,7 +2,8 @@
 # examples/core からバインディングを生成し、C のホスト（共有 / 静的ライブラリ）と
 # Rust のアプリで確認する。test/e2e/kinds_core では全種類の型を Rust から往復させる。
 # WSL で Windows の実行ファイルを起動できる場合は、Windows 用 DLL も C のホストで確認する。
-# C# は .NET 8 SDK（WSL、または WSL 相互運用で Windows 側）があれば examples/app/csharp と test/e2e/kinds_csharp を実行する。
+# C# は .NET 10 SDK（WSL、または WSL 相互運用で Windows 側）があれば examples/app/csharp などを実行する。
+# Windows 側に cargo があれば、Rust のアプリも Windows（msvc ターゲット）で実行する。
 #
 # spinel / spin が PATH に無い場合は SPINEL_PATH で場所を指定する。
 set -eu
@@ -84,19 +85,41 @@ timeout 120 "$TMP/thr_dl" "$TL/libthr.so" > "$TMP/out_thr_dl.txt"
 diff -u test/e2e/thr_c/expected_dlopen.txt "$TMP/out_thr_dl.txt"
 echo "e2e: C threads (dlopen) ok"
 
+# Windows 側で動かすアプリ（C# / Rust）は、Windows の一時ディレクトリへコピーして実行する
+# （Windows のツールは WSL のファイルシステム上だと遅く不安定なので）
+WINROOT=""
+if [ -e /proc/sys/fs/binfmt_misc/WSLInterop ] && [ -f "$W/hoge_core.dll" ]; then
+  WTEMP=$(wslpath "$(cmd.exe /c 'echo %TEMP%' 2>/dev/null | tr -d '\r')")
+  WINROOT="$WTEMP/spinbind-e2e"
+  rm -rf "$WINROOT"
+  scripts/export-windows-check.sh "$WINROOT" > /dev/null
+fi
+
+# Rust（Windows）: Windows 側の cargo.exe（既定の msvc ターゲット）で、DLL を raw-dylib で使う
+WCARGO=""
+if [ -n "$WINROOT" ]; then
+  p=$(cmd.exe /c 'where cargo.exe' 2>/dev/null | tr -d '\r' | head -1)
+  [ -n "$p" ] && WCARGO=$(wslpath "$p")
+fi
+if [ -n "$WCARGO" ]; then
+  for app in examples/app/rust test/e2e/kinds_rust test/e2e/objs_rust; do
+    (cd "$WINROOT/$app" && "$WCARGO" run -q) | tr -d '\r' > "$TMP/out_wrs.txt"
+    diff -u "$app/expected.txt" "$TMP/out_wrs.txt"
+    echo "e2e: Rust (Windows) $app ok"
+  done
+else
+  echo "e2e: Rust（Windows）の確認をスキップ（DLL・WSL 相互運用・Windows 側の cargo のいずれかが無い）"
+fi
+
 # C#: WSL の dotnet があればそれを、無ければ WSL 相互運用で Windows 側の dotnet.exe を使う
 DOTNET=""
 if command -v dotnet > /dev/null 2>&1; then
   DOTNET=dotnet
   CSROOT="$ROOT"
-elif [ -e /proc/sys/fs/binfmt_misc/WSLInterop ] && [ -x "/mnt/c/Program Files/dotnet/dotnet.exe" ] &&
-     "/mnt/c/Program Files/dotnet/dotnet.exe" --list-sdks 2>/dev/null | grep -q '^8\.'; then
+elif [ -n "$WINROOT" ] && [ -x "/mnt/c/Program Files/dotnet/dotnet.exe" ] &&
+     "/mnt/c/Program Files/dotnet/dotnet.exe" --list-sdks 2>/dev/null | grep -q '^10\.'; then
   DOTNET="/mnt/c/Program Files/dotnet/dotnet.exe"
-  # Windows の dotnet は WSL のファイルシステム上だと遅く不安定なので、Windows 側の一時ディレクトリへコピーする
-  WTEMP=$(wslpath "$(cmd.exe /c 'echo %TEMP%' 2>/dev/null | tr -d '\r')")
-  CSROOT="$WTEMP/spinbind-e2e"
-  rm -rf "$CSROOT"
-  scripts/export-csharp-check.sh "$CSROOT" > /dev/null
+  CSROOT="$WINROOT"
 fi
 if [ -n "$DOTNET" ]; then
   for app in examples/app/csharp test/e2e/kinds_csharp test/e2e/objs_csharp; do
@@ -105,5 +128,5 @@ if [ -n "$DOTNET" ]; then
     echo "e2e: C# $app ok"
   done
 else
-  echo "e2e: C# の確認をスキップ（.NET 8 SDK が無い）"
+  echo "e2e: C# の確認をスキップ（.NET 10 SDK が無い）"
 fi

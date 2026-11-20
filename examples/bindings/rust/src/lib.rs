@@ -67,6 +67,9 @@ pub mod ffi {
         }
     }
 
+    // Windows は DLL を raw-dylib で直接参照する。インポートライブラリが要らないので、
+    // msvc と gnu のどちらのターゲットでも同じ DLL（mingw でクロスビルドしたもの）を使える
+    #[cfg_attr(windows, link(name = "hoge_core", kind = "raw-dylib"))]
     extern "C" {
         pub fn spb_hoge_core_hoge_add(a: i64, b: i64, spb_out: *mut i64, spb_err: *mut SpbError) -> i32;
         pub fn spb_hoge_core_hoge_greet(name: *const u8, name_len: usize, spb_out: *mut SpbBytes, spb_err: *mut SpbError) -> i32;

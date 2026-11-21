@@ -80,6 +80,15 @@ run_in test/e2e/objs_rust "$TMP/out_objs_rust.txt" cargo run -q
 diff -u test/e2e/objs_rust/expected.txt "$TMP/out_objs_rust.txt"
 echo "e2e: Rust objs ok"
 
+# 継承とポリモーフィズム: test/e2e/inh_core を C（静的ライブラリ）で確認する
+(cd test/e2e/inh_core && spin run spinbind)
+IN="$ROOT/test/e2e/inh_core/bindings/native"
+IL="$IN/$(basename "$L")"
+cc -O1 -Wall -I"$IN" test/e2e/inh_c/main.c "$IL/libinh.a" $(cat "$IL/inh.libs") -lpthread -o "$TMP/inh_host"
+run_in . "$TMP/out_inh_c.txt" "$TMP/inh_host"
+diff -u test/e2e/inh_c/expected.txt "$TMP/out_inh_c.txt"
+echo "e2e: C inheritance ok"
+
 # スレッドを使うコア: test/e2e/thr_core を C（静的 / 共有ライブラリ / dlopen / Windows DLL / LoadLibrary）と Rust で確認する（C# は下）。
 # 複数のホストスレッドからの呼び出し、裏の Thread が GC を起こしている間の呼び出し、
 # 呼び出しから戻った後も動き続ける Thread（init で起こしたものを含む）

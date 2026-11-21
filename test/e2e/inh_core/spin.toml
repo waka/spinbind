@@ -1,0 +1,13 @@
+[package]
+name = "inh"
+version = "0.1.0"
+
+[dependencies]
+spinbind = { path = "../../.." }
+
+[spinbind]
+entries = ["Zoo.dog", "Zoo.cat", "Zoo.hear", "Zoo.walk", "Zoo.any", "Zoo.voices", "Zoo.pets"]
+classes = ["Animal", "Dog", "Cat"]
+out = "bindings"
+targets = ["rust"]
+platforms = ["linux"]

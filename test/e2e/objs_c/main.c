@@ -58,6 +58,8 @@ int main(void) {
   if (spb_objs_todo_list_add(small, (const uint8_t *)"c", 1, &n, &err)) show_err(&err);
   /* NULL は nil 非許容の引数には渡せない */
   if (spb_objs_shop_total(NULL, NULL, &n, &err)) show_err(&err);
+  /* 別のクラスのハンドルは TypeError（別の構造体として読まない） */
+  if (spb_objs_shop_total(list, NULL, &n, &err)) show_err(&err);
 
   /* オブジェクトの配列: 受け取ったハンドルはそれぞれ release し、配列は spb_objs_free で解放する */
   spb_list bl;

@@ -1,0 +1,13 @@
+hear(dog): rex: Woof
+hear(cat): tama: Meow
+animal_speak(dog): Woof
+animal_name(cat): tama
+walk(dog): rex fetches
+raised TypeError: spinbind: Dog expected but got Cat
+raised TypeError: spinbind: Dog expected but got Cat
+hear(any(0)): d0: Woof
+hear(any(1)): c1: Meow
+voices: a=Woof b=Meow
+pets: 2
+rex: rex: Woof
+tama: tama: Meow

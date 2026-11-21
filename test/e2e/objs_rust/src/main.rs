@@ -89,6 +89,9 @@ fn main() -> objs::Result<()> {
     println!("id_map: {:?}, id_total {}", ks, shop::id_total(&ids)?);
     println!("id_pick(20) is the same object: {}", shop::id_pick(&ids, 20)?.unwrap().same_object(&ids[&20]));
     println!("id_count: {} {}", shop::id_count(None)?, shop::id_count(Some(&[(1, &apple), (2, &pear)]))?);
+    // nil 許容のオブジェクトの配列
+    println!("opt_sum: {} {}", shop::opt_sum(Some(&[&apple, &pear]))?, shop::opt_sum(None)?);
+    println!("maybe_bundle: {:?} {:?}", shop::maybe_bundle(-1)?.map(|v| v.len()), shop::maybe_bundle(2)?.map(|v| v.len()));
     match shop::big_key() {
         Ok(_) => println!("big_key: unexpected ok"),
         Err(e) => println!("big_key: {}", e.class),

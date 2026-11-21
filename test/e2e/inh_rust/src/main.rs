@@ -57,6 +57,10 @@ fn main() -> inh::Result<()> {
     let num = zoo::numbered()?;
     println!("numbered: 1 is Dog {}, 2 is Cat {} / num_voices: {}", num[&1].is::<Dog>(), num[&2].is::<Cat>(), zoo::num_voices(&num)?);
     println!("num_voices(mixed): {}", zoo::num_voices([(7, &**pup), (8, &*cat)])?);
+    // nil 許容の親の型の配列
+    println!("opt_chorus: {} / {}", zoo::opt_chorus(None)?, zoo::opt_chorus(Some(&[&*dog, &**pup]))?);
+    let ma = zoo::maybe_all(0)?.unwrap();
+    println!("maybe_all: {} {} / first is Dog: {}", zoo::maybe_all(-1)?.is_none(), ma.len(), ma[0].is::<Dog>());
     let pets = zoo::pets()?;
     let mut keys: Vec<&String> = pets.keys().collect();
     keys.sort();

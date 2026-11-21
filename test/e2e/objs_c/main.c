@@ -142,6 +142,20 @@ int main(void) {
   for (size_t k = 0; k < iv.len; k++) spb_objs_release(((void **)iv.ptr)[k]);
   spb_objs_free(ik.ptr);
   spb_objs_free(iv.ptr);
+  /* nil 許容のオブジェクトの配列 */
+  void *two[2] = { apple, pear };
+  if (spb_objs_shop_opt_sum(two, 2, 0, &sum, &err)) show_err(&err);
+  printf("opt_sum: %lld", (long long)sum);
+  if (spb_objs_shop_opt_sum(NULL, 0, 1, &sum, &err)) show_err(&err);
+  printf(" %lld\n", (long long)sum);
+  spb_list ml;
+  uint8_t mnil;
+  if (spb_objs_shop_maybe_bundle(-1, &ml, &mnil, &err)) show_err(&err);
+  printf("maybe_bundle(-1): nil=%d\n", mnil);
+  if (spb_objs_shop_maybe_bundle(2, &ml, &mnil, &err)) show_err(&err);
+  printf("maybe_bundle(2): nil=%d len=%zu\n", mnil, ml.len);
+  for (size_t k = 0; k < ml.len; k++) spb_objs_release(((void **)ml.ptr)[k]);
+  spb_objs_free(ml.ptr);
   /* int64 に入らないキーは TypeError */
   if (spb_objs_shop_big_key(&ik, &iv, &err)) show_err(&err);
 

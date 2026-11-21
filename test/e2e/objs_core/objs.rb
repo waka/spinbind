@@ -158,6 +158,13 @@ module Shop
   #: (Hash[Integer, Item]?) -> Integer
   def self.id_count(h) = h.nil? ? -1 : h.size
 
+  # nil 許容のオブジェクトの配列（引数は spinel が配列ごと boxed にする）
+  #: (Array[Item]?) -> Integer
+  def self.opt_sum(items) = items.nil? ? -1 : items.sum { |x| x.price }
+
+  #: (Integer) -> Array[Item]?
+  def self.maybe_bundle(n) = n < 0 ? nil : bundle(n)
+
   # int64 に入らないキー（境界で TypeError になる）
   #: () -> Hash[Integer, Item]
   def self.big_key

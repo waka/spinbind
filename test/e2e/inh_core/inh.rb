@@ -96,6 +96,13 @@ module Zoo
   #: (Hash[Integer, Animal]) -> String
   def self.num_voices(h) = h.keys.sort.map { |k| "#{k}=#{h[k].speak}" }.join(" ")
 
+  # nil 許容の親の型の配列
+  #: (Array[Animal]?) -> String
+  def self.opt_chorus(xs) = xs.nil? ? "silence" : chorus(xs)
+
+  #: (Integer) -> Array[Animal]?
+  def self.maybe_all(n) = n < 0 ? nil : all
+
   #: () -> Hash[String, Animal]
   def self.pets
     h = {}

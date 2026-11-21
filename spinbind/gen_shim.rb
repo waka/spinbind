@@ -748,6 +748,23 @@ C
   }
 C
       when "obj_array"
+        if t.ctype == "sp_RbVal"
+          # 配列ごと boxed の引数（nil 許容か、spinel が広げたもの）。spinel 自身と同じく、要素を boxed にした sp_PolyArray を SP_BUILTIN_POLY_ARRAY で
+          # boxed にして渡す（nil なら sp_box_nil）。要素にはオブジェクト自身のクラス番号を付ける
+          return <<C
+  sp_PolyArray *#{a}_arr = NULL;
+  SP_GC_ROOT(#{a}_arr);
+  sp_RbVal #{a} = sp_box_nil();
+  if (!(#{nil_test})) {
+    #{a}_arr = sp_PolyArray_new();
+    for (size_t i = 0; i < c->#{n}_len; i++) {
+      void *o = spb__unwrap(c->#{n}[i], 0, "#{t.cls}", &spb__cid_#{t.cls});
+      sp_PolyArray_push(#{a}_arr, sp_box_obj(o, (int)*(sp_int *)o));
+    }
+    #{a} = sp_box_nullable_obj((void *)#{a}_arr, SP_BUILTIN_POLY_ARRAY);
+  }
+C
+        end
         if t.ctype == "sp_PolyArray*"
           # 要素が boxed の配列。boxed の値には、オブジェクト自身のクラス番号を付ける（Spinel はこれで呼び分ける）
           return <<C
@@ -806,6 +823,8 @@ C
         return "  *c->spb_out = r ? 1 : 0;\n"
       when "obj"
         return "  *c->spb_out = spb__wrap(r, #{t.nullable ? 1 : 0}, \"spinbind: #{t.rbs} expected but got nil\");\n"
+      when "obj_array"
+        return boxed_obj_array_out(t) if t.ctype == "sp_RbVal"
       end
       conv = case t.kind
              when "str" then "spb__out_str(r, c->spb_out);"
@@ -896,6 +915,26 @@ SPB_API int32_t spb_#{lib}_is_a(void *handle, int32_t cls) {
   if (!handle || cls < 0 || cls >= #{n} || spb__call(spb__is_a_body, &c, NULL)) return 0;
   return c.out;
 }
+C
+    end
+
+    # 配列ごと boxed の戻り値（sp_RbVal）。中身を見て、nil・ポインタの配列・boxed の配列に振り分ける
+    def self.boxed_obj_array_out(t)
+      nil_branch = t.nullable ? "    *c->spb_out_nil = 1;\n    return;\n" : "    sp_raise_cls(\"TypeError\", \"spinbind: #{t.rbs} expected but got nil\");\n"
+      pre = t.nullable ? "  *c->spb_out_nil = 0;\n" : ""
+      <<C
+  SP_GC_ROOT_RBVAL(r);
+  if (r.tag == SP_TAG_NIL) {
+#{nil_branch}  }
+#{pre}  if (r.tag == SP_TAG_OBJ && r.cls_id == SP_BUILTIN_PTR_ARRAY && r.v.p) {
+    spb__out_obj_array((sp_PtrArray *)r.v.p, c->spb_out, "spinbind: nil element in #{t.rbs}");
+  } else if (r.tag == SP_TAG_OBJ && r.cls_id == SP_BUILTIN_POLY_ARRAY && r.v.p) {
+    sp_int cid = spb__class_id("#{t.cls}", &spb__cid_#{t.cls});
+    spb__check_obj_values((sp_PolyArray *)r.v.p, cid, "#{t.cls}", "spinbind: an element of #{t.rbs} is not a #{t.cls}");
+    spb__out_obj_values((sp_PolyArray *)r.v.p, c->spb_out);
+  } else {
+    sp_raise_cls("TypeError", "spinbind: #{t.rbs} expected");
+  }
 C
     end
 

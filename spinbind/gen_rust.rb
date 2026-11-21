@@ -655,12 +655,18 @@ RS
             args.push("#{v}_kp.as_ptr()", "#{v}_kl.as_ptr()", "#{v}_vh.as_ptr()", "#{v}_pairs.len()")
           end
         when "obj_array"
-          # nil 許容の Array[クラス] は spinel が boxed にするので、ここには来ない（types.rb がエラーにする）
-          g = "O#{i}"
-          generics.push("#{g}: std::borrow::Borrow<crate::#{t.cls}>")
-          sig_params.push("#{n}: &[#{g}]")
-          pre += "    let #{v}: Vec<*mut std::ffi::c_void> = #{n}.iter().map(|o| o.borrow().spb_handle()).collect();\n"
-          args.push("#{v}.as_ptr()", "#{v}.len()")
+          if t.nullable
+            # None に型注釈が要らないよう、nil 許容のときは具体的な型にする
+            sig_params.push("#{n}: Option<&[&crate::#{t.cls}]>")
+            pre += "    let #{v}: Vec<*mut std::ffi::c_void> = #{n}.map_or(Vec::new(), |l| l.iter().map(|o| o.spb_handle()).collect());\n"
+            args.push("#{v}.as_ptr()", "#{v}.len()", "#{n}.is_none() as u8")
+          else
+            g = "O#{i}"
+            generics.push("#{g}: std::borrow::Borrow<crate::#{t.cls}>")
+            sig_params.push("#{n}: &[#{g}]")
+            pre += "    let #{v}: Vec<*mut std::ffi::c_void> = #{n}.iter().map(|o| o.borrow().spb_handle()).collect();\n"
+            args.push("#{v}.as_ptr()", "#{v}.len()")
+          end
         when "str", "int_array", "float_array"
           rt = { "str" => "&str", "int_array" => "&[i64]", "float_array" => "&[f64]" }[t.kind]
           if t.nullable

@@ -58,6 +58,12 @@ Console.WriteLine($"numbered: {num[1].GetType().Name} {num[2].GetType().Name} / 
 Console.WriteLine($"num_voices(mixed): {Zoo.NumVoices(new Dictionary<long, Animal> { [7] = pup, [8] = cat })}");
 foreach (var v in num.Values) v.Dispose();
 
+// nil 許容の親の型の配列
+Console.WriteLine($"opt_chorus: {Zoo.OptChorus(null)} / {Zoo.OptChorus(new Animal[] { dog, pup })}");
+var ma = Zoo.MaybeAll(0)!;
+Console.WriteLine($"maybe_all: {Zoo.MaybeAll(-1) is null} {string.Join(",", ma.Select(a => a.GetType().Name))}");
+foreach (var a in ma) a.Dispose();
+
 // 親の型を値にする Hash
 Console.WriteLine($"voices: {Zoo.Voices(new Dictionary<string, Animal> { ["a"] = dog, ["b"] = cat })}");
 var pets = Zoo.Pets();

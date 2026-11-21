@@ -95,11 +95,12 @@ module Spinbind
         return Ty.new("str_obj_hash", k[1], rbs, ctype, k[2])
       end
       if k[0] == "obj_array"
-        # nil 許容にすると spinel は boxed（sp_RbVal）にするので、型付きで受け渡せない
-        raise Error, "#{what}: `#{rbs}` はエクスポートできません（nil 許容のオブジェクトの配列は spinel が boxed にします）" if k[1]
         # spinel はオブジェクトの配列をポインタの配列（sp_PtrArray）にする。継承関係のあるクラスの
-        # インスタンスが混ざる配列を返すときは、要素が boxed の配列（sp_PolyArray）になる。要素のクラスは RBS から取る
-        if ctype != "sp_PtrArray*" && ctype != "sp_PolyArray*"
+        # インスタンスが混ざる配列や nil 許容の配列を返すときは、要素が boxed の配列（sp_PolyArray）になる。
+        # nil になりうる値は配列ごと boxed（sp_RbVal。中身は sp_PtrArray / sp_PolyArray か nil）になる。
+        # 注釈が nil 許容でなくても、nil 許容の値を渡す呼び出し元があると spinel は引数を広げて boxed にする。
+        # 要素のクラスは RBS から取る
+        if ctype != "sp_PtrArray*" && ctype != "sp_PolyArray*" && ctype != "sp_RbVal"
           raise Error, "#{what}: RBS は `#{rbs}` ですが、spinel のコンパイル結果は `#{ctype}` です"
         end
         return Ty.new("obj_array", k[1], rbs, ctype, k[2])

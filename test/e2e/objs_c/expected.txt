@@ -17,4 +17,7 @@ pick(k1) is the same object: 1
 hcount(nil): -1
 id_map: keys 10 20, id_total 45
 id_pick(20) is the same object: 1
+opt_sum: 150 -1
+maybe_bundle(-1): nil=1
+maybe_bundle(2): nil=0 len=2
 raised TypeError: spinbind: a key of Hash[Integer, Item] is not an Integer that fits in 64 bits

@@ -126,6 +126,11 @@ using (var ip = Shop.IdPick(ids, 20))
     Console.WriteLine($"id_pick(20) is the same object: {ip!.SameObject(ids[20])}");
 }
 Console.WriteLine($"id_count: {Shop.IdCount(null)} {Shop.IdCount(new Dictionary<long, Item> { [1] = apple, [2] = pear })}");
+// nil 許容のオブジェクトの配列
+Console.WriteLine($"opt_sum: {Shop.OptSum(new[] { apple, pear })} {Shop.OptSum(null)}");
+var mb = Shop.MaybeBundle(2);
+Console.WriteLine($"maybe_bundle: {Shop.MaybeBundle(-1) is null} {mb?.Length}");
+foreach (var b in mb!) b.Dispose();
 try
 {
     Shop.BigKey();

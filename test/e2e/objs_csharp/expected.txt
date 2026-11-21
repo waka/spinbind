@@ -21,5 +21,7 @@ hcount: -1 2
 id_map: 10,20, id_total 45
 id_pick(20) is the same object: True
 id_count: -1 2
+opt_sum: 150 -1
+maybe_bundle: True 2
 big_key: TypeError
 Item.Free: gift 0

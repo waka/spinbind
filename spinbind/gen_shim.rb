@@ -145,6 +145,7 @@ C
 #include "#{core_header}"
 #include "#{lib}.h"
 #include <pthread.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -307,7 +308,7 @@ typedef struct {
   void *ctx;
   spb_error *err;
   int32_t rc;
-  int done;                      /* atomic */
+  void *done;                    /* atomic: 終わったら非 NULL（spb__pending と同じく spb__spin_wait で待てる） */
 } spb__req;
 
 /* 依頼の受け渡しは 1 件のスロット。待つ側はまず短くスピンし、来なければ条件変数で眠る。
@@ -323,7 +324,15 @@ static pthread_once_t spb__once = PTHREAD_ONCE_INIT;
 static pthread_t spb__thread;
 static int spb__start_failed;
 static int spb__forked;          /* atomic: fork した子プロセスの中（ディスパッチスレッドがいない） */
-#define SPB__SPIN 4000
+/* 相手を待つときは、まずこの時間だけスピンしてから眠る。回数ではなく時間で区切るのは、pause 命令の
+   長さが CPU によって 10 倍ほど違うため（約 10 ns から約 40 ns）。短すぎると連続した呼び出しのたびに
+   相手が眠って起こす手間（数十 µs）がかかり、長すぎると間隔を空けた呼び出しのたびに CPU を空費する。
+   10 µs にすると、連続した呼び出しの速さはほぼ変えずに（1 本から約 0.5 µs/回）、1 ms おきの呼び出しで
+   余分に使う CPU が 4000 回スピン（このときの pause 約 10 ns で約 40 µs）の半分以下（約 60 µs/回）になった。
+   5 µs では連続した呼び出しでも相手が眠り始め、20 µs では空費が 80 µs/回を超えた */
+#ifndef SPB__SPIN_NS
+#define SPB__SPIN_NS 10000
+#endif
 
 static inline void spb__pause(void) {
 #if defined(__x86_64__) || defined(__i386__)
@@ -333,12 +342,29 @@ static inline void spb__pause(void) {
 #endif
 }
 
+static int64_t spb__now_ns(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+/* *p が 0 でなくなるまで、最大 SPB__SPIN_NS だけスピンする。時計は 32 回に 1 回だけ読む */
+static int spb__spin_wait(void *const *p) {
+  int64_t until = 0;
+  for (int i = 0;; i++) {
+    if (__atomic_load_n(p, __ATOMIC_ACQUIRE)) return 1;
+    spb__pause();
+    if ((i & 31) == 31) {
+      int64_t t = spb__now_ns();
+      if (!until) until = t + SPB__SPIN_NS;
+      else if (t >= until) return 0;
+    }
+  }
+}
+
 static spb__req *spb__take(void) {
   spb__req *r;
-  for (int i = 0; i < SPB__SPIN; i++) {
-    if ((r = __atomic_load_n(&spb__pending, __ATOMIC_ACQUIRE))) return r;
-    spb__pause();
-  }
+  if (spb__spin_wait((void *const *)&spb__pending)) return __atomic_load_n(&spb__pending, __ATOMIC_ACQUIRE);
   pthread_mutex_lock(&spb__qlock);
   __atomic_store_n(&spb__disp_sleeping, 1, __ATOMIC_SEQ_CST);
   while (!(r = __atomic_load_n(&spb__pending, __ATOMIC_SEQ_CST))) pthread_cond_wait(&spb__qcv, &spb__qlock);
@@ -357,7 +383,7 @@ static void *spb__dispatch_main(void *arg) {
     r->rc = spb__run(r->body, r->ctx, r->err);
     __atomic_store_n(&spb__pending, NULL, __ATOMIC_RELAXED);
     /* done を立てた後の r はホストのスタックから消えうるので触らない */
-    __atomic_store_n(&r->done, 1, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&r->done, (void *)r, __ATOMIC_SEQ_CST);
     if (__atomic_load_n(&spb__host_sleeping, __ATOMIC_SEQ_CST)) {
       pthread_mutex_lock(&spb__qlock);
       pthread_cond_broadcast(&spb__dcv);
@@ -410,7 +436,7 @@ static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
     spb__set_err(err, "ThreadError", "spinbind: reentrant call into the core from inside a call");
     return 1;
   }
-  spb__req r = { body, ctx, err, 0, 0 };
+  spb__req r = { body, ctx, err, 0, NULL };
   pthread_mutex_lock(&spb__lock);
   __atomic_store_n(&spb__pending, &r, __ATOMIC_SEQ_CST);
   if (__atomic_load_n(&spb__disp_sleeping, __ATOMIC_SEQ_CST)) {
@@ -418,12 +444,7 @@ static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
     pthread_cond_signal(&spb__qcv);
     pthread_mutex_unlock(&spb__qlock);
   }
-  int spun = 0;
-  for (int i = 0; i < SPB__SPIN; i++) {
-    if (__atomic_load_n(&r.done, __ATOMIC_ACQUIRE)) { spun = 1; break; }
-    spb__pause();
-  }
-  if (!spun) {
+  if (!spb__spin_wait((void *const *)&r.done)) {
     pthread_mutex_lock(&spb__qlock);
     __atomic_store_n(&spb__host_sleeping, 1, __ATOMIC_SEQ_CST);
     while (!__atomic_load_n(&r.done, __ATOMIC_SEQ_CST)) pthread_cond_wait(&spb__dcv, &spb__qlock);

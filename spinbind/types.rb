@@ -139,6 +139,12 @@ module Spinbind
             pname = cp[1].start_with?("lv_") ? cp[1][3, cp[1].length - 3] : cp[1]
             params.push(Param.new(pname, make_ty(sig.params[i], cp[0], "#{label} の引数 #{pname}", config.classes)))
           end
+          # 生成コード（C の shim、Rust、C#）は spb で始まる名前を内部で使う（spb_out、spbOut など）
+          params.each do |p|
+            if p.name.start_with?("spb")
+              raise Error, "#{label} の引数 #{p.name}: spb で始まる引数名は spinbind が内部で使うので、別の名前にしてください"
+            end
+          end
           ret = make_ty(sig.ret, f.ret, "#{label} の戻り値", config.classes)
           params.each do |p|
             raise Error, "#{label} の引数 #{p.name}: void は引数にできません" if p.ty.void?

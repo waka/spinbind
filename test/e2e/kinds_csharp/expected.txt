@@ -16,5 +16,6 @@ bumped(after): 2
 split_opt: ["a", "b"] null
 counts_opt: {n=3} null
 binary: EncodingError
+shadow: 723
 nil_elem: [1, 2]
 null arg: ArgumentNullException

@@ -26,6 +26,14 @@ module Spinbind
         raise Error, "[spinbind] の未知のキーです: #{k}" unless KNOWN_KEYS.include?(k)
       end
 
+      # 配列のキーを文字列で書いたり、その逆だったりすると、黙って空や既定値になってしまうので止める
+      ["entries", "classes", "targets", "platforms"].each do |k|
+        raise Error, "[spinbind] #{k} は配列で書いてください（例: #{k} = [\"...\"]）" if toml.scalar?("spinbind", k)
+      end
+      ["entry", "out", "lib"].each do |k|
+        raise Error, "[spinbind] #{k} は文字列で書いてください（例: #{k} = \"...\"）" if toml.array?("spinbind", k)
+      end
+
       @entry = str_or(toml.get("spinbind", "entry"), @package + ".rb")
       @entries = toml.get_array("spinbind", "entries")
       @entries.each { |e| check_entry(e) }

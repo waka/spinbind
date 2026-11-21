@@ -320,11 +320,11 @@ RS
 /// nil 許容の `Array[String]` 引数に渡せる型（`Vec<S>`、`[S; N]`、`&[S]`。`S: AsRef<str>`）
 pub trait StrList {
     /// 要素を順に渡す
-    fn each_str(&self, f: &mut dyn FnMut(&str));
+    fn each_str<'a>(&'a self, f: &mut dyn FnMut(&'a str));
 }
 
 impl<S: AsRef<str>> StrList for Vec<S> {
-    fn each_str(&self, f: &mut dyn FnMut(&str)) {
+    fn each_str<'a>(&'a self, f: &mut dyn FnMut(&'a str)) {
         for s in self {
             f(s.as_ref())
         }
@@ -332,7 +332,7 @@ impl<S: AsRef<str>> StrList for Vec<S> {
 }
 
 impl<S: AsRef<str>, const N: usize> StrList for [S; N] {
-    fn each_str(&self, f: &mut dyn FnMut(&str)) {
+    fn each_str<'a>(&'a self, f: &mut dyn FnMut(&'a str)) {
         for s in self {
             f(s.as_ref())
         }
@@ -340,7 +340,7 @@ impl<S: AsRef<str>, const N: usize> StrList for [S; N] {
 }
 
 impl<S: AsRef<str>> StrList for &[S] {
-    fn each_str(&self, f: &mut dyn FnMut(&str)) {
+    fn each_str<'a>(&'a self, f: &mut dyn FnMut(&'a str)) {
         for s in self.iter() {
             f(s.as_ref())
         }
@@ -352,6 +352,9 @@ RS
         vb = vt == "&str" ? "V: AsRef<str>" : "V: Borrow<i64>"
         ke = kt == "&str" ? "k.as_ref()" : "*Borrow::<i64>::borrow(k)"
         ve = vt == "&str" ? "v.as_ref()" : "*Borrow::<i64>::borrow(v)"
+        # 渡す &str は &self と同じ寿命にする（呼び出し側はポインタを保存して、each_pair から戻った後に C へ渡す）
+        lkt = kt == "&str" ? "&'a str" : kt
+        lvt = vt == "&str" ? "&'a str" : vt
         body = "        for (k, v) in self {\n            f(#{ke}, #{ve})\n        }\n"
         sbody = "        for (k, v) in self.iter() {\n            f(#{ke}, #{ve})\n        }\n"
         out += <<RS
@@ -359,31 +362,31 @@ RS
 /// nil 許容の `#{rbs}` 引数に渡せる型（`HashMap`、`BTreeMap`、`Vec<(K, V)>`、`[(K, V); N]`、`&[(K, V)]`）
 pub trait #{name} {
     /// キーと値の組を順に渡す
-    fn each_pair(&self, f: &mut dyn FnMut(#{kt}, #{vt}));
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(#{lkt}, #{lvt}));
 }
 
 impl<#{kb}, #{vb}, H> #{name} for std::collections::HashMap<K, V, H> {
-    fn each_pair(&self, f: &mut dyn FnMut(#{kt}, #{vt})) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(#{lkt}, #{lvt})) {
 #{body}    }
 }
 
 impl<#{kb}, #{vb}> #{name} for std::collections::BTreeMap<K, V> {
-    fn each_pair(&self, f: &mut dyn FnMut(#{kt}, #{vt})) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(#{lkt}, #{lvt})) {
 #{body}    }
 }
 
 impl<#{kb}, #{vb}> #{name} for Vec<(K, V)> {
-    fn each_pair(&self, f: &mut dyn FnMut(#{kt}, #{vt})) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(#{lkt}, #{lvt})) {
 #{body}    }
 }
 
 impl<#{kb}, #{vb}, const N: usize> #{name} for [(K, V); N] {
-    fn each_pair(&self, f: &mut dyn FnMut(#{kt}, #{vt})) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(#{lkt}, #{lvt})) {
 #{body}    }
 }
 
 impl<#{kb}, #{vb}> #{name} for &[(K, V)] {
-    fn each_pair(&self, f: &mut dyn FnMut(#{kt}, #{vt})) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(#{lkt}, #{lvt})) {
 #{sbody}    }
 }
 RS
@@ -462,7 +465,8 @@ RS
       end
       e.host_params.each_with_index do |p, i|
         n = ident(p.name)
-        v = "v_" + p.name
+        # 生成コードのローカル変数は spb_ で始める（Ruby の引数名は spb で始められないので衝突しない）
+        v = "spb_v_" + p.name
         t = p.ty
         case t.kind
         when "int", "float"
@@ -507,8 +511,8 @@ RS
             g = "S#{i}"
             generics.push("#{g}: AsRef<str>")
             sig_params.push("#{n}: &[#{g}]")
-            pre += "    let #{v}_ptrs: Vec<*const u8> = #{n}.iter().map(|s| s.as_ref().as_ptr()).collect();\n"
-            pre += "    let #{v}_lens: Vec<usize> = #{n}.iter().map(|s| s.as_ref().len()).collect();\n"
+            # as_ref() は要素ごとに 1 回だけ呼び、同じ &str からポインタと長さを取る
+            pre += "    let (#{v}_ptrs, #{v}_lens): (Vec<*const u8>, Vec<usize>) = #{n}.iter().map(|s| { let s = s.as_ref(); (s.as_ptr(), s.len()) }).unzip();\n"
             args.push("#{v}_ptrs.as_ptr()", "#{v}_lens.as_ptr()", "#{n}.len()")
           end
         else
@@ -519,13 +523,13 @@ RS
       r = e.ret
       ret_ty, out_decl, out_args, conv = ret_parts(r)
       args.concat(out_args)
-      args.push("&mut err")
+      args.push("&mut spb_err")
       gen = generics.empty? ? "" : "<" + generics.join(", ") + ">"
       doc = "    /// `#{e.ruby_name}`: `(#{e.host_params.map { |p| p.ty.rbs }.join(", ")}) -> #{r.rbs}`\n"
-      body = pre + out_decl + "    let mut err = ffi::SpbError::empty();\n"
+      body = pre + out_decl + "    let mut spb_err = ffi::SpbError::empty();\n"
       body += "    unsafe {\n"
-      body += "        let rc = ffi::#{Names.shim_func(lib, e)}(#{args.join(", ")});\n"
-      body += "        crate::check(rc, &mut err)?;\n"
+      body += "        let spb_rc = ffi::#{Names.shim_func(lib, e)}(#{args.join(", ")});\n"
+      body += "        crate::check(spb_rc, &mut spb_err)?;\n"
       body += conv
       body += "    }\n"
       name = e.role == "fn" ? fn_name(e.meth) : (e.role == "ctor" ? "new" : fn_name(e.rmeth))
@@ -567,16 +571,14 @@ RS
       sig_params.push("#{n}: #{ig}")
       pre += "    let #{v}_pairs: Vec<(#{kg}, #{vg})> = #{n}.into_iter().collect();\n"
       if kstr
-        pre += "    let #{v}_kp: Vec<*const u8> = #{v}_pairs.iter().map(|(k, _)| k.as_ref().as_ptr()).collect();\n"
-        pre += "    let #{v}_kl: Vec<usize> = #{v}_pairs.iter().map(|(k, _)| k.as_ref().len()).collect();\n"
+        pre += "    let (#{v}_kp, #{v}_kl): (Vec<*const u8>, Vec<usize>) = #{v}_pairs.iter().map(|(k, _)| { let k = k.as_ref(); (k.as_ptr(), k.len()) }).unzip();\n"
         args.push("#{v}_kp.as_ptr()", "#{v}_kl.as_ptr()")
       else
         pre += "    let #{v}_k: Vec<i64> = #{v}_pairs.iter().map(|(k, _)| *k.borrow()).collect();\n"
         args.push("#{v}_k.as_ptr()")
       end
       if vstr
-        pre += "    let #{v}_vp: Vec<*const u8> = #{v}_pairs.iter().map(|(_, v)| v.as_ref().as_ptr()).collect();\n"
-        pre += "    let #{v}_vl: Vec<usize> = #{v}_pairs.iter().map(|(_, v)| v.as_ref().len()).collect();\n"
+        pre += "    let (#{v}_vp, #{v}_vl): (Vec<*const u8>, Vec<usize>) = #{v}_pairs.iter().map(|(_, v)| { let v = v.as_ref(); (v.as_ptr(), v.len()) }).unzip();\n"
         args.push("#{v}_vp.as_ptr()", "#{v}_vl.as_ptr()")
       else
         pre += "    let #{v}_v: Vec<i64> = #{v}_pairs.iter().map(|(_, v)| *v.borrow()).collect();\n"
@@ -597,47 +599,47 @@ RS
         return ["()", "", [], "        Ok(())\n"]
       when "int", "float"
         base = r.kind == "int" ? "i64" : "f64"
-        decl = "    let mut out: #{base} = Default::default();\n"
-        args.push("&mut out")
-        conv = "out"
+        decl = "    let mut spb_out: #{base} = Default::default();\n"
+        args.push("&mut spb_out")
+        conv = "spb_out"
       when "bool"
-        decl = "    let mut out: u8 = 0;\n"
-        args.push("&mut out")
-        return ["bool", decl, args, "        Ok(out != 0)\n"]
+        decl = "    let mut spb_out: u8 = 0;\n"
+        args.push("&mut spb_out")
+        return ["bool", decl, args, "        Ok(spb_out != 0)\n"]
       when "obj"
         # 返ったハンドルは参照を 1 つ持っているので、そのまま構造体に包む（Drop で release）
-        decl = "    let mut out: *mut std::ffi::c_void = std::ptr::null_mut();\n"
-        args.push("&mut out")
+        decl = "    let mut spb_out: *mut std::ffi::c_void = std::ptr::null_mut();\n"
+        args.push("&mut spb_out")
         if r.nullable
           return ["Option<crate::#{r.cls}>", decl, args,
-                  "        if out.is_null() {\n            return Ok(None);\n        }\n        Ok(Some(crate::#{r.cls}::spb_from_handle(out)))\n"]
+                  "        if spb_out.is_null() {\n            return Ok(None);\n        }\n        Ok(Some(crate::#{r.cls}::spb_from_handle(spb_out)))\n"]
         end
-        return ["crate::#{r.cls}", decl, args, "        Ok(crate::#{r.cls}::spb_from_handle(out))\n"]
+        return ["crate::#{r.cls}", decl, args, "        Ok(crate::#{r.cls}::spb_from_handle(spb_out))\n"]
       when "str"
         base = "String"
-        decl = "    let mut out = ffi::SpbBytes::empty();\n"
-        args.push("&mut out")
-        conv = "crate::take_string(out)?"
+        decl = "    let mut spb_out = ffi::SpbBytes::empty();\n"
+        args.push("&mut spb_out")
+        conv = "crate::take_string(spb_out)?"
       when "int_array", "float_array", "str_array"
         base = { "int_array" => "Vec<i64>", "float_array" => "Vec<f64>", "str_array" => "Vec<String>" }[r.kind]
-        decl = "    let mut out = ffi::SpbList::empty();\n"
-        args.push("&mut out")
-        conv = { "int_array" => "crate::take_i64s(out)", "float_array" => "crate::take_f64s(out)",
-                 "str_array" => "crate::take_strings(out)?" }[r.kind]
+        decl = "    let mut spb_out = ffi::SpbList::empty();\n"
+        args.push("&mut spb_out")
+        conv = { "int_array" => "crate::take_i64s(spb_out)", "float_array" => "crate::take_f64s(spb_out)",
+                 "str_array" => "crate::take_strings(spb_out)?" }[r.kind]
       else
         kstr = r.kind.start_with?("str_")
         vstr = r.kind.end_with?("_str_hash")
         base = "HashMap<#{kstr ? "String" : "i64"}, #{vstr ? "String" : "i64"}>"
-        decl = "    let mut out_k = ffi::SpbList::empty();\n    let mut out_v = ffi::SpbList::empty();\n"
-        args.push("&mut out_k", "&mut out_v")
-        ks = kstr ? "crate::take_strings(out_k)?" : "crate::take_i64s(out_k)"
-        vs = vstr ? "crate::take_strings(out_v)?" : "crate::take_i64s(out_v)"
+        decl = "    let mut spb_out_k = ffi::SpbList::empty();\n    let mut spb_out_v = ffi::SpbList::empty();\n"
+        args.push("&mut spb_out_k", "&mut spb_out_v")
+        ks = kstr ? "crate::take_strings(spb_out_k)?" : "crate::take_i64s(spb_out_k)"
+        vs = vstr ? "crate::take_strings(spb_out_v)?" : "crate::take_i64s(spb_out_v)"
         conv = "{ let ks = #{ks}; let vs = #{vs}; ks.into_iter().zip(vs).collect::<#{base}>() }"
       end
       if r.nullable
-        decl += "    let mut out_nil: u8 = 0;\n"
-        args.push("&mut out_nil")
-        return ["Option<#{base}>", decl, args, "        if out_nil != 0 {\n            return Ok(None);\n        }\n        Ok(Some(#{conv}))\n"]
+        decl += "    let mut spb_out_nil: u8 = 0;\n"
+        args.push("&mut spb_out_nil")
+        return ["Option<#{base}>", decl, args, "        if spb_out_nil != 0 {\n            return Ok(None);\n        }\n        Ok(Some(#{conv}))\n"]
       end
       # conv 自体が Result を返す（末尾が ?）なら Ok(...?) で包まずにそのまま返す
       return [base, decl, args, "        #{conv[0, conv.length - 1]}\n"] if conv.end_with?(")?")

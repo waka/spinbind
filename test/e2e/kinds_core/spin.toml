@@ -10,7 +10,7 @@ entries = [
   "Kinds.flip", "Kinds.echo_opt", "Kinds.count_opt", "Kinds.upcase_all", "Kinds.doubles",
   "Kinds.hsum", "Kinds.swap", "Kinds.squares", "Kinds.tag", "Kinds.hsum_opt", "Kinds.count_strs",
   "Kinds.or_zero", "Kinds.bump", "Kinds.bumped", "Kinds.split_opt", "Kinds.counts_opt",
-  "Kinds.binary", "Kinds.nil_elem",
+  "Kinds.binary", "Kinds.nil_elem", "Kinds.shadow",
 ]
 out = "bindings"
 targets = ["rust", "csharp"]

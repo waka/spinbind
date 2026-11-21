@@ -35,6 +35,7 @@ puts t.get("build", "command") == "" ? "array-table skipped" : "array-table leak
 puts t.table?("spinbind.rust")
 puts t.keys("spinbind").sort.join(",")
 puts t.get("nope", "x") == "" ? "missing ok" : "missing ng"
+puts [t.scalar?("spinbind", "out"), t.array?("spinbind", "out"), t.scalar?("spinbind", "entries"), t.array?("spinbind", "entries")].join(",")
 
 begin
   Spinbind::Toml.parse("[a]\nx = \"open\n")

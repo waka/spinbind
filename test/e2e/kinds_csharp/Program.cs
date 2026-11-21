@@ -41,6 +41,7 @@ catch (SpinelException e)
 {
     Console.WriteLine($"binary: {e.ClassName}");
 }
+Console.WriteLine($"shadow: {Kinds.Shadow(7, "ab", new[] { "x", "y", "z" })}");
 Console.WriteLine($"nil_elem: {Show(Kinds.NilElem())}");
 try
 {

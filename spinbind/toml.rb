@@ -28,6 +28,15 @@ module Spinbind
       v.nil? ? [] : v
     end
 
+    # key がスカラー値（文字列など）として書かれているか / 配列として書かれているか
+    def scalar?(table, key)
+      @values.key?(table + "\t" + key)
+    end
+
+    def array?(table, key)
+      @arrays.key?(table + "\t" + key)
+    end
+
     def has?(table, key)
       k = table + "\t" + key
       @values.key?(k) || @arrays.key?(k)

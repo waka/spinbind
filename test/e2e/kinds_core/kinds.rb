@@ -82,4 +82,8 @@ module Kinds
   # nil を要素に含む配列（RBS とは食い違う値）
   #: () -> Array[Integer]
   def self.nil_elem = [1, nil, 3].compact.length == 2 ? [1, 2] : [0]
+
+  # 生成コードのローカル変数（out / err / rc）と同じ名前の引数が、隠されずに届く
+  #: (Integer, String, Array[String]) -> Integer
+  def self.shadow(out, err, rc) = out * 100 + err.length * 10 + rc.length
 end

@@ -53,4 +53,5 @@ fn main() {
         Err(e) => println!("binary: {}", e.class),
     }
     println!("nil_elem: {:?}", k::nil_elem().unwrap());
+    println!("shadow: {}", k::shadow(7, "ab", &["x", "y", "z"]).unwrap());
 }

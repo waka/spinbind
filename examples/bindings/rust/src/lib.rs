@@ -154,11 +154,11 @@ unsafe fn take_strings(l: ffi::SpbList) -> Result<Vec<String>> {
 /// nil 許容の `Array[String]` 引数に渡せる型（`Vec<S>`、`[S; N]`、`&[S]`。`S: AsRef<str>`）
 pub trait StrList {
     /// 要素を順に渡す
-    fn each_str(&self, f: &mut dyn FnMut(&str));
+    fn each_str<'a>(&'a self, f: &mut dyn FnMut(&'a str));
 }
 
 impl<S: AsRef<str>> StrList for Vec<S> {
-    fn each_str(&self, f: &mut dyn FnMut(&str)) {
+    fn each_str<'a>(&'a self, f: &mut dyn FnMut(&'a str)) {
         for s in self {
             f(s.as_ref())
         }
@@ -166,7 +166,7 @@ impl<S: AsRef<str>> StrList for Vec<S> {
 }
 
 impl<S: AsRef<str>, const N: usize> StrList for [S; N] {
-    fn each_str(&self, f: &mut dyn FnMut(&str)) {
+    fn each_str<'a>(&'a self, f: &mut dyn FnMut(&'a str)) {
         for s in self {
             f(s.as_ref())
         }
@@ -174,7 +174,7 @@ impl<S: AsRef<str>, const N: usize> StrList for [S; N] {
 }
 
 impl<S: AsRef<str>> StrList for &[S] {
-    fn each_str(&self, f: &mut dyn FnMut(&str)) {
+    fn each_str<'a>(&'a self, f: &mut dyn FnMut(&'a str)) {
         for s in self.iter() {
             f(s.as_ref())
         }
@@ -184,11 +184,11 @@ impl<S: AsRef<str>> StrList for &[S] {
 /// nil 許容の `Hash[String, Integer]` 引数に渡せる型（`HashMap`、`BTreeMap`、`Vec<(K, V)>`、`[(K, V); N]`、`&[(K, V)]`）
 pub trait StrIntMap {
     /// キーと値の組を順に渡す
-    fn each_pair(&self, f: &mut dyn FnMut(&str, i64));
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(&'a str, i64));
 }
 
 impl<K: AsRef<str>, V: Borrow<i64>, H> StrIntMap for std::collections::HashMap<K, V, H> {
-    fn each_pair(&self, f: &mut dyn FnMut(&str, i64)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(&'a str, i64)) {
         for (k, v) in self {
             f(k.as_ref(), *Borrow::<i64>::borrow(v))
         }
@@ -196,7 +196,7 @@ impl<K: AsRef<str>, V: Borrow<i64>, H> StrIntMap for std::collections::HashMap<K
 }
 
 impl<K: AsRef<str>, V: Borrow<i64>> StrIntMap for std::collections::BTreeMap<K, V> {
-    fn each_pair(&self, f: &mut dyn FnMut(&str, i64)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(&'a str, i64)) {
         for (k, v) in self {
             f(k.as_ref(), *Borrow::<i64>::borrow(v))
         }
@@ -204,7 +204,7 @@ impl<K: AsRef<str>, V: Borrow<i64>> StrIntMap for std::collections::BTreeMap<K, 
 }
 
 impl<K: AsRef<str>, V: Borrow<i64>> StrIntMap for Vec<(K, V)> {
-    fn each_pair(&self, f: &mut dyn FnMut(&str, i64)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(&'a str, i64)) {
         for (k, v) in self {
             f(k.as_ref(), *Borrow::<i64>::borrow(v))
         }
@@ -212,7 +212,7 @@ impl<K: AsRef<str>, V: Borrow<i64>> StrIntMap for Vec<(K, V)> {
 }
 
 impl<K: AsRef<str>, V: Borrow<i64>, const N: usize> StrIntMap for [(K, V); N] {
-    fn each_pair(&self, f: &mut dyn FnMut(&str, i64)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(&'a str, i64)) {
         for (k, v) in self {
             f(k.as_ref(), *Borrow::<i64>::borrow(v))
         }
@@ -220,7 +220,7 @@ impl<K: AsRef<str>, V: Borrow<i64>, const N: usize> StrIntMap for [(K, V); N] {
 }
 
 impl<K: AsRef<str>, V: Borrow<i64>> StrIntMap for &[(K, V)] {
-    fn each_pair(&self, f: &mut dyn FnMut(&str, i64)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(&'a str, i64)) {
         for (k, v) in self.iter() {
             f(k.as_ref(), *Borrow::<i64>::borrow(v))
         }
@@ -230,11 +230,11 @@ impl<K: AsRef<str>, V: Borrow<i64>> StrIntMap for &[(K, V)] {
 /// nil 許容の `Hash[String, String]` 引数に渡せる型（`HashMap`、`BTreeMap`、`Vec<(K, V)>`、`[(K, V); N]`、`&[(K, V)]`）
 pub trait StrStrMap {
     /// キーと値の組を順に渡す
-    fn each_pair(&self, f: &mut dyn FnMut(&str, &str));
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(&'a str, &'a str));
 }
 
 impl<K: AsRef<str>, V: AsRef<str>, H> StrStrMap for std::collections::HashMap<K, V, H> {
-    fn each_pair(&self, f: &mut dyn FnMut(&str, &str)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(&'a str, &'a str)) {
         for (k, v) in self {
             f(k.as_ref(), v.as_ref())
         }
@@ -242,7 +242,7 @@ impl<K: AsRef<str>, V: AsRef<str>, H> StrStrMap for std::collections::HashMap<K,
 }
 
 impl<K: AsRef<str>, V: AsRef<str>> StrStrMap for std::collections::BTreeMap<K, V> {
-    fn each_pair(&self, f: &mut dyn FnMut(&str, &str)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(&'a str, &'a str)) {
         for (k, v) in self {
             f(k.as_ref(), v.as_ref())
         }
@@ -250,7 +250,7 @@ impl<K: AsRef<str>, V: AsRef<str>> StrStrMap for std::collections::BTreeMap<K, V
 }
 
 impl<K: AsRef<str>, V: AsRef<str>> StrStrMap for Vec<(K, V)> {
-    fn each_pair(&self, f: &mut dyn FnMut(&str, &str)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(&'a str, &'a str)) {
         for (k, v) in self {
             f(k.as_ref(), v.as_ref())
         }
@@ -258,7 +258,7 @@ impl<K: AsRef<str>, V: AsRef<str>> StrStrMap for Vec<(K, V)> {
 }
 
 impl<K: AsRef<str>, V: AsRef<str>, const N: usize> StrStrMap for [(K, V); N] {
-    fn each_pair(&self, f: &mut dyn FnMut(&str, &str)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(&'a str, &'a str)) {
         for (k, v) in self {
             f(k.as_ref(), v.as_ref())
         }
@@ -266,7 +266,7 @@ impl<K: AsRef<str>, V: AsRef<str>, const N: usize> StrStrMap for [(K, V); N] {
 }
 
 impl<K: AsRef<str>, V: AsRef<str>> StrStrMap for &[(K, V)] {
-    fn each_pair(&self, f: &mut dyn FnMut(&str, &str)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(&'a str, &'a str)) {
         for (k, v) in self.iter() {
             f(k.as_ref(), v.as_ref())
         }
@@ -276,11 +276,11 @@ impl<K: AsRef<str>, V: AsRef<str>> StrStrMap for &[(K, V)] {
 /// nil 許容の `Hash[Integer, Integer]` 引数に渡せる型（`HashMap`、`BTreeMap`、`Vec<(K, V)>`、`[(K, V); N]`、`&[(K, V)]`）
 pub trait IntIntMap {
     /// キーと値の組を順に渡す
-    fn each_pair(&self, f: &mut dyn FnMut(i64, i64));
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(i64, i64));
 }
 
 impl<K: Borrow<i64>, V: Borrow<i64>, H> IntIntMap for std::collections::HashMap<K, V, H> {
-    fn each_pair(&self, f: &mut dyn FnMut(i64, i64)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(i64, i64)) {
         for (k, v) in self {
             f(*Borrow::<i64>::borrow(k), *Borrow::<i64>::borrow(v))
         }
@@ -288,7 +288,7 @@ impl<K: Borrow<i64>, V: Borrow<i64>, H> IntIntMap for std::collections::HashMap<
 }
 
 impl<K: Borrow<i64>, V: Borrow<i64>> IntIntMap for std::collections::BTreeMap<K, V> {
-    fn each_pair(&self, f: &mut dyn FnMut(i64, i64)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(i64, i64)) {
         for (k, v) in self {
             f(*Borrow::<i64>::borrow(k), *Borrow::<i64>::borrow(v))
         }
@@ -296,7 +296,7 @@ impl<K: Borrow<i64>, V: Borrow<i64>> IntIntMap for std::collections::BTreeMap<K,
 }
 
 impl<K: Borrow<i64>, V: Borrow<i64>> IntIntMap for Vec<(K, V)> {
-    fn each_pair(&self, f: &mut dyn FnMut(i64, i64)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(i64, i64)) {
         for (k, v) in self {
             f(*Borrow::<i64>::borrow(k), *Borrow::<i64>::borrow(v))
         }
@@ -304,7 +304,7 @@ impl<K: Borrow<i64>, V: Borrow<i64>> IntIntMap for Vec<(K, V)> {
 }
 
 impl<K: Borrow<i64>, V: Borrow<i64>, const N: usize> IntIntMap for [(K, V); N] {
-    fn each_pair(&self, f: &mut dyn FnMut(i64, i64)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(i64, i64)) {
         for (k, v) in self {
             f(*Borrow::<i64>::borrow(k), *Borrow::<i64>::borrow(v))
         }
@@ -312,7 +312,7 @@ impl<K: Borrow<i64>, V: Borrow<i64>, const N: usize> IntIntMap for [(K, V); N] {
 }
 
 impl<K: Borrow<i64>, V: Borrow<i64>> IntIntMap for &[(K, V)] {
-    fn each_pair(&self, f: &mut dyn FnMut(i64, i64)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(i64, i64)) {
         for (k, v) in self.iter() {
             f(*Borrow::<i64>::borrow(k), *Borrow::<i64>::borrow(v))
         }
@@ -322,11 +322,11 @@ impl<K: Borrow<i64>, V: Borrow<i64>> IntIntMap for &[(K, V)] {
 /// nil 許容の `Hash[Integer, String]` 引数に渡せる型（`HashMap`、`BTreeMap`、`Vec<(K, V)>`、`[(K, V); N]`、`&[(K, V)]`）
 pub trait IntStrMap {
     /// キーと値の組を順に渡す
-    fn each_pair(&self, f: &mut dyn FnMut(i64, &str));
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(i64, &'a str));
 }
 
 impl<K: Borrow<i64>, V: AsRef<str>, H> IntStrMap for std::collections::HashMap<K, V, H> {
-    fn each_pair(&self, f: &mut dyn FnMut(i64, &str)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(i64, &'a str)) {
         for (k, v) in self {
             f(*Borrow::<i64>::borrow(k), v.as_ref())
         }
@@ -334,7 +334,7 @@ impl<K: Borrow<i64>, V: AsRef<str>, H> IntStrMap for std::collections::HashMap<K
 }
 
 impl<K: Borrow<i64>, V: AsRef<str>> IntStrMap for std::collections::BTreeMap<K, V> {
-    fn each_pair(&self, f: &mut dyn FnMut(i64, &str)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(i64, &'a str)) {
         for (k, v) in self {
             f(*Borrow::<i64>::borrow(k), v.as_ref())
         }
@@ -342,7 +342,7 @@ impl<K: Borrow<i64>, V: AsRef<str>> IntStrMap for std::collections::BTreeMap<K, 
 }
 
 impl<K: Borrow<i64>, V: AsRef<str>> IntStrMap for Vec<(K, V)> {
-    fn each_pair(&self, f: &mut dyn FnMut(i64, &str)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(i64, &'a str)) {
         for (k, v) in self {
             f(*Borrow::<i64>::borrow(k), v.as_ref())
         }
@@ -350,7 +350,7 @@ impl<K: Borrow<i64>, V: AsRef<str>> IntStrMap for Vec<(K, V)> {
 }
 
 impl<K: Borrow<i64>, V: AsRef<str>, const N: usize> IntStrMap for [(K, V); N] {
-    fn each_pair(&self, f: &mut dyn FnMut(i64, &str)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(i64, &'a str)) {
         for (k, v) in self {
             f(*Borrow::<i64>::borrow(k), v.as_ref())
         }
@@ -358,7 +358,7 @@ impl<K: Borrow<i64>, V: AsRef<str>, const N: usize> IntStrMap for [(K, V); N] {
 }
 
 impl<K: Borrow<i64>, V: AsRef<str>> IntStrMap for &[(K, V)] {
-    fn each_pair(&self, f: &mut dyn FnMut(i64, &str)) {
+    fn each_pair<'a>(&'a self, f: &mut dyn FnMut(i64, &'a str)) {
         for (k, v) in self.iter() {
             f(*Borrow::<i64>::borrow(k), v.as_ref())
         }
@@ -376,111 +376,110 @@ pub mod hoge {
 
     /// `Hoge.add`: `(Integer, Integer) -> Integer`
     pub fn add(a: i64, b: i64) -> Result<i64> {
-        let mut out: i64 = Default::default();
-        let mut err = ffi::SpbError::empty();
+        let mut spb_out: i64 = Default::default();
+        let mut spb_err = ffi::SpbError::empty();
         unsafe {
-            let rc = ffi::spb_hoge_core_hoge_add(a, b, &mut out, &mut err);
-            crate::check(rc, &mut err)?;
-            Ok(out)
+            let spb_rc = ffi::spb_hoge_core_hoge_add(a, b, &mut spb_out, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            Ok(spb_out)
         }
     }
 
     /// `Hoge.greet`: `(String) -> String`
     pub fn greet(name: &str) -> Result<String> {
-        let mut out = ffi::SpbBytes::empty();
-        let mut err = ffi::SpbError::empty();
+        let mut spb_out = ffi::SpbBytes::empty();
+        let mut spb_err = ffi::SpbError::empty();
         unsafe {
-            let rc = ffi::spb_hoge_core_hoge_greet(name.as_ptr(), name.len(), &mut out, &mut err);
-            crate::check(rc, &mut err)?;
-            crate::take_string(out)
+            let spb_rc = ffi::spb_hoge_core_hoge_greet(name.as_ptr(), name.len(), &mut spb_out, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            crate::take_string(spb_out)
         }
     }
 
     /// `Hoge.find_index`: `(Array[Integer], Integer) -> Integer?`
     pub fn find_index(list: &[i64], v: i64) -> Result<Option<i64>> {
-        let mut out: i64 = Default::default();
-        let mut out_nil: u8 = 0;
-        let mut err = ffi::SpbError::empty();
+        let mut spb_out: i64 = Default::default();
+        let mut spb_out_nil: u8 = 0;
+        let mut spb_err = ffi::SpbError::empty();
         unsafe {
-            let rc = ffi::spb_hoge_core_hoge_find_index(list.as_ptr(), list.len(), v, &mut out, &mut out_nil, &mut err);
-            crate::check(rc, &mut err)?;
-            if out_nil != 0 {
+            let spb_rc = ffi::spb_hoge_core_hoge_find_index(list.as_ptr(), list.len(), v, &mut spb_out, &mut spb_out_nil, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            if spb_out_nil != 0 {
                 return Ok(None);
             }
-            Ok(Some(out))
+            Ok(Some(spb_out))
         }
     }
 
     /// `Hoge.half`: `(Integer?) -> Float?`
     pub fn half(n: Option<i64>) -> Result<Option<f64>> {
-        let mut out: f64 = Default::default();
-        let mut out_nil: u8 = 0;
-        let mut err = ffi::SpbError::empty();
+        let mut spb_out: f64 = Default::default();
+        let mut spb_out_nil: u8 = 0;
+        let mut spb_err = ffi::SpbError::empty();
         unsafe {
-            let rc = ffi::spb_hoge_core_hoge_half(n.unwrap_or_default(), n.is_none() as u8, &mut out, &mut out_nil, &mut err);
-            crate::check(rc, &mut err)?;
-            if out_nil != 0 {
+            let spb_rc = ffi::spb_hoge_core_hoge_half(n.unwrap_or_default(), n.is_none() as u8, &mut spb_out, &mut spb_out_nil, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            if spb_out_nil != 0 {
                 return Ok(None);
             }
-            Ok(Some(out))
+            Ok(Some(spb_out))
         }
     }
 
     /// `Hoge.positive?`: `(Integer) -> bool`
     pub fn is_positive(n: i64) -> Result<bool> {
-        let mut out: u8 = 0;
-        let mut err = ffi::SpbError::empty();
+        let mut spb_out: u8 = 0;
+        let mut spb_err = ffi::SpbError::empty();
         unsafe {
-            let rc = ffi::spb_hoge_core_hoge_positive_p(n, &mut out, &mut err);
-            crate::check(rc, &mut err)?;
-            Ok(out != 0)
+            let spb_rc = ffi::spb_hoge_core_hoge_positive_p(n, &mut spb_out, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            Ok(spb_out != 0)
         }
     }
 
     /// `Hoge.lengths`: `(Array[String]) -> Array[Integer]`
     pub fn lengths<S0: AsRef<str>>(words: &[S0]) -> Result<Vec<i64>> {
-        let v_words_ptrs: Vec<*const u8> = words.iter().map(|s| s.as_ref().as_ptr()).collect();
-        let v_words_lens: Vec<usize> = words.iter().map(|s| s.as_ref().len()).collect();
-        let mut out = ffi::SpbList::empty();
-        let mut err = ffi::SpbError::empty();
+        let (spb_v_words_ptrs, spb_v_words_lens): (Vec<*const u8>, Vec<usize>) = words.iter().map(|s| { let s = s.as_ref(); (s.as_ptr(), s.len()) }).unzip();
+        let mut spb_out = ffi::SpbList::empty();
+        let mut spb_err = ffi::SpbError::empty();
         unsafe {
-            let rc = ffi::spb_hoge_core_hoge_lengths(v_words_ptrs.as_ptr(), v_words_lens.as_ptr(), words.len(), &mut out, &mut err);
-            crate::check(rc, &mut err)?;
-            Ok(crate::take_i64s(out))
+            let spb_rc = ffi::spb_hoge_core_hoge_lengths(spb_v_words_ptrs.as_ptr(), spb_v_words_lens.as_ptr(), words.len(), &mut spb_out, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            Ok(crate::take_i64s(spb_out))
         }
     }
 
     /// `Hoge.sum`: `(Array[Float]) -> Float`
     pub fn sum(xs: &[f64]) -> Result<f64> {
-        let mut out: f64 = Default::default();
-        let mut err = ffi::SpbError::empty();
+        let mut spb_out: f64 = Default::default();
+        let mut spb_err = ffi::SpbError::empty();
         unsafe {
-            let rc = ffi::spb_hoge_core_hoge_sum(xs.as_ptr(), xs.len(), &mut out, &mut err);
-            crate::check(rc, &mut err)?;
-            Ok(out)
+            let spb_rc = ffi::spb_hoge_core_hoge_sum(xs.as_ptr(), xs.len(), &mut spb_out, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            Ok(spb_out)
         }
     }
 
     /// `Hoge.word_count`: `(String) -> Hash[String, Integer]`
     pub fn word_count(text: &str) -> Result<HashMap<String, i64>> {
-        let mut out_k = ffi::SpbList::empty();
-        let mut out_v = ffi::SpbList::empty();
-        let mut err = ffi::SpbError::empty();
+        let mut spb_out_k = ffi::SpbList::empty();
+        let mut spb_out_v = ffi::SpbList::empty();
+        let mut spb_err = ffi::SpbError::empty();
         unsafe {
-            let rc = ffi::spb_hoge_core_hoge_word_count(text.as_ptr(), text.len(), &mut out_k, &mut out_v, &mut err);
-            crate::check(rc, &mut err)?;
-            Ok({ let ks = crate::take_strings(out_k)?; let vs = crate::take_i64s(out_v); ks.into_iter().zip(vs).collect::<HashMap<String, i64>>() })
+            let spb_rc = ffi::spb_hoge_core_hoge_word_count(text.as_ptr(), text.len(), &mut spb_out_k, &mut spb_out_v, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            Ok({ let ks = crate::take_strings(spb_out_k)?; let vs = crate::take_i64s(spb_out_v); ks.into_iter().zip(vs).collect::<HashMap<String, i64>>() })
         }
     }
 
     /// `Hoge.check`: `(Integer) -> Integer`
     pub fn check(n: i64) -> Result<i64> {
-        let mut out: i64 = Default::default();
-        let mut err = ffi::SpbError::empty();
+        let mut spb_out: i64 = Default::default();
+        let mut spb_err = ffi::SpbError::empty();
         unsafe {
-            let rc = ffi::spb_hoge_core_hoge_check(n, &mut out, &mut err);
-            crate::check(rc, &mut err)?;
-            Ok(out)
+            let spb_rc = ffi::spb_hoge_core_hoge_check(n, &mut spb_out, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            Ok(spb_out)
         }
     }
 }

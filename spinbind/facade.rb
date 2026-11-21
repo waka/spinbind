@@ -69,6 +69,14 @@ module Spinbind
         rows.each do |r|
           name = r[0]
           next if with_block.include?(name)
+          # 演算子（==、+、[] など）とセッター（name=）は、ファサードの関数名にも呼び出しの形にもできない
+          unless plain_method_name?(name)
+            unless seen.include?(name)
+              warnings.push("#{cls}##{name}: 演算子とセッターはまだ公開できないので飛ばします（公開するなら普通の名前のメソッドを用意してください）")
+              seen.push(name)
+            end
+            next
+          end
           if seen.include?(name) && !r[3]
             errors.push("#{cls}##{name}: 省略可能引数・可変長引数のあるメソッドは公開できません")
             next
@@ -94,6 +102,23 @@ module Spinbind
                        "require_relative \"../../#{rel}\"\n\n" \
                        "module #{MODULE}\n#{body}end\n")
       [path, fns]
+    end
+
+    # 識別子として使えるメソッド名か（英小文字か _ で始まり、英数字と _、末尾に ? か ! が 1 つ付いてもよい）
+    def self.plain_method_name?(name)
+      return false if name.empty?
+      first = name[0]
+      return false unless (first >= "a" && first <= "z") || first == "_"
+      last = name.length - 1
+      i = 0
+      while i < name.length
+        ch = name[i]
+        ok = (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || (ch >= "0" && ch <= "9") || ch == "_"
+        ok = true if i == last && i > 0 && (ch == "?" || ch == "!")
+        return false unless ok
+        i += 1
+      end
+      true
     end
 
     # メソッド表の 1 行分のファサード関数の Ruby を返す（公開しないなら ""）

@@ -17,6 +17,15 @@ class Item
   def discount(pct)
     @price = @price * (100 - pct) / 100
   end
+
+  # 演算子とセッターは公開されない（spinbind は警告を出して飛ばす）
+  #: (Integer) -> Integer
+  def price=(v)
+    @price = v
+  end
+
+  #: (Item) -> bool
+  def ==(other) = @name == other.name && @price == other.price
 end
 
 class TodoList

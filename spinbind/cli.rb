@@ -49,6 +49,7 @@ TXT
     model = an.model
     puts model.dump if dump
     puts "spinbind: #{model.entries.length} 個のメソッドを解析しました（#{config.package}）"
+    NameCheck.check(config, model)
     return unless build
     outs = Native.build(config, tc, model, an.info, an.core_c)
     outs.each { |o| puts "spinbind: #{o}" }

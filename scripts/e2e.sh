@@ -19,6 +19,18 @@ fi
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
+# DIR でコマンドを実行し、標準出力を OUT に書く（Windows の CR を除き、NUL を空白にする）。
+# パイプにすると左側の終了コードが捨てられ、出力を出し終えた後のハングや異常終了を見逃すので、
+# 一度ファイルに受けてから終了コードを確かめる
+run_in() {
+  dir=$1; out=$2; shift 2
+  if ! (cd "$dir" && "$@") > "$out.raw"; then
+    echo "e2e: 失敗しました（$dir で $*）" >&2
+    exit 1
+  fi
+  tr -d '\r' < "$out.raw" | tr '\000' ' ' > "$out"
+}
+
 (cd examples/core && spin run spinbind)
 
 N="$ROOT/examples/bindings/native"
@@ -27,7 +39,7 @@ C="$ROOT/examples/app/c"
 cc -O1 -Wall -I"$N" "$C/main.c" -L"$L" -lhoge_core -Wl,-rpath,"$L" -lpthread -o "$TMP/host_so"
 cc -O1 -Wall -I"$N" "$C/main.c" "$L/libhoge_core.a" $(cat "$L/hoge_core.libs") -lpthread -o "$TMP/host_a"
 for v in so a; do
-  "$TMP/host_$v" | tr '\000' ' ' > "$TMP/out_$v.txt"
+  run_in . "$TMP/out_$v.txt" "$TMP/host_$v"
   diff -u "$C/expected.txt" "$TMP/out_$v.txt"
   echo "e2e: C host ($v) ok"
 done
@@ -39,7 +51,7 @@ if [ -f "$W/hoge_core.dll" ] && [ -n "$MINGW" ] && [ -e /proc/sys/fs/binfmt_misc
   # Windows 側から見える場所に置いて実行する
   "$MINGW" -O1 -I"$N" "$C/main.c" "$W/libhoge_core.dll.a" -static -o "$TMP/host.exe"
   cp "$W/hoge_core.dll" "$TMP/"
-  (cd "$TMP" && ./host.exe) | tr -d '\r' | tr '\000' ' ' > "$TMP/out_win.txt"
+  run_in "$TMP" "$TMP/out_win.txt" ./host.exe
   diff -u "$C/expected.txt" "$TMP/out_win.txt"
   echo "e2e: C host (Windows DLL) ok"
 else
@@ -47,12 +59,12 @@ else
 fi
 
 # Rust: examples/app/rust と、全種類の型を通す test/e2e/kinds_rust
-(cd examples/app/rust && cargo run -q) > "$TMP/out_rust.txt"
+run_in examples/app/rust "$TMP/out_rust.txt" cargo run -q
 diff -u examples/app/rust/expected.txt "$TMP/out_rust.txt"
 echo "e2e: Rust app ok"
 
 (cd test/e2e/kinds_core && spin run spinbind)
-(cd test/e2e/kinds_rust && cargo run -q) > "$TMP/out_kinds.txt"
+run_in test/e2e/kinds_rust "$TMP/out_kinds.txt" cargo run -q
 diff -u test/e2e/kinds_rust/expected.txt "$TMP/out_kinds.txt"
 echo "e2e: Rust kinds ok"
 
@@ -64,7 +76,7 @@ cc -O1 -Wall -I"$ON" test/e2e/objs_c/main.c "$OL/libobjs.a" $(cat "$OL/objs.libs
 "$TMP/objs_host" > "$TMP/out_objs_c.txt"
 diff -u test/e2e/objs_c/expected.txt "$TMP/out_objs_c.txt"
 echo "e2e: C objs ok"
-(cd test/e2e/objs_rust && cargo run -q) > "$TMP/out_objs_rust.txt"
+run_in test/e2e/objs_rust "$TMP/out_objs_rust.txt" cargo run -q
 diff -u test/e2e/objs_rust/expected.txt "$TMP/out_objs_rust.txt"
 echo "e2e: Rust objs ok"
 
@@ -86,7 +98,7 @@ cc -O1 -Wall -I"$TN" test/e2e/thr_c/dlopen.c -ldl -o "$TMP/thr_dl"
 timeout 120 "$TMP/thr_dl" "$TL/libthr.so" > "$TMP/out_thr_dl.txt"
 diff -u test/e2e/thr_c/expected_dlopen.txt "$TMP/out_thr_dl.txt"
 echo "e2e: C threads (dlopen) ok"
-(cd test/e2e/thr_rust && timeout 300 cargo run -q) > "$TMP/out_thr_rust.txt"
+run_in test/e2e/thr_rust "$TMP/out_thr_rust.txt" timeout 300 cargo run -q
 diff -u test/e2e/thr_rust/expected.txt "$TMP/out_thr_rust.txt"
 echo "e2e: Rust threads ok"
 TW="$TN/win-x64"
@@ -94,12 +106,12 @@ if [ -f "$TW/thr.dll" ] && [ -n "$MINGW" ] && [ -e /proc/sys/fs/binfmt_misc/WSLI
   mkdir -p "$TMP/thr_win"
   "$MINGW" -O1 -I"$TN" test/e2e/thr_c/main.c "$TW/libthr.dll.a" -static -o "$TMP/thr_win/thr.exe"
   cp "$TW/thr.dll" "$TMP/thr_win/"
-  (cd "$TMP/thr_win" && timeout 120 ./thr.exe) | tr -d '\r' > "$TMP/out_thr_win.txt"
+  run_in "$TMP/thr_win" "$TMP/out_thr_win.txt" timeout 120 ./thr.exe
   diff -u test/e2e/thr_c/expected.txt "$TMP/out_thr_win.txt"
   echo "e2e: C threads (Windows DLL) ok"
   # C# と同じく実行時に LoadLibrary で読み込み、FreeLibrary しても外れないこと
   "$MINGW" -O1 -Wall -I"$TN" test/e2e/thr_c/loadlib.c -static -o "$TMP/thr_win/loadlib.exe"
-  (cd "$TMP/thr_win" && timeout 120 ./loadlib.exe) | tr -d '\r' > "$TMP/out_thr_ll.txt"
+  run_in "$TMP/thr_win" "$TMP/out_thr_ll.txt" timeout 120 ./loadlib.exe
   diff -u test/e2e/thr_c/expected_loadlib.txt "$TMP/out_thr_ll.txt"
   echo "e2e: C threads (Windows LoadLibrary) ok"
 else
@@ -124,7 +136,7 @@ if [ -n "$WINROOT" ]; then
 fi
 if [ -n "$WCARGO" ]; then
   for app in $WIN_RUST_APPS; do
-    (cd "$WINROOT/$app" && "$WCARGO" run -q) | tr -d '\r' > "$TMP/out_wrs.txt"
+    run_in "$WINROOT/$app" "$TMP/out_wrs.txt" "$WCARGO" run -q
     diff -u "$app/expected.txt" "$TMP/out_wrs.txt"
     echo "e2e: Rust (Windows) $app ok"
   done
@@ -139,7 +151,7 @@ if [ -n "$WINROOT" ] && command -v rustup > /dev/null 2>&1 &&
     (cd "$app" && cargo build -q --target x86_64-pc-windows-gnu)
     d="$app/target/x86_64-pc-windows-gnu/debug"
     exe=$(sed -n 's/^name = "\(.*\)"$/\1/p' "$app/Cargo.toml" | head -1).exe
-    (cd "$d" && timeout 120 "./$exe") | tr -d '\r' > "$TMP/out_xgnu.txt"
+    run_in "$d" "$TMP/out_xgnu.txt" timeout 120 "./$exe"
     diff -u "$app/expected.txt" "$TMP/out_xgnu.txt"
     echo "e2e: Rust (Linux -> Windows gnu) $app ok"
   done
@@ -159,7 +171,7 @@ elif [ -n "$WINROOT" ] && [ -x "/mnt/c/Program Files/dotnet/dotnet.exe" ] &&
 fi
 if [ -n "$DOTNET" ]; then
   for app in $CSHARP_APPS; do
-    (cd "$CSROOT/$app" && timeout 300 "$DOTNET" run) | tr -d '\r' > "$TMP/out_cs.txt"
+    run_in "$CSROOT/$app" "$TMP/out_cs.txt" timeout 300 "$DOTNET" run
     diff -u "$app/expected.txt" "$TMP/out_cs.txt"
     echo "e2e: C# $app ok"
   done

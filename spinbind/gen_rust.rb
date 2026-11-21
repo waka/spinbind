@@ -13,7 +13,11 @@ module Spinbind
                 "box", "do", "final", "macro", "override", "priv", "typeof", "unsized", "virtual",
                 "yield", "try", "gen"]
 
+    # r# を付けても識別子にできないキーワード（Rust の仕様）。末尾に _ を付けて避ける
+    NO_RAW = ["crate", "self", "super", "Self"]
+
     def self.ident(name)
+      return name + "_" if NO_RAW.include?(name)
       KEYWORDS.include?(name) ? "r#" + name : name
     end
 

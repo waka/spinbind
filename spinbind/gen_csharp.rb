@@ -89,6 +89,13 @@ module Spinbind
     def self.generate(config, model)
       dir = File.join(config.out_dir, "csharp")
       Util.mkdir_p(dir)
+      # 前回の生成物を消す。モジュールやクラスを外したり名前空間を変えたりすると、古い <名前>.g.cs が
+      # SDK の既定の glob でコンパイルされたり、csproj が 2 つ並んでビルドできなくなったりするため。
+      # 消すのは spinbind が作る名前のファイルだけ（bin/ obj/ やほかのファイルには触れない）
+      Dir.children(dir).each do |f|
+        path = File.join(dir, f)
+        File.delete(path) if File.file?(path) && (f.end_with?(".g.cs") || f.end_with?(".csproj"))
+      end
       ns = config.csharp_namespace
       File.write(File.join(dir, ns + ".csproj"), csproj(config))
       File.write(File.join(dir, "Native.g.cs"), native_cs(config, model))

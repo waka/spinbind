@@ -80,6 +80,7 @@ pub mod ffi {
         pub fn spb_hoge_core_hoge_sum(xs: *const f64, xs_len: usize, spb_out: *mut f64, spb_err: *mut SpbError) -> i32;
         pub fn spb_hoge_core_hoge_word_count(text: *const u8, text_len: usize, spb_out_keys: *mut SpbList, spb_out_vals: *mut SpbList, spb_err: *mut SpbError) -> i32;
         pub fn spb_hoge_core_hoge_check(n: i64, spb_out: *mut i64, spb_err: *mut SpbError) -> i32;
+        pub fn spb_hoge_core_alloc(n: usize) -> *mut std::ffi::c_void;
         pub fn spb_hoge_core_free(ptr: *mut std::ffi::c_void);
         pub fn spb_hoge_core_retain(handle: *mut std::ffi::c_void);
         pub fn spb_hoge_core_release(handle: *mut std::ffi::c_void);

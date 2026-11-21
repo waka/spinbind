@@ -42,7 +42,8 @@ module Spinbind
     def self.ffi_param(decl)
       name = GenShim.param_name(decl)
       ctype = decl[0, decl.length - name.length].strip
-      rt = C2RUST[ctype]
+      # ブロックの関数の型（spb_<lib>_<func>_block）は、ffi モジュールに同じ名前の型を置く
+      rt = ctype.end_with?("_block") ? ctype : C2RUST[ctype]
       raise Error, "内部エラー: Rust に変換できない C の型 `#{ctype}`" if rt.nil?
       ident(name) + ": " + rt
     end
@@ -219,12 +220,13 @@ RS
         out += "        pub fn #{Names.shim_func(lib, e)}(#{params.join(", ")}) -> i32;\n"
       end
       out += <<RS
+        pub fn spb_#{lib}_alloc(n: usize) -> *mut std::ffi::c_void;
         pub fn spb_#{lib}_free(ptr: *mut std::ffi::c_void);
         pub fn spb_#{lib}_retain(handle: *mut std::ffi::c_void);
         pub fn spb_#{lib}_release(handle: *mut std::ffi::c_void);
         pub fn spb_#{lib}_error_free(err: *mut SpbError);
 #{model.classes.empty? ? "" : "        pub fn spb_#{lib}_class_of(handle: *mut std::ffi::c_void) -> i32;\n        pub fn spb_#{lib}_is_a(handle: *mut std::ffi::c_void, cls: i32) -> i32;\n"}    }
-}
+#{block_fn_types(lib, model)}}
 
 // ---- ネイティブの値 → Rust の値（コピーして解放する） ----
 
@@ -295,6 +297,7 @@ unsafe fn take_strings(l: ffi::SpbList) -> Result<Vec<String>> {
     raw.into_iter().map(utf8).collect()
 }
 RS
+      out += block_helpers(lib) if model.entries.any? { |e| e.block }
       out += nullable_traits
       out += subclass_trait if model.classes.any? { |c| model.parent(c) != "" }
       model.classes.each { |c| out += class_rs(lib, model, c) }
@@ -578,6 +581,180 @@ impl fmt::Debug for #{cls} {
 RS
     end
 
+    # ---- ブロック ----
+
+    # ブロックの引数の Rust の型（クロージャの引数）
+    def self.block_arg_ty(t)
+      { "int" => "i64", "float" => "f64", "bool" => "bool", "str" => "&str" }[t.kind] || "&crate::#{t.cls}"
+    end
+
+    # ブロックの戻り値の Rust の型
+    def self.block_ret_ty(t)
+      { "void" => "()", "int" => "i64", "float" => "f64", "bool" => "bool", "str" => "String" }[t.kind]
+    end
+
+    def self.block_bound(e)
+      "FnMut(#{e.block.params.map { |t| block_arg_ty(t) }.join(", ")}) -> crate::Result<#{block_ret_ty(e.block.ret)}>"
+    end
+
+    # ffi モジュールに置く、ブロックの関数の型（C の spb_<lib>_<func>_block と同じ形）
+    def self.block_fn_types(lib, model)
+      out = ""
+      model.entries.each do |e|
+        next if e.block.nil?
+        ps = GenShim.block_c_params(e).map { |d| ffi_param(d).split(": ", 2)[1] }
+        out += "\n    #[allow(non_camel_case_types)]\n    pub type #{GenShim.block_type(lib, e)} = unsafe extern \"C\" fn(#{ps.join(", ")}) -> i32;\n"
+      end
+      out
+    end
+
+    # ブロックを受け取る引数。クロージャを BlockCtx に入れて、クロージャの型ごとに作られる中継の関数と一緒に渡す
+    def self.block_param(lib, e, generics, sig_params, args)
+      n = e.host_params.any? { |p| p.name == "block" } ? "spb_block" : "block"
+      bound = block_bound(e)
+      generics.push("F: #{bound}")
+      sig_params.push("#{n}: F")
+      cps = ["spb_ctx: *mut std::ffi::c_void"]
+      conv = ""
+      cargs = []
+      e.block.params.each_with_index do |t, i|
+        case t.kind
+        when "int"
+          cps.push("a#{i}: i64")
+          cargs.push("a#{i}")
+        when "float"
+          cps.push("a#{i}: f64")
+          cargs.push("a#{i}")
+        when "bool"
+          cps.push("a#{i}: u8")
+          cargs.push("a#{i} != 0")
+        when "str"
+          cps.push("a#{i}: *const u8", "a#{i}_len: usize")
+          conv += "let a#{i} = crate::block_str(a#{i}, a#{i}_len)?; "
+          cargs.push("a#{i}")
+        else
+          # 借りたハンドル（呼び出しの間はハンドル表が参照を持つ）。Drop で release しないよう ManuallyDrop に包む。
+          # clone すれば参照が増えて、ブロックの外へ持ち出せる
+          cps.push("a#{i}: *mut std::ffi::c_void")
+          conv += "let a#{i} = std::mem::ManuallyDrop::new(crate::#{t.cls}::spb_from_handle(a#{i})); "
+          cargs.push("&*a#{i}")
+        end
+      end
+      rk = e.block.ret.kind
+      put = case rk
+            when "void" then "|_| {}"
+            when "int", "float" then "|v| *spb_out = v"
+            when "bool" then "|v| *spb_out = v as u8"
+            else "|v: String| *spb_out = crate::alloc_bytes(v.as_bytes())"
+            end
+      oty = { "int" => "*mut i64", "float" => "*mut f64", "bool" => "*mut u8", "str" => "*mut ffi::SpbBytes" }[rk]
+      cps.push("spb_out: #{oty}") unless oty.nil?
+      cps.push("spb_err: *mut ffi::SpbError")
+      pre = "    unsafe extern \"C\" fn spb_tramp<F: #{bound}>(#{cps.join(", ")}) -> i32 {\n"
+      pre += "        crate::run_block::<F, _>(spb_ctx, spb_err, |f| { #{conv}f(#{cargs.join(", ")}) }, #{put})\n"
+      pre += "    }\n"
+      pre += "    let mut spb_blk = crate::BlockCtx::new(#{ident(n)});\n"
+      args.push("spb_tramp::<F>", "&mut spb_blk as *mut crate::BlockCtx<F> as *mut std::ffi::c_void")
+      pre
+    end
+
+    # ブロックの実行と、その結果を C に返す処理（クレート直下に置く）
+    def self.block_helpers(lib)
+      <<RS
+
+// ---- ブロック ----
+
+/// ブロックとして渡したクロージャと、その実行の状態
+#[doc(hidden)]
+pub struct BlockCtx<F> {
+    f: F,
+    busy: bool,
+    panic: Option<Box<dyn std::any::Any + Send + 'static>>,
+}
+
+impl<F> BlockCtx<F> {
+    #[doc(hidden)]
+    pub fn new(f: F) -> Self {
+        BlockCtx { f, busy: false, panic: None }
+    }
+}
+
+/// spb_#{lib}_alloc で確保してコピーする（shim がコピーして解放する）
+unsafe fn alloc_bytes(b: &[u8]) -> ffi::SpbBytes {
+    let p = ffi::spb_#{lib}_alloc(b.len()) as *mut u8;
+    if p.is_null() {
+        return ffi::SpbBytes::empty();
+    }
+    std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len());
+    ffi::SpbBytes { ptr: p, len: b.len() }
+}
+
+unsafe fn set_block_err(err: *mut ffi::SpbError, class: &str, message: &str) {
+    (*err).cls = alloc_bytes(class.as_bytes());
+    (*err).msg = alloc_bytes(message.as_bytes());
+}
+
+/// ブロックの文字列の引数（呼び出しの間だけ有効）
+#[allow(dead_code)]
+unsafe fn block_str<'a>(p: *const u8, n: usize) -> Result<&'a str> {
+    let b: &'a [u8] = if n == 0 { &[] } else { std::slice::from_raw_parts(p, n) };
+    std::str::from_utf8(b).map_err(|e| Error {
+        class: "EncodingError".to_string(),
+        message: format!("spinbind: string passed to the block is not valid UTF-8: {}", e),
+    })
+}
+
+/// 中継の関数から呼ぶ。クロージャを実行して、結果を put で書くか、Err / panic を例外にする（0 = 成功、1 = 例外）。
+/// panic は C の境界を越えないようここで止め、呼び出しから戻った後に block_done が再開する
+unsafe fn run_block<F, T>(
+    ctx: *mut std::ffi::c_void,
+    err: *mut ffi::SpbError,
+    call: impl FnOnce(&mut F) -> Result<T>,
+    put: impl FnOnce(T),
+) -> i32 {
+    let c = &mut *(ctx as *mut BlockCtx<F>);
+    if c.panic.is_some() {
+        set_block_err(err, "RuntimeError", "spinbind: the block panicked");
+        return 1;
+    }
+    if c.busy {
+        // コアがブロックを保存して、ブロックの実行中に呼び直した（FnMut を二重に借りないよう断る）
+        set_block_err(err, "RuntimeError", "spinbind: the block was called again while it was running");
+        return 1;
+    }
+    c.busy = true;
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(&mut c.f)));
+    c.busy = false;
+    match r {
+        Ok(Ok(v)) => {
+            put(v);
+            0
+        }
+        Ok(Err(e)) => {
+            set_block_err(err, &e.class, &e.message);
+            1
+        }
+        Err(p) => {
+            c.panic = Some(p);
+            set_block_err(err, "RuntimeError", "spinbind: the block panicked");
+            1
+        }
+    }
+}
+
+/// ブロックを渡した呼び出しの後始末。ブロックが panic していれば、その panic を再開する
+unsafe fn block_done<F>(c: &mut BlockCtx<F>, rc: i32, err: &mut ffi::SpbError) -> Result<()> {
+    if let Some(p) = c.panic.take() {
+        if rc != 0 {
+            ffi::spb_#{lib}_error_free(err);
+        }
+        std::panic::resume_unwind(p);
+    }
+    check(rc, err)
+}
+RS
+    end
+
     # ---- 1 メソッド分のラッパー ----
 
     def self.wrapper(lib, e)
@@ -697,17 +874,23 @@ RS
           pre += hash_param(t, n, v, i, generics, sig_params, args)
         end
       end
+      pre += block_param(lib, e, generics, sig_params, args) if e.block
 
       r = e.ret
       ret_ty, out_decl, out_args, conv = ret_parts(r)
       args.concat(out_args)
       args.push("&mut spb_err")
       gen = generics.empty? ? "" : "<" + generics.join(", ") + ">"
-      doc = "    /// `#{e.ruby_name}`: `(#{e.host_params.map { |p| p.ty.rbs }.join(", ")}) -> #{r.rbs}`\n"
+      bdoc = e.block ? " { (#{e.block.params.map { |t| t.rbs }.join(", ")}) -> #{e.block.ret.rbs} }" : ""
+      doc = "    /// `#{e.ruby_name}`: `(#{e.host_params.map { |p| p.ty.rbs }.join(", ")})#{bdoc} -> #{r.rbs}`\n"
+      if e.block
+        doc += "    ///\n    /// ブロックはこの呼び出しの中で、呼び出したスレッドで実行される。ブロックが `Err` を返すと Ruby の例外になり、\n"
+        doc += "    /// 呼び出しはその例外で失敗する。ブロックの中の panic は、呼び出しから戻った後に再開される\n"
+      end
       body = pre + out_decl + "    let mut spb_err = ffi::SpbError::empty();\n"
       body += "    unsafe {\n"
       body += "        let spb_rc = ffi::#{Names.shim_func(lib, e)}(#{args.join(", ")});\n"
-      body += "        crate::check(spb_rc, &mut spb_err)?;\n"
+      body += e.block ? "        crate::block_done(&mut spb_blk, spb_rc, &mut spb_err)?;\n" : "        crate::check(spb_rc, &mut spb_err)?;\n"
       body += conv
       body += "    }\n"
       name = e.role == "fn" ? fn_name(e.meth) : (e.role == "ctor" ? "new" : fn_name(e.rmeth))

@@ -1,0 +1,14 @@
+each_n: ret=4 sum=6 calls=4
+map_sum: 14
+pick: ["bb", "ccc"]
+render: 0:0.0|1:0.5|2:1.0
+scale: 5.0
+error: Some("ArgumentError: stopped by the host"), calls=2
+each_item: ret=3 names=["item0", "item1", "item2"] hits=3 inner=9
+kept: item2 hit=2
+count_if: 3
+nested error: Some("KeyError: inner")
+unknown class: Some("NoSuchError: custom")
+panic: Some("boom at 1")
+after panic: 3
+plain: 42

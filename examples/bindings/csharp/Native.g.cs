@@ -2,6 +2,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -77,6 +78,9 @@ namespace HogeCore
         internal static extern int spb_hoge_core_hoge_check(long n, long* spb_out, SpbError* spb_err);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void* spb_hoge_core_alloc(nuint n);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern void spb_hoge_core_free(void* ptr);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -119,7 +123,7 @@ namespace HogeCore
         private static string Lossy(SpbBytes b) =>
             b.Ptr == null || b.Len == 0 ? "" : Encoding.UTF8.GetString(b.Ptr, checked((int)b.Len));
 
-        private static string Decode(byte* p, nuint len)
+        private static string Decode(byte* p, nuint len, string what = "returned from Ruby")
         {
             if (len == 0) return "";
             try
@@ -128,8 +132,39 @@ namespace HogeCore
             }
             catch (DecoderFallbackException e)
             {
-                throw new SpinelException("EncodingError", "spinbind: string returned from Ruby is not valid UTF-8: " + e.Message);
+                throw new SpinelException("EncodingError", "spinbind: string " + what + " is not valid UTF-8: " + e.Message);
             }
+        }
+
+        /// <summary>ブロックの文字列の引数</summary>
+        internal static string BlockStr(byte* p, nuint len) => Decode(p, len, "passed to the block");
+
+        /// <summary>ブロックの引数のハンドル（借りたもの）に参照を 1 つ足して返す（SpbWrap で包む）</summary>
+        internal static IntPtr Retained(void* h)
+        {
+            Native.spb_hoge_core_retain(h);
+            return (IntPtr)h;
+        }
+
+        /// <summary>spb_hoge_core_alloc で確保して UTF-8 で書く（shim がコピーして解放する）。不正な UTF-16 は例外</summary>
+        internal static SpbBytes AllocUtf8(string? s)
+        {
+            if (s is null) throw new InvalidOperationException("spinbind: the block returned null for a String");
+            int n = Strict.GetByteCount(s);
+            byte* p = (byte*)Native.spb_hoge_core_alloc((nuint)n);
+            if (p == null) throw new OutOfMemoryException();
+            if (n > 0) fixed (char* c = s) Strict.GetBytes(c, s.Length, p, n);
+            return new SpbBytes { Ptr = p, Len = (nuint)n };
+        }
+
+        /// <summary>例外を投げない UTF-8 の書き込み（ブロックの例外の cls / msg 用）。確保できなければ空</summary>
+        internal static SpbBytes AllocLossy(string s)
+        {
+            int n = Encoding.UTF8.GetByteCount(s);
+            byte* p = (byte*)Native.spb_hoge_core_alloc((nuint)n);
+            if (p == null) return default;
+            if (n > 0) fixed (char* c = s) Encoding.UTF8.GetBytes(c, s.Length, p, n);
+            return new SpbBytes { Ptr = p, Len = (nuint)n };
         }
 
         internal static string TakeString(SpbBytes b)

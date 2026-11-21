@@ -84,10 +84,11 @@ module Spinbind
       t.nullable ? base + "?" : base
     end
 
-    def self.ffi_param(decl)
+    def self.ffi_param(decl, e = nil)
       name = GenShim.param_name(decl)
       ctype = decl[0, decl.length - name.length].strip
-      ct = C2CS[ctype]
+      # ブロックの関数（spb_<lib>_<func>_block）は、C の関数ポインタ型にする
+      ct = ctype.end_with?("_block") && !e.nil? ? block_fp_type(e) : C2CS[ctype]
       raise Error, "内部エラー: C# に変換できない C の型 `#{ctype}`" if ct.nil?
       ct + " " + ident(name)
     end
@@ -156,7 +157,7 @@ XML
       ns = config.csharp_namespace
       decls = ""
       model.entries.each do |e|
-        params = GenShim.all_params(lib, e).map { |d| ffi_param(d) }
+        params = GenShim.all_params(lib, e).map { |d| ffi_param(d, e) }
         decls += "        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]\n"
         decls += "        internal static extern int #{Names.shim_func(lib, e)}(#{params.join(", ")});\n\n"
       end
@@ -165,6 +166,7 @@ XML
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -213,6 +215,9 @@ namespace #{ns}
         internal const string Lib = "#{lib}";
 
 #{decls}        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern void* spb_#{lib}_alloc(nuint n);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern void spb_#{lib}_free(void* ptr);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -255,7 +260,7 @@ namespace #{ns}
         private static string Lossy(SpbBytes b) =>
             b.Ptr == null || b.Len == 0 ? "" : Encoding.UTF8.GetString(b.Ptr, checked((int)b.Len));
 
-        private static string Decode(byte* p, nuint len)
+        private static string Decode(byte* p, nuint len, string what = "returned from Ruby")
         {
             if (len == 0) return "";
             try
@@ -264,8 +269,39 @@ namespace #{ns}
             }
             catch (DecoderFallbackException e)
             {
-                throw new SpinelException("EncodingError", "spinbind: string returned from Ruby is not valid UTF-8: " + e.Message);
+                throw new SpinelException("EncodingError", "spinbind: string " + what + " is not valid UTF-8: " + e.Message);
             }
+        }
+
+        /// <summary>ブロックの文字列の引数</summary>
+        internal static string BlockStr(byte* p, nuint len) => Decode(p, len, "passed to the block");
+
+        /// <summary>ブロックの引数のハンドル（借りたもの）に参照を 1 つ足して返す（SpbWrap で包む）</summary>
+        internal static IntPtr Retained(void* h)
+        {
+            Native.spb_#{lib}_retain(h);
+            return (IntPtr)h;
+        }
+
+        /// <summary>spb_#{lib}_alloc で確保して UTF-8 で書く（shim がコピーして解放する）。不正な UTF-16 は例外</summary>
+        internal static SpbBytes AllocUtf8(string? s)
+        {
+            if (s is null) throw new InvalidOperationException("spinbind: the block returned null for a String");
+            int n = Strict.GetByteCount(s);
+            byte* p = (byte*)Native.spb_#{lib}_alloc((nuint)n);
+            if (p == null) throw new OutOfMemoryException();
+            if (n > 0) fixed (char* c = s) Strict.GetBytes(c, s.Length, p, n);
+            return new SpbBytes { Ptr = p, Len = (nuint)n };
+        }
+
+        /// <summary>例外を投げない UTF-8 の書き込み（ブロックの例外の cls / msg 用）。確保できなければ空</summary>
+        internal static SpbBytes AllocLossy(string s)
+        {
+            int n = Encoding.UTF8.GetByteCount(s);
+            byte* p = (byte*)Native.spb_#{lib}_alloc((nuint)n);
+            if (p == null) return default;
+            if (n > 0) fixed (char* c = s) Encoding.UTF8.GetBytes(c, s.Length, p, n);
+            return new SpbBytes { Ptr = p, Len = (nuint)n };
         }
 
         internal static string TakeString(SpbBytes b)
@@ -345,7 +381,7 @@ namespace #{ns}
         }
     }
 
-    /// <summary>1 回の呼び出しの引数を置くアンマネージドメモリ。Dispose でまとめて解放する</summary>
+#{model.entries.any? { |e| e.block } ? block_state_cs(lib) : ""}    /// <summary>1 回の呼び出しの引数を置くアンマネージドメモリ。Dispose でまとめて解放する</summary>
     internal sealed unsafe class ArgBuffer : IDisposable
     {
         private readonly List<IntPtr> _allocs = new List<IntPtr>();
@@ -626,6 +662,8 @@ CS
         args.push(nil_flag) if t.nullable
       end
 
+      bl = e.block ? block_param(lib, e, ns, sig, pre, args) : nil
+
       r = e.ret
       outs = []
       ret = []
@@ -711,7 +749,9 @@ CS
       lines.push("using var spbArgs = new ArgBuffer();") if needs_buf
       lines.concat(pre)
       lines.concat(outs)
-      call = ["int spbRc = Native.#{Names.shim_func(lib, e)}(#{args.join(", ")});", "Interop.Check(spbRc, &spbErr);"] + ret
+      call = ["int spbRc = Native.#{Names.shim_func(lib, e)}(#{args.join(", ")});"]
+      call.push("spbBlk.Done(spbRc, &spbErr);") if e.block
+      call += ["Interop.Check(spbRc, &spbErr);"] + ret
       if refs.empty?
         lines.concat(call)
       else
@@ -731,10 +771,15 @@ CS
         refs.each_with_index { |rf, i| lines.push("    if (spbRef#{i}) #{rf[1] ? rf[0].sub(".Spb", "!.Spb") : rf[0]}.DangerousRelease();") }
         lines.push("}")
       end
-      rbs = "(#{e.host_params.map { |p| p.ty.rbs }.join(", ")}) -> #{r.rbs}"
+      bdoc = e.block ? " { (#{e.block.params.map { |t| t.rbs }.join(", ")}) -> #{e.block.ret.rbs} }" : ""
+      rbs = "(#{e.host_params.map { |p| p.ty.rbs }.join(", ")})#{bdoc} -> #{r.rbs}"
       rtype = r.void? ? "void" : cs_type(r)
-      doc = "        /// <summary><c>#{e.ruby_name}</c>: <c>#{rbs.gsub("<", "&lt;").gsub(">", "&gt;")}</c></summary>\n" \
-            "        /// <exception cref=\"SpinelException\">Ruby 側で例外が raise されたとき</exception>\n"
+      doc = "        /// <summary><c>#{e.ruby_name}</c>: <c>#{rbs.gsub("<", "&lt;").gsub(">", "&gt;")}</c></summary>\n"
+      if e.block
+        doc += "        /// <remarks>ブロックはこの呼び出しの中で、呼び出したスレッドで実行される。ブロックが投げた例外は Ruby の例外になり、\n" \
+               "        /// 呼び出しが失敗したときは、ブロックが投げた元の例外が投げ直される</remarks>\n"
+      end
+      doc += "        /// <exception cref=\"SpinelException\">Ruby 側で例外が raise されたとき</exception>\n"
       body = lines.map { |l| "            " + l }.join("\n")
       if e.role == "ctor"
         # コンストラクタ: ハンドルを作る静的メソッドと、それを包む public コンストラクタ
@@ -744,7 +789,159 @@ CS
       end
       mod = e.role == "method" ? "public" : (hide ? "public static new" : "public static")
       name = method_name(e.role == "fn" ? e.meth : e.rmeth)
-      doc + "        #{mod} #{rtype} #{name}(#{sig.join(", ")})\n        {\n#{body}\n        }\n\n"
+      doc + "        #{mod} #{rtype} #{name}(#{sig.join(", ")})\n        {\n#{body}\n        }\n\n" + (bl.nil? ? "" : bl)
+    end
+
+    # ---- ブロック ----
+
+    def self.block_arg_type(t)
+      { "int" => "long", "float" => "double", "bool" => "bool", "str" => "string" }[t.kind] || t.cls
+    end
+
+    # ブロックのデリゲートの型（Action<...> / Func<..., R>）
+    def self.block_delegate(e)
+      ps = e.block.params.map { |t| block_arg_type(t) }
+      if e.block.ret.kind == "void"
+        ps.empty? ? "Action" : "Action<#{ps.join(", ")}>"
+      else
+        "Func<#{(ps + [block_arg_type(e.block.ret)]).join(", ")}>"
+      end
+    end
+
+    # ネイティブに渡す関数ポインタの型（C の spb_<lib>_<func>_block と同じ形）
+    def self.block_fp_type(e)
+      ps = GenShim.block_c_params(e).map { |d| ffi_param(d).split(" ")[0] }
+      "delegate* unmanaged[Cdecl]<#{(ps + ["int"]).join(", ")}>"
+    end
+
+    # ブロックの引数。デリゲートを BlockState に入れ（GCHandle で ctx にする）、中継のメソッドの関数ポインタと渡す。
+    # 中継のメソッド（private static）のコードを返す
+    def self.block_param(lib, e, ns, sig, pre, args)
+      n = e.host_params.any? { |p| camel(p.name) == "block" } ? "spbBlock" : "block"
+      del = block_delegate(e)
+      sig.push("#{del} #{n}")
+      pre.push("ArgumentNullException.ThrowIfNull(#{n});", "using var spbBlk = new BlockState(#{n});")
+      tname = "SpbBlk" + method_name(e.role == "fn" ? e.meth : e.rmeth)
+      args.push("&#{tname}", "spbBlk.Ctx")
+      cps = ["void* spbCtx"]
+      cargs = []
+      e.block.params.each_with_index do |t, i|
+        case t.kind
+        when "int"
+          cps.push("long a#{i}")
+          cargs.push("a#{i}")
+        when "float"
+          cps.push("double a#{i}")
+          cargs.push("a#{i}")
+        when "bool"
+          cps.push("byte a#{i}")
+          cargs.push("a#{i} != 0")
+        when "str"
+          cps.push("byte* a#{i}", "nuint a#{i}Len")
+          cargs.push("Interop.BlockStr(a#{i}, a#{i}Len)")
+        else
+          # 借りたハンドルに参照を 1 つ足して包む（ブロックの外へ持ち出してよい。Dispose で手放す）
+          cps.push("void* a#{i}")
+          cargs.push("global::#{ns}.#{t.cls}.SpbWrap(Interop.Retained(a#{i}))")
+        end
+      end
+      rk = e.block.ret.kind
+      oty = { "int" => "long*", "float" => "double*", "bool" => "byte*", "str" => "SpbBytes*" }[rk]
+      cps.push("#{oty} spbOut") unless oty.nil?
+      cps.push("SpbError* spbErr")
+      callx = "((#{del})spbSt.F)(#{cargs.join(", ")})"
+      stmt = case rk
+             when "void" then "#{callx};"
+             when "int", "float" then "*spbOut = #{callx};"
+             when "bool" then "*spbOut = #{callx} ? (byte)1 : (byte)0;"
+             else "*spbOut = Interop.AllocUtf8(#{callx});"
+             end
+      <<CS
+        [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+        private static int #{tname}(#{cps.join(", ")})
+        {
+            var spbSt = BlockState.Enter(spbCtx, spbErr);
+            if (spbSt is null) return 1;
+            try
+            {
+                #{stmt}
+                return 0;
+            }
+            catch (Exception spbEx)
+            {
+                return spbSt.Fail(spbEx, spbErr);
+            }
+            finally
+            {
+                spbSt.Busy = false;
+            }
+        }
+
+CS
+    end
+
+    def self.block_state_cs(lib)
+      <<CS
+    /// <summary>ブロックとして渡したデリゲートと、その実行の状態（1 回の呼び出しの間だけ使う）</summary>
+    internal sealed unsafe class BlockState : IDisposable
+    {
+        internal readonly Delegate F;
+        internal bool Busy;
+        private ExceptionDispatchInfo? _thrown;
+        private GCHandle _self;
+
+        internal BlockState(Delegate f)
+        {
+            F = f;
+            _self = GCHandle.Alloc(this);
+        }
+
+        internal void* Ctx => (void*)GCHandle.ToIntPtr(_self);
+
+        public void Dispose()
+        {
+            if (_self.IsAllocated) _self.Free();
+        }
+
+        /// <summary>中継のメソッドの入口。呼び出し中に同じブロックがもう一度呼ばれたら断る</summary>
+        internal static BlockState? Enter(void* ctx, SpbError* err)
+        {
+            var st = (BlockState)GCHandle.FromIntPtr((IntPtr)ctx).Target!;
+            if (st.Busy)
+            {
+                SetErr(err, "RuntimeError", "spinbind: the block was called again while it was running");
+                return null;
+            }
+            st.Busy = true;
+            return st;
+        }
+
+        /// <summary>ブロックが投げた例外を Ruby の例外にする（SpinelException はそのクラス、それ以外は RuntimeError）。
+        /// 元の例外は覚えておき、呼び出しが失敗したら Done で投げ直す</summary>
+        internal int Fail(Exception ex, SpbError* err)
+        {
+            _thrown ??= ExceptionDispatchInfo.Capture(ex);
+            if (ex is SpinelException se) SetErr(err, se.ClassName, se.RubyMessage);
+            else SetErr(err, "RuntimeError", ex.GetType().FullName + ": " + ex.Message);
+            return 1;
+        }
+
+        private static void SetErr(SpbError* err, string cls, string msg)
+        {
+            err->Cls = Interop.AllocLossy(cls);
+            err->Msg = Interop.AllocLossy(msg);
+        }
+
+        /// <summary>呼び出しの後始末。失敗していて、ブロックが例外を投げていれば、その例外を投げ直す</summary>
+        internal void Done(int rc, SpbError* err)
+        {
+            if (rc == 0 || _thrown is null) return;
+            Native.spb_#{lib}_error_free(err);
+            _thrown.Throw();
+        }
+    }
+
+CS
     end
   end
 end

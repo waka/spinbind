@@ -9,5 +9,8 @@ spinbind = { path = "../../.." }
 entries = ["Blk.each_n", "Blk.map_sum", "Blk.pick", "Blk.render", "Blk.scale", "Blk.plain"]
 classes = ["Item", "Bag"]
 out = "bindings"
-targets = []
-platforms = ["linux"]
+targets = ["rust", "csharp"]
+platforms = ["linux", "windows"]
+
+[spinbind.csharp]
+namespace = "BlkCore"

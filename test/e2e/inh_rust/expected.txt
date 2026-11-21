@@ -1,0 +1,13 @@
+dog: rex Woof rex fetches
+puppy: chibi Yip chibi fetches
+cat: tama Meow
+hear: rex: Woof / tama: Meow / chibi: Yip
+walk(puppy): chibi fetches
+is: a0.is::<Dog>=true a1.is::<Dog>=false a1.is::<Cat>=true
+downcast: d0 fetches
+not a Dog: c1
+upcast same object: true
+round trip: Yip
+voices: a=Woof b=Meow
+pet rex: Woof dog=true
+pet tama: Meow dog=false

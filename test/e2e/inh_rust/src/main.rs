@@ -1,0 +1,47 @@
+// 継承とポリモーフィズムを Rust から通す e2e テスト（test/e2e/inh_core）
+// - 子クラスは Deref で親のメソッドが使え、&Dog は &Animal の引数に渡せる
+// - 親の型で返ったものは downcast / is で子として扱う
+use inh::{zoo, Animal, Cat, Dog, Puppy};
+
+fn main() -> inh::Result<()> {
+    let dog = Dog::new("rex")?;
+    let cat = zoo::cat("tama")?;
+    let pup = Puppy::new("chibi")?;
+
+    // 親のメソッドを子で呼ぶ（Animal#speak は Ruby 側で子の実装に振り分けられる）
+    println!("dog: {} {} {}", dog.name()?, dog.speak()?, dog.fetch()?);
+    println!("puppy: {} {} {}", pup.name()?, pup.speak()?, pup.fetch()?);
+    println!("cat: {} {}", cat.name()?, cat.speak()?);
+
+    // &Dog / &Puppy は &Animal の引数に、&Puppy は &Dog の引数に渡せる
+    println!("hear: {} / {} / {}", zoo::hear(&dog)?, zoo::hear(&cat)?, zoo::hear(&pup)?);
+    println!("walk(puppy): {}", zoo::walk(&pup)?);
+
+    // 親の型で返ったものを downcast する（違えば Err で元の値が戻る）
+    let a0 = zoo::any(0)?;
+    let a1 = zoo::any(1)?;
+    println!("is: a0.is::<Dog>={} a1.is::<Dog>={} a1.is::<Cat>={}", a0.is::<Dog>(), a1.is::<Dog>(), a1.is::<Cat>());
+    let d0: Dog = a0.downcast::<Dog>().expect("any(0) is a Dog");
+    println!("downcast: {}", d0.fetch()?);
+    match a1.downcast::<Dog>() {
+        Ok(_) => println!("unexpected Dog"),
+        Err(a) => println!("not a Dog: {}", a.name()?),
+    }
+
+    // アップキャスト（値）と、同一性
+    let as_animal: Animal = pup.clone().into();
+    println!("upcast same object: {}", as_animal.same_object(&pup));
+    let back: Puppy = as_animal.downcast::<Puppy>().expect("still a Puppy");
+    println!("round trip: {}", back.speak()?);
+
+    // 親の型を値にする Hash（Dog / Cat を混ぜて渡せる）と、受け取った値の downcast
+    println!("voices: {}", zoo::voices([("a", &*dog), ("b", &*cat)])?);
+    let pets = zoo::pets()?;
+    let mut keys: Vec<&String> = pets.keys().collect();
+    keys.sort();
+    for k in keys {
+        let p = &pets[k];
+        println!("pet {}: {} dog={}", k, p.speak()?, p.is::<Dog>());
+    }
+    Ok(())
+}

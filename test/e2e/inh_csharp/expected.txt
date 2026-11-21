@@ -1,0 +1,13 @@
+dog: rex Woof rex fetches
+puppy: chibi Yip chibi fetches
+cat: tama Meow
+hear: rex: Woof / tama: Meow / chibi: Yip
+walk(puppy): chibi fetches
+any: Dog Cat
+is Dog: d0 fetches
+a1 as Dog: True
+speaks: Woof,Meow,Yip
+same object: True
+voices: a=Woof b=Meow
+pet rex: Woof Dog
+pet tama: Meow Cat

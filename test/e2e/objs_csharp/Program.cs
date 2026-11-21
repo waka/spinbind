@@ -88,3 +88,21 @@ catch (ObjectDisposedException)
 }
 foreach (var b in bundle) b.Dispose();
 foreach (var c in cheapArr) c.Dispose();
+
+// インスタンスメソッドとコンストラクタでの配列。Dispose した Item も Basket が持つので生き残る
+var x = new Item("x", 5);
+var y = new Item("y", 50);
+using var basket = new Basket(new[] { x, y });
+x.Dispose();
+y.Dispose();
+for (int i = 0; i < 100_000; i++)
+{
+    using var t = new Item($"t-{i}", i);
+}
+GC.Collect();
+GC.WaitForPendingFinalizers();
+long bn;
+using (var z = new Item("z", 7)) bn = basket.AddAll(new[] { z });
+var bc = basket.CheaperThan(10);
+Console.WriteLine($"basket: {bn} items, cheaper_than(10): {string.Join(",", bc.Select(i => i.Name()))}, items: {basket.Items().Length}");
+foreach (var c in bc) c.Dispose();

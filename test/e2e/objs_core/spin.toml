@@ -7,7 +7,7 @@ spinbind = { path = "../../.." }
 
 [spinbind]
 entries = ["Shop.total", "Shop.cheapest", "Shop.label", "Shop.bundle", "Shop.sum", "Shop.cheaper"]
-classes = ["TodoList", "Item"]
+classes = ["TodoList", "Item", "Basket"]
 out = "bindings"
 targets = ["rust", "csharp"]
 platforms = ["linux", "windows"]

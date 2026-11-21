@@ -10,3 +10,4 @@ raised TypeError: spinbind: nil (NULL handle) given for a non-nullable object
 bundle: 3 items, sum 60
 cheaper: 2 items, first is bundle[0]: 1
 raised ArgumentError: spinbind: invalid or released object handle
+basket: 3 items, cheaper_than(10): x z

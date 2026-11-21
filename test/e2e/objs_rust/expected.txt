@@ -11,3 +11,4 @@ pear still alive: pear
 threads: 4000
 bundle: 3 items, sum 60
 cheaper: 1 items, first is bundle[0]: true
+basket: 3 items, cheaper_than(10): ["x", "z"], items: 3

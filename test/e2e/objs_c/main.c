@@ -77,6 +77,36 @@ int main(void) {
   for (size_t k = 0; k < bl.len; k++) spb_objs_release(bs[k]);
   spb_objs_free(bl.ptr);
 
+  /* インスタンスメソッドとコンストラクタでの配列。Basket が持つ要素は、ホストが手放しても生き残る */
+  void *x, *y, *basket;
+  spb_objs_item_new((const uint8_t *)"x", 1, 5, &x, &err);
+  spb_objs_item_new((const uint8_t *)"y", 1, 50, &y, &err);
+  void *xy[2] = { x, y };
+  if (spb_objs_basket_new(xy, 2, &basket, &err)) show_err(&err);
+  spb_objs_release(x);
+  spb_objs_release(y);
+  for (int k = 0; k < 100000; k++) {
+    void *t;
+    spb_objs_item_new((const uint8_t *)"t", 1, k, &t, &err);
+    spb_objs_release(t);
+  }
+  void *z;
+  spb_objs_item_new((const uint8_t *)"z", 1, 7, &z, &err);
+  if (spb_objs_basket_add_all(basket, &z, 1, &sum, &err)) show_err(&err);
+  spb_objs_release(z);
+  spb_list il;
+  if (spb_objs_basket_cheaper_than(basket, 10, &il, &err)) show_err(&err);
+  printf("basket: %lld items, cheaper_than(10):", (long long)sum);
+  for (size_t k = 0; k < il.len; k++) {
+    spb_bytes nm;
+    void *h = ((void **)il.ptr)[k];
+    if (spb_objs_item_name(h, &nm, &err) == 0) { printf(" %s", (const char *)nm.ptr); spb_objs_free(nm.ptr); }
+    spb_objs_release(h);
+  }
+  printf("\n");
+  spb_objs_free(il.ptr);
+  spb_objs_release(basket);
+
   spb_objs_release(apple);
   spb_objs_release(pear);
   spb_objs_release(list);

@@ -70,6 +70,26 @@ class TodoList
   def secret = 42
 end
 
+# インスタンスメソッドでオブジェクトの配列を受け渡す（生成時に受け取った配列を持ち続ける）
+class Basket
+  #: (Array[Item]) -> void
+  def initialize(items)
+    @items = items
+  end
+
+  #: () -> Array[Item]
+  def items = @items
+
+  #: (Integer) -> Array[Item]
+  def cheaper_than(limit) = @items.select { |x| x.price < limit }
+
+  #: (Array[Item]) -> Integer
+  def add_all(more)
+    more.each { |x| @items << x }
+    @items.length
+  end
+end
+
 module Shop
   #: (Item, Item?) -> Integer
   def self.total(a, b) = b.nil? ? a.price : a.price + b.price

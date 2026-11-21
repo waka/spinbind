@@ -1,5 +1,5 @@
 // オブジェクトの受け渡しを Rust から通す e2e テスト
-use objs::{shop, Item, TodoList};
+use objs::{shop, Basket, Item, TodoList};
 
 fn main() -> objs::Result<()> {
     let apple = Item::new("apple", 120)?;
@@ -62,5 +62,14 @@ fn main() -> objs::Result<()> {
     println!("bundle: {} items, sum {}", bundle.len(), shop::sum(&bundle)?);
     let cheap = shop::cheaper(&[&bundle[0], &bundle[2], &apple], 25)?;
     println!("cheaper: {} items, first is bundle[0]: {}", cheap.len(), cheap[0].same_object(&bundle[0]));
+
+    // インスタンスメソッドとコンストラクタでの配列。一時的な Item は Basket が持つので、Drop しても生き残る
+    let basket = Basket::new(&[Item::new("x", 5)?, Item::new("y", 50)?])?;
+    for i in 0..100_000 {
+        drop(Item::new(&format!("t-{}", i), i)?);
+    }
+    let n = basket.add_all(&[Item::new("z", 7)?])?;
+    let names: Vec<String> = basket.cheaper_than(10)?.iter().map(|x| x.name()).collect::<objs::Result<_>>()?;
+    println!("basket: {} items, cheaper_than(10): {:?}, items: {}", n, names, basket.items()?.len());
     Ok(())
 }

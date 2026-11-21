@@ -294,6 +294,9 @@ static int32_t spb__run(void (*body)(void *), void *ctx, spb_error *err) {
 }
 
 #ifdef SP_THREADS
+#ifdef _WIN32
+#include <windows.h>
+#endif
 /* ---- スレッドを使うコア: ディスパッチスレッド ----
    Spinel の worker 0 は init を実行した OS スレッドに縛られ、GC の stop-the-world は
    その worker が safepoint に来るか world の外に出るのを待つ。そこで shim 専用の
@@ -319,6 +322,7 @@ static int spb__host_sleeping;   /* atomic: ホストのスレッドが dcv で�
 static pthread_once_t spb__once = PTHREAD_ONCE_INIT;
 static pthread_t spb__thread;
 static int spb__start_failed;
+static int spb__forked;          /* atomic: fork した子プロセスの中（ディスパッチスレッドがいない） */
 #define SPB__SPIN 4000
 
 static inline void spb__pause(void) {
@@ -363,7 +367,21 @@ static void *spb__dispatch_main(void *arg) {
   return NULL;
 }
 
+#ifndef _WIN32
+/* 子プロセスには fork したスレッドしか残らない。ディスパッチスレッドを待つと戻らないので、呼び出しを断る */
+static void spb__atfork_child(void) { __atomic_store_n(&spb__forked, 1, __ATOMIC_RELAXED); }
+#endif
+
 static void spb__start(void) {
+#ifdef _WIN32
+  /* DLL を FreeLibrary で外させない（Linux はリンク時の -z nodelete）。ディスパッチスレッドとコアの
+     Thread は止められないので、外すと解放されたコードの上で動き続けてしまう */
+  HMODULE self;
+  GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                     (LPCWSTR)(void *)spb__start, &self);
+#else
+  pthread_atfork(NULL, NULL, spb__atfork_child);
+#endif
   pthread_attr_t a;
   if (pthread_attr_init(&a) != 0) { spb__start_failed = 1; return; }
   /* プロセスのメインスレッドと同じ程度のスタックを持たせる */
@@ -377,6 +395,10 @@ static void spb__start(void) {
 static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
   if (err) memset(err, 0, sizeof *err);
   pthread_once(&spb__once, spb__start);
+  if (__atomic_load_n(&spb__forked, __ATOMIC_RELAXED)) {
+    spb__set_err(err, "ThreadError", "spinbind: a core that uses threads cannot be called in a forked child process");
+    return 1;
+  }
   if (spb__start_failed) {
     spb__set_err(err, "ThreadError", "spinbind: failed to start the dispatch thread");
     return 1;

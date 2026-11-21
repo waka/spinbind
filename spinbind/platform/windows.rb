@@ -1,7 +1,9 @@
 # Windows (x64) 向けの DLL を Linux から mingw-w64 でクロスビルドする規則。
 #
 # - Windows 用の Spinel ランタイムは、Spinel のソースを作業ディレクトリへ展開して
-#   `make CC=<mingw> lib/libspinel_rt_pic.a` で作り、キャッシュに置く（初回だけ）。
+#   `make CC=<mingw> lib/libspinel_rt_pic.a lib/libspinel_rt_mt_pic.a` で作り、キャッシュに置く（初回だけ）。
+#   スレッドを使うコア（-DSP_THREADS）は mt 版をリンクする。TLS は Windows ネイティブのもので、
+#   実行時に読み込んだ DLL でもホストの全スレッドに確保される（Spinel の docs/windows.md）
 #   SPINEL_WINDOWS_RUNTIME_DIR にクロスビルド済みの Spinel のディレクトリを指定すればそれを使う
 # - C ランタイムは UCRT に統一する（Spinel の win32.mk と同じ方針）。mingw の既定は msvcrt なので
 #   specs で -lmsvcrt を -lucrt に置き換え、msvcrt 向けの winpthread が参照する _setjmp を補う
@@ -50,9 +52,14 @@ H
         @cc
       end
 
+      # ランタイムのアーカイブ（Windows では PIC は意味を持たないが、名前は Linux の PIC 版に揃っている）
+      RUNTIMES = ["libspinel_rt_pic.a", "libspinel_rt_mt_pic.a"]
+
       def compile_flags(info)
         lib = File.join(@spinel_dir, "lib")
-        ["-O2", "-include", Util.shq(File.join(lib, SETJMP_HEADER))] + info.cflags + info.defines + DEFINES +
+        # -ftls-model=initial-exec は Linux の実行ファイル向けの指定なので外す
+        cflags = info.cflags.reject { |f| f.start_with?("-ftls-model=") }
+        ["-O2", "-include", Util.shq(File.join(lib, SETJMP_HEADER))] + cflags + info.defines + DEFINES +
           ["-I" + Util.shq(File.join(lib, "win32")), "-I" + Util.shq(lib), "-I" + Util.shq(File.join(lib, "regexp"))]
       end
 
@@ -60,7 +67,8 @@ H
         unless info.links.empty?
           raise Error, "Windows 向けビルドは、C を同梱するパッケージ（#{info.links.map { |l| File.basename(l) }.join(", ")}）にまだ対応していません"
         end
-        [File.join(@spinel_dir, "lib", "libspinel_rt_pic.a")]
+        name = info.defines.include?("-DSP_THREADS") ? "libspinel_rt_mt_pic.a" : "libspinel_rt_pic.a"
+        [File.join(@spinel_dir, "lib", name)]
       end
 
       def link(lib, objs, info, exports, out_dir, scratch)
@@ -106,8 +114,8 @@ H
       def runtime_dir
         env = ENV["SPINEL_WINDOWS_RUNTIME_DIR"].to_s
         if env != ""
-          unless File.exist?(File.join(env, "lib", "libspinel_rt_pic.a")) && File.exist?(File.join(env, "lib", SETJMP_HEADER))
-            raise Error, "SPINEL_WINDOWS_RUNTIME_DIR=#{env} に lib/libspinel_rt_pic.a と lib/#{SETJMP_HEADER} がありません" \
+          unless runtimes_ready?(env) && File.exist?(File.join(env, "lib", SETJMP_HEADER))
+            raise Error, "SPINEL_WINDOWS_RUNTIME_DIR=#{env} に lib/#{RUNTIMES.join(" / lib/")} と lib/#{SETJMP_HEADER} がありません" \
                          "（ランタイムは -include #{SETJMP_HEADER} を付けてビルドする必要があります）"
           end
           return env
@@ -126,7 +134,8 @@ H
         cache = File.join(ENV["HOME"].to_s, ".cache") if cache == ""
         # 末尾の bsj はランタイムを組み込み setjmp でビルドしたことを表す（ビルド方法を変えたらキーも変える）
         dir = File.join(cache, "spinbind", "spinel-windows", tree[0, 16] + "-" + File.basename(@cc) + "-bsj")
-        return dir if File.exist?(File.join(dir, "lib", "libspinel_rt_pic.a"))
+        # mt 版の無い古いキャッシュは作り直す
+        return dir if runtimes_ready?(dir)
 
         puts "spinbind: Windows 用の Spinel ランタイムをビルドします（初回のみ）: #{dir}"
         tmp = dir + ".tmp"
@@ -138,7 +147,7 @@ H
           "git -C " + Util.shq(src) + " archive " + Util.shq(commit) + " | tar -x -C " + Util.shq(tmp),
           "cp " + Util.shq(header) + " " + Util.shq(File.join(tmp, "lib", SETJMP_HEADER)),
           "make -C " + Util.shq(tmp) + " -j4 CC=" + Util.shq(@cc + " -include " + File.join(tmp, "lib", SETJMP_HEADER)) +
-            " lib/libspinel_rt_pic.a > " + Util.shq(log) + " 2>&1",
+            " " + RUNTIMES.map { |r| "lib/" + r }.join(" ") + " > " + Util.shq(log) + " 2>&1",
           # 使うのはランタイムのアーカイブとヘッダ（lib/）だけなので、それ以外は消して容量を抑える
           "find " + Util.shq(tmp) + " -mindepth 1 -maxdepth 1 ! -name lib -exec rm -rf {} +",
           "rm -rf " + Util.shq(dir) + " && mv " + Util.shq(tmp) + " " + Util.shq(dir)
@@ -148,6 +157,10 @@ H
           raise Error, "Windows 用ランタイムのビルドに失敗しました（ログ: #{log}）"
         end
         dir
+      end
+
+      def runtimes_ready?(dir)
+        RUNTIMES.all? { |r| File.exist?(File.join(dir, "lib", r)) }
       end
     end
   end

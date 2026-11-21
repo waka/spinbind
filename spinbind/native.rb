@@ -56,10 +56,8 @@ module Spinbind
 
     # 公開ヘッダを書き、各プラットフォームのライブラリを作る。作ったファイルのパスを返す
     def self.build(config, tc, model, info, core_c)
-      # スレッドを使うコア（-DSP_THREADS）は、shim がディスパッチスレッド方式になる（C のプリプロセッサで切り替わる）
-      if info.defines.include?("-DSP_THREADS") && config.platforms.include?("windows")
-        raise Error, "スレッドを使うコアの Windows 用 DLL にはまだ対応していません（platforms から \"windows\" を外してください）"
-      end
+      # スレッドを使うコア（-DSP_THREADS）は、shim がディスパッチスレッド方式になる（C のプリプロセッサで切り替わる）。
+      # ランタイムの mt 版は各プラットフォームの runtime_inputs が選ぶ
       lib = config.lib_name
       native_dir = File.join(config.out_dir, "native")
       Util.mkdir_p(native_dir)

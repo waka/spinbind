@@ -1,3 +1,6 @@
 dlopen add 42
 dlopen churned 100000
 dlopen gc ran: yes
+after dlclose: ticker advances: yes
+forked child: rc=1 ThreadError
+parent after fork: 3

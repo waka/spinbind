@@ -10,7 +10,9 @@ for p in examples/bindings/csharp examples/bindings/rust examples/bindings/nativ
          test/e2e/kinds_core/bindings/csharp test/e2e/kinds_core/bindings/rust test/e2e/kinds_core/bindings/native/win-x64 \
          test/e2e/kinds_csharp test/e2e/kinds_rust \
          test/e2e/objs_core/bindings/csharp test/e2e/objs_core/bindings/rust test/e2e/objs_core/bindings/native/win-x64 \
-         test/e2e/objs_csharp test/e2e/objs_rust; do
+         test/e2e/objs_csharp test/e2e/objs_rust \
+         test/e2e/thr_core/bindings/csharp test/e2e/thr_core/bindings/rust test/e2e/thr_core/bindings/native/win-x64 \
+         test/e2e/thr_csharp test/e2e/thr_rust; do
   [ -e "$p" ] || { echo "$p がありません（先にバインディングを生成してください）" >&2; exit 1; }
   mkdir -p "$DEST/$p"
   # ビルド結果（C# の bin/ obj/、Rust の target/）は持っていかない
@@ -22,4 +24,6 @@ done
 echo "コピーしました: $DEST"
 echo "Windows で次を実行し、出力を expected.txt と比べてください:"
 printf '%s\n' '  cd examples\app\csharp; dotnet run' '  cd test\e2e\kinds_csharp; dotnet run' '  cd test\e2e\objs_csharp; dotnet run' \
-              '  cd examples\app\rust; cargo run' '  cd test\e2e\kinds_rust; cargo run' '  cd test\e2e\objs_rust; cargo run'
+              '  cd test\e2e\thr_csharp; dotnet run' \
+              '  cd examples\app\rust; cargo run' '  cd test\e2e\kinds_rust; cargo run' '  cd test\e2e\objs_rust; cargo run' \
+              '  cd test\e2e\thr_rust; cargo run'

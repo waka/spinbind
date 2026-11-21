@@ -66,7 +66,7 @@ echo "e2e: C objs ok"
 diff -u test/e2e/objs_rust/expected.txt "$TMP/out_objs_rust.txt"
 echo "e2e: Rust objs ok"
 
-# スレッドを使うコア: test/e2e/thr_core を C（静的 / 共有ライブラリ / dlopen）、Rust、C#（WSL の dotnet のみ）で確認する。
+# スレッドを使うコア: test/e2e/thr_core を C（静的 / 共有ライブラリ / dlopen / Windows DLL）と Rust で確認する（C# は下）。
 # 複数のホストスレッドからの呼び出し、裏の Thread が GC を起こしている間の呼び出し、
 # 呼び出しから戻った後も動き続ける Thread（init で起こしたものを含む）
 (cd test/e2e/thr_core && spin run spinbind)
@@ -87,6 +87,17 @@ echo "e2e: C threads (dlopen) ok"
 (cd test/e2e/thr_rust && timeout 300 cargo run -q) > "$TMP/out_thr_rust.txt"
 diff -u test/e2e/thr_rust/expected.txt "$TMP/out_thr_rust.txt"
 echo "e2e: Rust threads ok"
+TW="$TN/win-x64"
+if [ -f "$TW/thr.dll" ] && [ -n "$MINGW" ] && [ -e /proc/sys/fs/binfmt_misc/WSLInterop ]; then
+  mkdir -p "$TMP/thr_win"
+  "$MINGW" -O1 -I"$TN" test/e2e/thr_c/main.c "$TW/libthr.dll.a" -static -o "$TMP/thr_win/thr.exe"
+  cp "$TW/thr.dll" "$TMP/thr_win/"
+  (cd "$TMP/thr_win" && timeout 120 ./thr.exe) | tr -d '\r' > "$TMP/out_thr_win.txt"
+  diff -u test/e2e/thr_c/expected.txt "$TMP/out_thr_win.txt"
+  echo "e2e: C threads (Windows DLL) ok"
+else
+  echo "e2e: C threads（Windows DLL）の確認をスキップ（DLL・mingw-w64・WSL 相互運用のいずれかが無い）"
+fi
 
 # Windows 側で動かすアプリ（C# / Rust）は、Windows の一時ディレクトリへコピーして実行する
 # （Windows のツールは WSL のファイルシステム上だと遅く不安定なので）
@@ -105,7 +116,7 @@ if [ -n "$WINROOT" ]; then
   [ -n "$p" ] && WCARGO=$(wslpath "$p")
 fi
 if [ -n "$WCARGO" ]; then
-  for app in examples/app/rust test/e2e/kinds_rust test/e2e/objs_rust; do
+  for app in examples/app/rust test/e2e/kinds_rust test/e2e/objs_rust test/e2e/thr_rust; do
     (cd "$WINROOT/$app" && "$WCARGO" run -q) | tr -d '\r' > "$TMP/out_wrs.txt"
     diff -u "$app/expected.txt" "$TMP/out_wrs.txt"
     echo "e2e: Rust (Windows) $app ok"
@@ -125,19 +136,11 @@ elif [ -n "$WINROOT" ] && [ -x "/mnt/c/Program Files/dotnet/dotnet.exe" ] &&
   CSROOT="$WINROOT"
 fi
 if [ -n "$DOTNET" ]; then
-  for app in examples/app/csharp test/e2e/kinds_csharp test/e2e/objs_csharp; do
-    (cd "$CSROOT/$app" && "$DOTNET" run) | tr -d '\r' > "$TMP/out_cs.txt"
+  for app in examples/app/csharp test/e2e/kinds_csharp test/e2e/objs_csharp test/e2e/thr_csharp; do
+    (cd "$CSROOT/$app" && timeout 300 "$DOTNET" run) | tr -d '\r' > "$TMP/out_cs.txt"
     diff -u "$app/expected.txt" "$TMP/out_cs.txt"
     echo "e2e: C# $app ok"
   done
-  # スレッドを使うコアは Linux だけなので、WSL の dotnet があるときだけ確認する
-  if [ "$CSROOT" = "$ROOT" ]; then
-    (cd test/e2e/thr_csharp && timeout 300 "$DOTNET" run) > "$TMP/out_thr_cs.txt"
-    diff -u test/e2e/thr_csharp/expected.txt "$TMP/out_thr_cs.txt"
-    echo "e2e: C# threads ok"
-  else
-    echo "e2e: C# threads の確認をスキップ（スレッドを使うコアの Windows 用 DLL は未対応）"
-  fi
 else
   echo "e2e: C# の確認をスキップ（.NET 10 SDK が無い）"
 fi

@@ -1,11 +1,16 @@
 /* スレッドを使うコアの .so を、C# と同じく実行時に dlopen で読み込んで呼ぶ。
    起動時にリンクした .so と違い、dlopen した .so は initial-exec の TLS に
-   ランタイムのスレッドローカル状態（1 スレッドあたり約 600 KB）を置けない */
+   ランタイムのスレッドローカル状態（1 スレッドあたり約 600 KB）を置けない。
+   あわせて、dlclose しても外れないこと（-z nodelete）と、fork した子プロセスでの呼び出しが
+   待ち続けずに ThreadError になることを確かめる */
 #include "thr.h"
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
 
 typedef int32_t (*get_fn)(int64_t *, spb_error *);
 typedef int32_t (*add_fn)(int64_t, int64_t, int64_t *, spb_error *);
@@ -46,5 +51,30 @@ int main(int argc, char **argv) {
   if (gc_count(&r, &e)) return 1;
   printf("dlopen gc ran: %s\n", r > 0 ? "yes" : "no");
   release(tally);
+
+  /* dlclose しても外れない。init で起こした Thread（ticker）が動き続けても落ちず、関数も呼べる */
+  get_fn ticks = (get_fn)sym(h, "spb_thr_thr_ticks");
+  dlclose(h);
+  if (!dlopen(argv[1], RTLD_NOW | RTLD_LOCAL | RTLD_NOLOAD)) { fprintf(stderr, "unloaded by dlclose\n"); return 1; }
+  int64_t t0, t1;
+  if (ticks(&t0, &e)) return 1;
+  struct timespec nap = { 0, 100000000 };
+  nanosleep(&nap, NULL);
+  if (ticks(&t1, &e)) return 1;
+  printf("after dlclose: ticker advances: %s\n", t1 > t0 ? "yes" : "no");
+
+  /* fork した子プロセスでの呼び出しは、待ち続けずに ThreadError を返す */
+  fflush(stdout);
+  pid_t pid = fork();
+  if (pid == 0) {
+    int32_t rc = add(1, 2, &r, &e);
+    printf("forked child: rc=%d %.*s\n", (int)rc, rc ? (int)e.cls.len : 0, rc ? (const char *)e.cls.ptr : "");
+    fflush(stdout);
+    _exit(0);
+  }
+  int st;
+  waitpid(pid, &st, 0);
+  if (add(1, 2, &r, &e)) return 1;
+  printf("parent after fork: %lld\n", (long long)r);
   return 0;
 }

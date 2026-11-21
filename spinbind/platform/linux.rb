@@ -50,10 +50,13 @@ module Spinbind
         # 共有ライブラリ: 公開は spb_<lib>_* だけにする（version script）。
         # -z defs で未解決シンボルをリンク時に検出する（dlopen 時に初めて失敗するのを防ぐ）
         shared = File.join(out_dir, "lib" + lib + ".so")
+        # スレッドを使うコアは dlclose で外させない（-z nodelete）。shim のディスパッチスレッドとコアの Thread は
+        # 止められないので、外すと解放されたコードの上で動き続けてしまう
+        nodelete = info.defines.include?("-DSP_THREADS") ? " -Wl,-z,nodelete" : ""
         vs = File.join(scratch, "exports.map")
         File.write(vs, "{\n  global:\n" + exports.map { |e| "    #{e};\n" }.join + "  local: *;\n};\n")
         cmd = cc + " -shared -o " + Util.shq(shared) + " " + objs.map { |o| Util.shq(o) }.join(" ") + " " +
-              info.libs.join(" ") + " -Wl,--version-script=" + Util.shq(vs) + " -Wl,--exclude-libs,ALL -Wl,-z,defs"
+              info.libs.join(" ") + " -Wl,--version-script=" + Util.shq(vs) + " -Wl,--exclude-libs,ALL -Wl,-z,defs" + nodelete
         raise Error, "共有ライブラリのリンクに失敗しました" unless Util.run(cmd, true)
 
         # 静的ライブラリ: ランタイムごと 1 つの再配置可能オブジェクトにまとめ、

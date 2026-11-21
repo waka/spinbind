@@ -281,7 +281,11 @@ Shop.Total(apple, null);
 - コアの Thread とホストからの呼び出しは、同じオブジェクトに同時にアクセスしえます。排他は Ruby の `Mutex` で行ってください。
 - 1 回の呼び出しには、スレッドを使わないコアよりもスレッドの受け渡しの分（1 µs 未満）が余分にかかります（手元の計測では 1 回あたり 0.7 µs 程度）。
 
-ビルドには Spinel の `make runtime-pic` で作られる `lib/libspinel_rt_mt_pic.a` が必要です。
+- ライブラリは一度読み込むと外れません（Linux は `-z nodelete`、Windows は DLL を固定）。ディスパッチスレッドとコアの Thread を止める手段が無いためで、`dlclose` / `FreeLibrary` しても何も起きません。
+- fork した子プロセスからは呼べません（Linux）。子プロセスにはディスパッチスレッドが無いので、呼ぶと `ThreadError` が返ります。fork する前に一度も呼んでいなければ、子プロセスでも使えます。
+- プロセスが終了するときは、コアの Thread も一緒に終わります（Ruby のプログラムが終わるときと同じです）。終了の処理中にほかのスレッドから呼ぶことは避けてください。
+
+ビルドには Spinel の `make runtime-pic` で作られる `lib/libspinel_rt_mt_pic.a` が必要です。Windows 用 DLL も作れます（Windows 用のランタイムは、スレッド版も含めて自動でビルドされます）。
 
 ## 生成されるもの
 
@@ -388,7 +392,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 
 `platforms = ["windows"]` を指定すると、Linux（WSL を含む）から mingw-w64 でクロスビルドします。
 
-- **初回のランタイムビルド**: Windows 用の Spinel ランタイムを、初回だけ自動でビルドします（数十秒）。Spinel のソースを作業ツリーに触れずに展開してビルドし（未コミットの変更も含みます）、`~/.cache/spinbind/spinel-windows/` にキャッシュします。Spinel のリビジョンが変わると作り直します。
+- **初回のランタイムビルド**: Windows 用の Spinel ランタイム（通常版とスレッド版）を、初回だけ自動でビルドします（1 分程度）。Spinel のソースを作業ツリーに触れずに展開してビルドし（未コミットの変更も含みます）、`~/.cache/spinbind/spinel-windows/` にキャッシュします。Spinel のリビジョンが変わると作り直します。
 - **依存 DLL**: DLL が依存するのは Windows 標準の DLL（UCRT を含む）だけです。
 - **公開シンボル**: 公開するのは `spb_<lib>_*` だけです。
 
@@ -398,7 +402,6 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - 省略可能引数、可変長引数、キーワード引数、ブロックを取るメソッドは公開できません。
 - 引数を破壊的に変更するメソッドは、spinel がコンパイルを拒否します（値はコピーで渡るので、変更しても呼び出し側には届きません）。
 - C を同梱する spin パッケージ（`[package] sources`）には、まだ対応していません。
-- スレッドを使うコアの Windows 用 DLL には、まだ対応していません。
 - macOS は未対応です。
 - オブジェクトの配列や Hash（`Array[TodoList]` など）、継承とポリモーフィズム、クラスメソッドは未対応です。
 
@@ -420,7 +423,6 @@ scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 
 - **Windows DLL**: mingw-w64 と WSL 相互運用が必要です。
 - **C#**: .NET 10 SDK が必要です。WSL に無ければ、Windows 側の `dotnet.exe` を使います。
-- **スレッドを使うコア**（`thr_*`）: C と Rust は Linux で確認します。C# はスレッドを使うコアの Windows 用 DLL が未対応のため、WSL の `dotnet` があるときだけ実行されます。
 
 | ディレクトリ | 内容 |
 |---|---|

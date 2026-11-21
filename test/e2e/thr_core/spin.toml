@@ -10,7 +10,7 @@ entries = ["Thr.add", "Thr.churn", "Thr.churned", "Thr.ticks", "Thr.gc_count", "
 classes = ["Tally"]
 out = "bindings"
 targets = ["rust", "csharp"]
-platforms = ["linux"]
+platforms = ["linux", "windows"]
 
 [spinbind.csharp]
 namespace = "ThrCore"

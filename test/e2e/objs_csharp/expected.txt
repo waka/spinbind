@@ -14,3 +14,7 @@ bundle: 3 items, sum 60
 cheaper: 1 items, first is bundle[0]: True
 disposed element: ObjectDisposedException
 basket: 3 items, cheaper_than(10): x,z, items: 3
+catalog: 2 entries (k0,k1), hprice 300
+pick(k1) is the same object: True
+pick(zz): True
+hcount: -1 2

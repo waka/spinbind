@@ -501,6 +501,25 @@ RS
             sig_params.push("#{n}: &crate::#{t.cls}")
             args.push("#{n}.spb_handle()")
           end
+        when "str_obj_hash"
+          if t.nullable
+            # None に型注釈が要らないよう、nil 許容のときは具体的な型にする
+            sig_params.push("#{n}: Option<&[(&str, &crate::#{t.cls})]>")
+            pre += "    let #{v}_pairs: &[(&str, &crate::#{t.cls})] = #{n}.unwrap_or(&[]);\n"
+            pre += "    let (#{v}_kp, #{v}_kl): (Vec<*const u8>, Vec<usize>) = #{v}_pairs.iter().map(|(k, _)| (k.as_ptr(), k.len())).unzip();\n"
+            pre += "    let #{v}_vh: Vec<*mut std::ffi::c_void> = #{v}_pairs.iter().map(|(_, o)| o.spb_handle()).collect();\n"
+            args.push("#{v}_kp.as_ptr()", "#{v}_kl.as_ptr()", "#{v}_vh.as_ptr()", "#{v}_pairs.len()", "#{n}.is_none() as u8")
+          else
+            kg = "K#{i}"
+            vg = "V#{i}"
+            ig = "I#{i}"
+            generics.push("#{kg}: AsRef<str>", "#{vg}: std::borrow::Borrow<crate::#{t.cls}>", "#{ig}: IntoIterator<Item = (#{kg}, #{vg})>")
+            sig_params.push("#{n}: #{ig}")
+            pre += "    let #{v}_pairs: Vec<(#{kg}, #{vg})> = #{n}.into_iter().collect();\n"
+            pre += "    let (#{v}_kp, #{v}_kl): (Vec<*const u8>, Vec<usize>) = #{v}_pairs.iter().map(|(k, _)| { let k = k.as_ref(); (k.as_ptr(), k.len()) }).unzip();\n"
+            pre += "    let #{v}_vh: Vec<*mut std::ffi::c_void> = #{v}_pairs.iter().map(|(_, o)| o.borrow().spb_handle()).collect();\n"
+            args.push("#{v}_kp.as_ptr()", "#{v}_kl.as_ptr()", "#{v}_vh.as_ptr()", "#{v}_pairs.len()")
+          end
         when "obj_array"
           # nil 許容の Array[クラス] は spinel が boxed にするので、ここには来ない（types.rb がエラーにする）
           g = "O#{i}"
@@ -639,6 +658,13 @@ RS
         decl = "    let mut spb_out = ffi::SpbBytes::empty();\n"
         args.push("&mut spb_out")
         conv = "crate::take_string(spb_out)?"
+      when "str_obj_hash"
+        # 値のハンドルを先に構造体に包む。キーの UTF-8 の検査で早期 return しても、Drop で release される
+        base = "HashMap<String, crate::#{r.cls}>"
+        decl = "    let mut spb_out_k = ffi::SpbList::empty();\n    let mut spb_out_v = ffi::SpbList::empty();\n"
+        args.push("&mut spb_out_k", "&mut spb_out_v")
+        conv = "{ let vs: Vec<crate::#{r.cls}> = crate::take_handles(spb_out_v).into_iter().map(crate::#{r.cls}::spb_from_handle).collect(); " \
+               "let ks = crate::take_strings(spb_out_k)?; ks.into_iter().zip(vs).collect::<#{base}>() }"
       when "obj_array"
         # 返ったハンドルはそれぞれ参照を 1 つ持っているので、そのまま構造体に包む（Drop で release）
         base = "Vec<crate::#{r.cls}>"

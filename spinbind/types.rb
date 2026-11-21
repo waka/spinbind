@@ -15,7 +15,7 @@ module Spinbind
       "str_int_hash" => "sp_StrIntHash*", "str_str_hash" => "sp_StrStrHash*",
       "int_int_hash" => "sp_IntIntHash*", "int_str_hash" => "sp_IntStrHash*"
     }
-    SUPPORTED = "Integer, Float, bool, String, それらの `?`、Array[Integer|Float|String|classes のクラス]、" \
+    SUPPORTED = "Integer, Float, bool, String, それらの `?`、Array[Integer|Float|String|classes のクラス]、Hash[String, classes のクラス]、" \
                 "Hash[String, Integer|String]、Hash[Integer, Integer|String]"
 
     # RBS の型表記を [kind, nullable, クラス名] にする。未対応なら nil。
@@ -39,9 +39,14 @@ module Spinbind
         return ["obj_array", nullable, inner] if classes.include?(inner)
       end
       if t.start_with?("Hash[") && t.end_with?("]")
-        kv = Rbs.split_top(t[5, t.length - 6]).map { |x| x.strip }.join(",")
-        h = HASHES[kv]
+        parts = Rbs.split_top(t[5, t.length - 6]).map { |x| x.strip }
+        h = HASHES[parts.join(",")]
         return [h, nullable, ""] unless h.nil?
+        # 値が公開クラスのインスタンスの Hash（キーは String のみ。Integer キーは spinel がキーまで boxed にする）
+        if parts.length == 2 && classes.include?(parts[1])
+          return ["str_obj_hash", nullable, parts[1]] if parts[0] == "String"
+          return ["int_obj_hash", nullable, parts[1]] if parts[0] == "Integer"
+        end
       end
       nil
     end
@@ -74,6 +79,16 @@ module Spinbind
           raise Error, "#{what}: RBS は `#{rbs}` ですが、spinel のコンパイル結果は `#{ctype}` です"
         end
         return Ty.new("obj", k[1], rbs, ctype, k[2])
+      end
+      if k[0] == "int_obj_hash"
+        raise Error, "#{what}: `#{rbs}` はエクスポートできません（Integer キーでオブジェクトを値にする Hash は spinel がキーまで boxed にします。String キーにしてください）"
+      end
+      if k[0] == "str_obj_hash"
+        # spinel は値の型が決まらない Hash（sp_StrPolyHash）にする。値のクラスは RBS から取り、境界で確かめる
+        if ctype != "sp_StrPolyHash*"
+          raise Error, "#{what}: RBS は `#{rbs}` ですが、spinel のコンパイル結果は `#{ctype}` です"
+        end
+        return Ty.new("str_obj_hash", k[1], rbs, ctype, k[2])
       end
       if k[0] == "obj_array"
         # nil 許容にすると spinel は boxed（sp_RbVal）にするので、型付きで受け渡せない
@@ -114,7 +129,11 @@ module Spinbind
     def self.same_type?(annotated, inferred, classes)
       return true if base(annotated) == base(inferred)
       k = kind_of(annotated, classes)
-      !k.nil? && k[0] == "obj_array" && base(inferred) == "untyped"
+      return false if k.nil?
+      return base(inferred) == "untyped" if k[0] == "obj_array"
+      # Hash[String, Item] は Hash[String, untyped] と出る
+      return base(inferred) == "Hash[String,untyped]" if k[0] == "str_obj_hash"
+      false
     end
 
     # 設定・契約ヘッダ・--emit-types の定義情報から IR を作る。

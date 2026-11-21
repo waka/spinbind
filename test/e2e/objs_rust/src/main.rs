@@ -71,5 +71,16 @@ fn main() -> objs::Result<()> {
     let n = basket.add_all(&[Item::new("z", 7)?])?;
     let names: Vec<String> = basket.cheaper_than(10)?.iter().map(|x| x.name()).collect::<objs::Result<_>>()?;
     println!("basket: {} items, cheaper_than(10): {:?}, items: {}", n, names, basket.items()?.len());
+
+    // オブジェクトを値にする Hash: HashMap<String, Item> で受け取り、(&str, &Item) の組などで渡せる
+    let cat = shop::catalog(2)?;
+    let mut keys: Vec<&String> = cat.keys().collect();
+    keys.sort();
+    println!("catalog: {} entries {:?}, hprice {}", cat.len(), keys, shop::hprice(&cat)?);
+    let picked = shop::pick(&cat, "k1")?.unwrap();
+    println!("pick(k1) is the same object: {}", picked.same_object(&cat["k1"]));
+    println!("pick(zz): {:?}", shop::pick(vec![("a", &apple)], "zz")?.is_none());
+    println!("hcount: {} {}", shop::hcount(None)?, shop::hcount(Some(&[("a", &apple), ("b", &pear)]))?);
+    println!("caps: {}", shop::caps([("l", &list), ("o", &other)])?);
     Ok(())
 }

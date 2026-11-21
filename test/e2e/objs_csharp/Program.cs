@@ -106,3 +106,14 @@ using (var z = new Item("z", 7)) bn = basket.AddAll(new[] { z });
 var bc = basket.CheaperThan(10);
 Console.WriteLine($"basket: {bn} items, cheaper_than(10): {string.Join(",", bc.Select(i => i.Name()))}, items: {basket.Items().Length}");
 foreach (var c in bc) c.Dispose();
+
+// オブジェクトを値にする Hash: Dictionary<string, Item> で受け取り、IEnumerable<KeyValuePair<string, Item>> で渡す
+var cat = Shop.Catalog(2);
+Console.WriteLine($"catalog: {cat.Count} entries ({string.Join(",", cat.Keys.OrderBy(k => k))}), hprice {Shop.Hprice(cat)}");
+using (var picked = Shop.Pick(cat, "k1"))
+{
+    Console.WriteLine($"pick(k1) is the same object: {picked!.SameObject(cat["k1"])}");
+}
+Console.WriteLine($"pick(zz): {Shop.Pick(new Dictionary<string, Item> { ["a"] = apple }, "zz") is null}");
+Console.WriteLine($"hcount: {Shop.Hcount(null)} {Shop.Hcount(new Dictionary<string, Item> { ["a"] = apple, ["b"] = pear })}");
+foreach (var v in cat.Values) v.Dispose();

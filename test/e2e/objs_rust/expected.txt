@@ -12,3 +12,8 @@ threads: 4000
 bundle: 3 items, sum 60
 cheaper: 1 items, first is bundle[0]: true
 basket: 3 items, cheaper_than(10): ["x", "z"], items: 3
+catalog: 2 entries ["k0", "k1"], hprice 300
+pick(k1) is the same object: true
+pick(zz): true
+hcount: -1 2
+caps: 8

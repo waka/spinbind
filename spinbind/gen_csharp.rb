@@ -49,6 +49,7 @@ module Spinbind
     def self.cs_type(t)
       return t.nullable ? t.cls + "?" : t.cls if t.obj?
       return t.nullable ? t.cls + "[]?" : t.cls + "[]" if t.kind == "obj_array"
+      return "Dictionary<string, #{t.cls}>" + (t.nullable ? "?" : "") if t.kind == "str_obj_hash"
       base = case t.kind
              when "int" then "long"
              when "float" then "double"
@@ -70,6 +71,7 @@ module Spinbind
       base = case t.kind
              when "str_array" then "IReadOnlyList<string>"
              when "obj_array" then "IReadOnlyList<#{t.cls}>"
+             when "str_obj_hash" then "IEnumerable<KeyValuePair<string, #{t.cls}>>"
              when "str_int_hash", "str_str_hash", "int_int_hash", "int_str_hash"
                k = t.kind.start_with?("str_") ? "string" : "long"
                v = t.kind.end_with?("_str_hash") ? "string" : "long"
@@ -537,6 +539,13 @@ CS
         when "str_array"
           pre.push("byte** p_#{x} = spbArgs.Strings(#{n}, out nuint* l_#{x}, out nuint n_#{x});")
           args.push("p_#{x}", "l_#{x}", "n_#{x}")
+        when "str_obj_hash"
+          # 値の SafeHandle は呼び出しの間だけ参照を増やす（spbArgs の Dispose で戻す）
+          pre.push("var kv_#{x} = Interop.Pairs(#{n});",
+                   "byte** pk_#{x} = spbArgs.Strings(Interop.Keys(kv_#{x}), out nuint* lk_#{x}, out nuint n_#{x});",
+                   "void** pv_#{x} = spbArgs.Ptrs(kv_#{x}.Length);",
+                   "for (int i = 0; i < kv_#{x}.Length; i++) pv_#{x}[i] = spbArgs.Ref((kv_#{x}[i].Value ?? throw new ArgumentNullException(nameof(#{n}), \"null value\")).Spb);")
+          args.push("pk_#{x}", "lk_#{x}", "pv_#{x}", "n_#{x}")
         when "obj_array"
           # 各要素の SafeHandle は呼び出しの間だけ参照を増やす（spbArgs の Dispose で戻す）
           pre.push("int c_#{x} = #{n}?.Count ?? 0;",
@@ -589,6 +598,17 @@ CS
         outs.push("SpbBytes spbOut = default;")
         args.push("&spbOut")
         ret.push("return Interop.TakeString(spbOut);")
+      when "str_obj_hash"
+        # 値のハンドルを先に SafeHandle に包む。キーの変換で例外になったら、それを Dispose してから投げる
+        outs.push("SpbList spbOutKeys = default;", "SpbList spbOutVals = default;")
+        args.push("&spbOutKeys", "&spbOutVals")
+        ret.push("var spbHs = Interop.TakeHandles(spbOutVals);",
+                 "var spbObjs = new #{r.cls}[spbHs.Length];",
+                 "for (int i = 0; i < spbHs.Length; i++) spbObjs[i] = new #{r.cls}(new SpbHandle(spbHs[i]));",
+                 "string[] spbKeys;",
+                 "try { spbKeys = Interop.TakeStrings(spbOutKeys); }",
+                 "catch { foreach (var o in spbObjs) o.Dispose(); throw; }",
+                 "return Interop.ToDict(spbKeys, spbObjs);")
       when "obj_array"
         # 返ったハンドルはそれぞれ参照を 1 つ持っているので、そのまま SafeHandle に包む
         outs.push("SpbList spbOut = default;")

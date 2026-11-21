@@ -114,4 +114,26 @@ module Shop
   # 受け取った配列から選んで返す（同じ Ruby オブジェクトが返る）
   #: (Array[Item], Integer) -> Array[Item]
   def self.cheaper(items, limit) = items.select { |x| x.price < limit }
+
+  # オブジェクトを値にする Hash の受け渡し
+  #: (Integer) -> Hash[String, Item]
+  def self.catalog(n)
+    h = {}
+    n.times { |i| h["k#{i}"] = Item.new("c#{i}", (i + 1) * 100) }
+    h
+  end
+
+  #: (Hash[String, Item]) -> Integer
+  def self.hprice(h) = h.values.sum { |x| x.price }
+
+  # 受け取った Hash の値をそのまま返す（同じ Ruby オブジェクトが返る）
+  #: (Hash[String, Item], String) -> Item?
+  def self.pick(h, key) = h[key]
+
+  #: (Hash[String, Item]?) -> Integer
+  def self.hcount(h) = h.nil? ? -1 : h.size
+
+  # クラス番号が 0 でないクラス（TodoList）を値にする Hash
+  #: (Hash[String, TodoList]) -> Integer
+  def self.caps(h) = h.values.sum { |l| l.cap }
 end

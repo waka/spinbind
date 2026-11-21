@@ -107,6 +107,26 @@ int main(void) {
   spb_objs_free(il.ptr);
   spb_objs_release(basket);
 
+  /* オブジェクトを値にする Hash: キーは String の配列、値はハンドルの配列で受け取る */
+  spb_list hk, hv;
+  if (spb_objs_shop_catalog(2, &hk, &hv, &err)) show_err(&err);
+  spb_bytes *ks = (spb_bytes *)hk.ptr;
+  void **vs = (void **)hv.ptr;
+  const uint8_t *kp[2];
+  size_t kl[2];
+  for (size_t k = 0; k < hk.len; k++) { kp[k] = ks[k].ptr; kl[k] = ks[k].len; }
+  if (spb_objs_shop_hprice(kp, kl, (void *const *)vs, hv.len, &sum, &err)) show_err(&err);
+  printf("catalog: %zu entries (%s, %s), hprice %lld\n", hk.len, (const char *)ks[0].ptr, (const char *)ks[1].ptr, (long long)sum);
+  void *picked;
+  if (spb_objs_shop_pick(kp, kl, (void *const *)vs, hv.len, (const uint8_t *)"k1", 2, &picked, &err)) show_err(&err);
+  printf("pick(k1) is the same object: %d\n", picked == vs[1]);
+  spb_objs_release(picked);
+  if (spb_objs_shop_hcount(NULL, NULL, NULL, 0, 1, &sum, &err)) show_err(&err);
+  printf("hcount(nil): %lld\n", (long long)sum);
+  for (size_t k = 0; k < hv.len; k++) spb_objs_release(vs[k]);
+  spb_objs_free(hk.ptr);
+  spb_objs_free(hv.ptr);
+
   spb_objs_release(apple);
   spb_objs_release(pear);
   spb_objs_release(list);

@@ -6,7 +6,7 @@ version = "0.1.0"
 spinbind = { path = "../../.." }
 
 [spinbind]
-entries = ["Shop.total", "Shop.cheapest", "Shop.label", "Shop.bundle", "Shop.sum", "Shop.cheaper"]
+entries = ["Shop.total", "Shop.cheapest", "Shop.label", "Shop.bundle", "Shop.sum", "Shop.cheaper", "Shop.catalog", "Shop.hprice", "Shop.pick", "Shop.hcount", "Shop.caps"]
 classes = ["TodoList", "Item", "Basket"]
 out = "bindings"
 targets = ["rust", "csharp"]

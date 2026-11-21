@@ -28,6 +28,7 @@ module Spinbind
             when "int_int_hash" then ["const int64_t *#{n}_keys", "const int64_t *#{n}_vals", "size_t #{n}_len"]
             when "obj" then ["void *#{n}"]
             when "obj_array" then ["void *const *#{n}", "size_t #{n}_len"]
+            when "str_obj_hash" then ["const uint8_t *const *#{n}_keys", "const size_t *#{n}_key_lens", "void *const *#{n}_vals", "size_t #{n}_len"]
             when "int_str_hash" then ["const int64_t *#{n}_keys", "const uint8_t *const *#{n}_vals", "const size_t *#{n}_val_lens", "size_t #{n}_len"]
             else raise Error, "内部エラー: 未対応の引数型 #{t.kind}"
             end
@@ -266,6 +267,20 @@ static void *spb__wrap(void *p, int nullable, const char *what) {
   return p;
 }
 
+/* 公開クラスの Spinel のクラス番号（boxed の値の cls_id）を名前から引く。初回に一度だけ、生成コードが
+   設定する sp_class_name_fn（番号 -> 名前）で 0 から順に照らし合わせる（ユーザーのクラスは 0 からの連番） */
+static sp_int spb__class_id(const char *name, sp_int *slot) {
+  if (*slot >= 0) return *slot;
+  for (sp_int id = 0; sp_class_name_fn && id < 1000000; id++) {
+    sp_Class k = { id, NULL };
+    const char *n = sp_class_name_fn(k);
+    if (!n || !*n) break;
+    if (strcmp(n, name) == 0) { *slot = id; return id; }
+  }
+  sp_raise_cls("RuntimeError", "spinbind: class id not found");
+  return -1;
+}
+#{model.classes.map { |c| "static sp_int spb__cid_#{c} = -1;\n" }.join}
 static void spb__init_body(void *ctx) { (void)ctx; #{model.init_func}(); }
 
 /* 必要なら初期化してから body を _try の中で実行する。Spinel に触れてよいスレッドで、
@@ -546,6 +561,24 @@ static void spb__out_str_array(sp_StrArray *a, spb_list *o) {
   o->len = n;
 }
 
+/* boxed の値の配列が、どれもクラス番号 cid のインスタンスか（nil や別のクラスなら raise） */
+static void spb__check_obj_values(sp_PolyArray *a, sp_int cid, const char *msg) {
+  size_t n = (size_t)sp_PolyArray_length(a);
+  for (size_t i = 0; i < n; i++) {
+    sp_RbVal v = sp_PolyArray_get(a, (sp_int)i);
+    if (v.tag != SP_TAG_OBJ || v.cls_id != cid || !v.v.p) sp_raise_cls("TypeError", msg);
+  }
+}
+
+/* spb__check_obj_values で確かめた値の配列を、ハンドルの配列にする（各ハンドルは参照を 1 つ持つ） */
+static void spb__out_obj_values(sp_PolyArray *a, spb_list *o) {
+  size_t n = (size_t)sp_PolyArray_length(a);
+  void **p = (void **)spb__alloc(n * sizeof(void *));
+  for (size_t i = 0; i < n; i++) p[i] = spb__wrap(sp_PolyArray_get(a, (sp_int)i).v.p, 0, "spinbind: nil value");
+  o->ptr = p;
+  o->len = n;
+}
+
 /* オブジェクトの配列をハンドルの配列にする。各ハンドルは参照を 1 つ持つ（ホストが 1 つずつ release する）。
    nil の要素は先に確かめる（確保や retain の後に raise して、漏れたり参照が残ったりしないように） */
 static void spb__out_obj_array(sp_PtrArray *a, spb_list *o, const char *nil_msg) {
@@ -648,6 +681,21 @@ C
       when "obj"
         # ハンドル表にあるオブジェクトなので、GC root への登録は要らない
         return "  #{t.ctype.sub("*", " *")}#{a} = (#{t.ctype.sub("*", " *")})spb__unwrap(c->#{n}, #{t.nullable ? 1 : 0});\n"
+      when "str_obj_hash"
+        # 値はハンドル表で確かめ、クラス番号を付けた boxed の値にして入れる
+        return <<C
+  sp_StrPolyHash *#{a} = NULL;
+  SP_GC_ROOT(#{a});
+  if (!(#{nil_test})) {
+    sp_int cid = spb__class_id("#{t.cls}", &spb__cid_#{t.cls});
+    #{a} = sp_StrPolyHash_new();
+    for (size_t i = 0; i < c->#{n}_len; i++) {
+      sp_String *k = spb__mk_str(c->#{n}_keys[i], c->#{n}_key_lens[i]);
+      SP_GC_ROOT(k);
+      sp_StrPolyHash_set(#{a}, sp_String_cstr(k), sp_box_obj(spb__unwrap(c->#{n}_vals[i], 0), (int)cid));
+    }
+  }
+C
       when "obj_array"
         # 要素はハンドル表で確かめてから入れる（要素は表にあるので、配列だけを GC root にすればよい）
         return <<C
@@ -700,7 +748,7 @@ C
              when "float_array" then "spb__out_float_array(r, c->spb_out);"
              when "str_array" then "spb__out_str_array(r, c->spb_out);"
              when "obj_array" then "spb__out_obj_array(r, c->spb_out, \"spinbind: nil element in #{t.rbs}\");"
-             else hash_out(t.kind)
+             else hash_out(t.kind, t)
              end
       nil_branch = if t.nullable
                      "    *c->spb_out_nil = 1;\n    return;\n"
@@ -717,7 +765,15 @@ C
     end
 
     # Hash の戻り値をキーと値の 2 つの配列にする
-    def self.hash_out(kind)
+    def self.hash_out(kind, t = nil)
+      if kind == "str_obj_hash"
+        # 値は boxed なので、全部が該当クラスのインスタンスかを先に確かめてから確保する
+        msg = "spinbind: a value of #{t.rbs} is not a #{t.cls}"
+        return "{ sp_int cid = spb__class_id(\"#{t.cls}\", &spb__cid_#{t.cls}); " \
+               "sp_StrArray *ks = sp_StrPolyHash_keys(r); SP_GC_ROOT(ks); sp_PolyArray *vs = sp_StrPolyHash_values(r); SP_GC_ROOT(vs); " \
+               "spb__check_str_array(ks); spb__check_obj_values(vs, cid, \"#{msg}\"); " \
+               "spb__out_str_array(ks, c->spb_out_keys); spb__out_obj_values(vs, c->spb_out_vals); }"
+      end
       prefix = { "str_int_hash" => "sp_StrIntHash", "str_str_hash" => "sp_StrStrHash",
                  "int_int_hash" => "sp_IntIntHash", "int_str_hash" => "sp_IntStrHash" }[kind]
       kfn = kind.start_with?("str_") ? "spb__out_str_array" : "spb__out_int_array"

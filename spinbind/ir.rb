@@ -4,11 +4,11 @@ module Spinbind
   # 境界を越える値の型
   #   kind: "int" "float" "bool" "str" "void"
   #         "int_array" "float_array" "str_array" "obj_array"
-  #         "str_int_hash" "str_str_hash" "int_int_hash" "int_str_hash"
+  #         "str_int_hash" "str_str_hash" "int_int_hash" "int_str_hash" "str_obj_hash"
   #   nullable: nil になりうるか（RBS の `T?`）
   #   rbs:      元の RBS 表記
   #   ctype:    契約ヘッダ上の C の型
-  #   cls:      kind が "obj"（公開クラスのインスタンス）か "obj_array"（その配列）のときのクラス名
+  #   cls:      kind が "obj"（公開クラスのインスタンス）、"obj_array"（その配列）、"str_obj_hash"（それを値にする Hash）のときのクラス名
   class Ty
     attr_reader :kind, :nullable, :rbs, :ctype, :cls
 

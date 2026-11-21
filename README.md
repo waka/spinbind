@@ -382,7 +382,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - **解放**: 受け取った `spb_bytes` / `spb_list` の `ptr` は `spb_<lib>_free` で解放します。String の配列は1回で全体を解放できます。例外の内容は `spb_<lib>_error_free` で解放します。
 - **オブジェクト**: `void *` のハンドルで受け渡します（nil は `NULL`）。関数名は `spb_<lib>_<class>_new`、`spb_<lib>_<class>_<method>` で、インスタンスメソッドの第1引数はレシーバです。戻り値で受け取ったハンドルは参照を1つ持っているので、使い終わったら `spb_<lib>_release` で手放します。複製するときは `spb_<lib>_retain` で参照を増やします。手放したハンドルを渡すと `ArgumentError` になります。
 - **スレッド**: 呼び出しはライブラリ内部で直列化されるので、どのスレッドから呼んでも構いません。初期化（コアのトップレベルの実行）は、最初の呼び出しのときに自動で行われます。
-- **スレッドを使うコア**: コアが `Thread` / `Mutex` / `Queue` などを使う場合も、ホストからの呼び方は同じです（下の「スレッドを使うコア」）。
+- **スレッドを使うコア**: コアが `Thread` / `Mutex` / `Queue` などを使う場合も、ホストからの呼び方は同じです（上の「スレッドを使うコア」）。
 
 ## Windows 用 DLL について
 
@@ -408,8 +408,8 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 # ユニットテスト（spin test。期待出力は test/*.rb.expected）
 spin test
 
-# 結合テスト: examples/core と test/e2e/kinds_core から生成し、
-# C（.so / .a / Windows DLL）・Rust・C# のアプリで期待出力と比較する
+# 結合テスト: examples/core と test/e2e/*_core から生成し、
+# C（.so / .a / dlopen / Windows DLL）・Rust・C# のアプリで期待出力と比較する
 SPINEL_PATH=~/src/github.com/waka/spinel scripts/e2e.sh
 
 # Windows 側で手動確認するために、C# のアプリと DLL をコピーする
@@ -420,11 +420,12 @@ scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 
 - **Windows DLL**: mingw-w64 と WSL 相互運用が必要です。
 - **C#**: .NET 10 SDK が必要です。WSL に無ければ、Windows 側の `dotnet.exe` を使います。
+- **スレッドを使うコア**（`thr_*`）: C と Rust は Linux で確認します。C# はスレッドを使うコアの Windows 用 DLL が未対応のため、WSL の `dotnet` があるときだけ実行されます。
 
 | ディレクトリ | 内容 |
 |---|---|
 | `spinbind/` | 本体（設定、解析、shim / Rust / C# の生成、ネイティブビルド） |
 | `test/` | ユニットテスト |
-| `test/e2e/` | 結合テスト用のコアとアプリ（`kinds_*`: 全種類の型、`objs_*`: クラスとオブジェクト） |
+| `test/e2e/` | 結合テスト用のコアとアプリ（`kinds_*`: 全種類の型、`objs_*`: クラスとオブジェクト、`thr_*`: スレッドを使うコア） |
 | `examples/` | 使用例（コア、生成物、C / Rust / C# のアプリ） |
 | `scripts/` | 結合テストと補助スクリプト |

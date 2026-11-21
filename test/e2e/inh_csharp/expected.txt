@@ -15,6 +15,8 @@ walk_all ok
 cats: c1,c2
 create: Dog Puppy
 Cat.Add: 5 / Dog.Kind: canine / Puppy.Kind: canine
+numbered: Dog Cat / num_voices: 1=Woof 2=Meow
+num_voices(mixed): 7=Yip 8=Meow
 voices: a=Woof b=Meow
 pet rex: Woof Dog
 pet tama: Meow Cat

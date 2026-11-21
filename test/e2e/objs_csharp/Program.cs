@@ -118,6 +118,25 @@ Console.WriteLine($"pick(zz): {Shop.Pick(new Dictionary<string, Item> { ["a"] = 
 Console.WriteLine($"hcount: {Shop.Hcount(null)} {Shop.Hcount(new Dictionary<string, Item> { ["a"] = apple, ["b"] = pear })}");
 foreach (var v in cat.Values) v.Dispose();
 
+// Integer をキーにしてオブジェクトを値にする Hash
+var ids = Shop.IdMap(2);
+Console.WriteLine($"id_map: {string.Join(",", ids.Keys.OrderBy(k => k))}, id_total {Shop.IdTotal(ids)}");
+using (var ip = Shop.IdPick(ids, 20))
+{
+    Console.WriteLine($"id_pick(20) is the same object: {ip!.SameObject(ids[20])}");
+}
+Console.WriteLine($"id_count: {Shop.IdCount(null)} {Shop.IdCount(new Dictionary<long, Item> { [1] = apple, [2] = pear })}");
+try
+{
+    Shop.BigKey();
+    Console.WriteLine("big_key: unexpected ok");
+}
+catch (SpinelException e)
+{
+    Console.WriteLine($"big_key: {e.ClassName}");
+}
+foreach (var v in ids.Values) v.Dispose();
+
 // クラスメソッド（静的メソッド）
 using var free = Item.Free("gift");
 Console.WriteLine($"Item.Free: {free.Name()} {free.Price()}");

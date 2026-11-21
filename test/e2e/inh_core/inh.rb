@@ -84,6 +84,18 @@ module Zoo
   #: () -> Array[Cat]
   def self.cats = [Cat.new("c1"), Cat.new("c2")]
 
+  # Integer キーで、値に子クラスが混ざる Hash
+  #: () -> Hash[Integer, Animal]
+  def self.numbered
+    h = {}
+    h[1] = Dog.new("one")
+    h[2] = Cat.new("two")
+    h
+  end
+
+  #: (Hash[Integer, Animal]) -> String
+  def self.num_voices(h) = h.keys.sort.map { |k| "#{k}=#{h[k].speak}" }.join(" ")
+
   #: () -> Hash[String, Animal]
   def self.pets
     h = {}

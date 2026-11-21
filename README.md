@@ -161,14 +161,16 @@ spin 自体は `[spinbind]` セクションを読まずに無視するので、`
 | `classes` のクラス（例: `TodoList`） | `&TodoList` | `TodoList` | `TodoList` | `TodoList` |
 | `Array[TodoList]`（`classes` のクラスの配列） | `&[I]`（`I: Borrow<TodoList>`） | `Vec<TodoList>` | `IReadOnlyList<TodoList>` | `TodoList[]` |
 | `Hash[String, TodoList]`（`classes` のクラスを値にする Hash） | `impl IntoIterator<Item = (K, V)>`（`K: AsRef<str>`、`V: Borrow<TodoList>`） | `HashMap<String, TodoList>` | `IEnumerable<KeyValuePair<string, TodoList>>` | `Dictionary<string, TodoList>` |
+| `Hash[Integer, TodoList]` | `impl IntoIterator<Item = (K, V)>`（`K: Borrow<i64>`、`V: Borrow<TodoList>`） | `HashMap<i64, TodoList>` | `IEnumerable<KeyValuePair<long, TodoList>>` | `Dictionary<long, TodoList>` |
 | `T?`（`bool` 以外） | `Option<T>`（※） | `Option<T>` | `T?` | `T?` |
 
-※ Rust で nil 許容の `Array[String]` と Hash の引数は、`Option<&dyn StrList>` や `Option<&dyn StrIntMap>` などになります。`None` は型注釈なしで渡せ、`Some(&...)` には `Vec`、配列、スライス、`HashMap`、`BTreeMap` などをそのまま渡せます。nil 許容の `Hash[String, TodoList]` の引数は `Option<&[(&str, &TodoList)]>` です（`Some(&[("a", &list)])` のように渡します）。
+※ Rust で nil 許容の `Array[String]` と Hash の引数は、`Option<&dyn StrList>` や `Option<&dyn StrIntMap>` などになります。`None` は型注釈なしで渡せ、`Some(&...)` には `Vec`、配列、スライス、`HashMap`、`BTreeMap` などをそのまま渡せます。nil 許容の `Hash[String, TodoList]` の引数は `Option<&[(&str, &TodoList)]>`、`Hash[Integer, TodoList]` の引数は `Option<&[(i64, &TodoList)]>` です（`Some(&[("a", &list)])` のように渡します）。
 
 - `classes` のクラス以外の値は、すべて境界でコピーされます。
 - String は UTF-8 として受け渡します。Ruby から UTF-8 として不正なバイト列が返った場合は、`EncodingError` になります。
 - Hash のキーは C 文字列として渡るので、NUL 文字を含むキーは扱えません。
-- 上の表にない型はエラーになります。対応していないのは、Symbol、ネストした配列、`Hash[String, Float]`、Integer をキーにしてオブジェクトを値にする Hash（`Hash[Integer, TodoList]`。spinel がキーまで boxed にします）、nil 許容のオブジェクトの配列（`Array[TodoList]?`。spinel が boxed にします）、ブロックなどです。
+- `Hash[Integer, TodoList]` を返すとき、キーに 64 ビットに入らない整数があると `TypeError` になります。
+- 上の表にない型はエラーになります。対応していないのは、Symbol、ネストした配列、`Hash[String, Float]`、nil 許容のオブジェクトの配列（`Array[TodoList]?`。spinel が boxed にします）、ブロックなどです。
 - オブジェクトの配列の要素に nil は入れられません（引数なら NULL のハンドル、戻り値なら nil の要素はエラー）。
 - 引数名は `spb` で始められません（生成するコードが内部で使います）。
 - 生成する名前がぶつかる場合は、生成する前にまとめてエラーになります。たとえば次のような場合です。
@@ -470,7 +472,6 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - 引数を破壊的に変更するメソッドは、spinel がコンパイルを拒否します（値はコピーで渡るので、変更しても呼び出し側には届きません）。
 - C を同梱する spin パッケージ（`[package] sources`）には、まだ対応していません。
 - macOS は未対応です。
-- Integer をキーにしてオブジェクトを値にする Hash（`Hash[Integer, TodoList]`）は未対応です。
 
 ## 開発
 

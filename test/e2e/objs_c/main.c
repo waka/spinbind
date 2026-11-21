@@ -129,6 +129,22 @@ int main(void) {
   spb_objs_free(hk.ptr);
   spb_objs_free(hv.ptr);
 
+  /* Integer をキーにしてオブジェクトを値にする Hash: キーは int64_t の配列、値はハンドルの配列 */
+  spb_list ik, iv;
+  if (spb_objs_shop_id_map(2, &ik, &iv, &err)) show_err(&err);
+  int64_t *ids = (int64_t *)ik.ptr;
+  if (spb_objs_shop_id_total(ids, (void *const *)iv.ptr, iv.len, &sum, &err)) show_err(&err);
+  printf("id_map: keys %lld %lld, id_total %lld\n", (long long)ids[0], (long long)ids[1], (long long)sum);
+  void *ip;
+  if (spb_objs_shop_id_pick(ids, (void *const *)iv.ptr, iv.len, 20, &ip, &err)) show_err(&err);
+  printf("id_pick(20) is the same object: %d\n", ip == ((void **)iv.ptr)[1]);
+  spb_objs_release(ip);
+  for (size_t k = 0; k < iv.len; k++) spb_objs_release(((void **)iv.ptr)[k]);
+  spb_objs_free(ik.ptr);
+  spb_objs_free(iv.ptr);
+  /* int64 に入らないキーは TypeError */
+  if (spb_objs_shop_big_key(&ik, &iv, &err)) show_err(&err);
+
   spb_objs_release(apple);
   spb_objs_release(pear);
   spb_objs_release(list);

@@ -17,5 +17,7 @@ walk_all(dogs): rex fetches,x fetches
 cats: c1,c2
 Dog::create is Dog: true, Puppy::create is Puppy: true
 Cat::add: 5 / Dog::kind: canine / Puppy::kind: canine
+numbered: 1 is Dog true, 2 is Cat true / num_voices: 1=Woof 2=Meow
+num_voices(mixed): 7=Yip 8=Meow
 pet rex: Woof dog=true
 pet tama: Meow dog=false

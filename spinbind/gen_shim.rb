@@ -29,6 +29,7 @@ module Spinbind
             when "obj" then ["void *#{n}"]
             when "obj_array" then ["void *const *#{n}", "size_t #{n}_len"]
             when "str_obj_hash" then ["const uint8_t *const *#{n}_keys", "const size_t *#{n}_key_lens", "void *const *#{n}_vals", "size_t #{n}_len"]
+            when "int_obj_hash" then ["const int64_t *#{n}_keys", "void *const *#{n}_vals", "size_t #{n}_len"]
             when "int_str_hash" then ["const int64_t *#{n}_keys", "const uint8_t *const *#{n}_vals", "const size_t *#{n}_val_lens", "size_t #{n}_len"]
             else raise Error, "内部エラー: 未対応の引数型 #{t.kind}"
             end
@@ -588,6 +589,23 @@ static void spb__check_obj_values(sp_PolyArray *a, sp_int cid, const char *cls, 
   }
 }
 
+/* boxed の値の配列が、どれも int64 に入る整数か（Bignum や別の型なら raise） */
+static void spb__check_int_values(sp_PolyArray *a, const char *msg) {
+  size_t n = (size_t)sp_PolyArray_length(a);
+  for (size_t i = 0; i < n; i++) {
+    if (sp_PolyArray_get(a, (sp_int)i).tag != SP_TAG_INT) sp_raise_cls("TypeError", msg);
+  }
+}
+
+/* spb__check_int_values で確かめた値の配列を、int64_t の配列にする */
+static void spb__out_int_values(sp_PolyArray *a, spb_list *o) {
+  size_t n = (size_t)sp_PolyArray_length(a);
+  int64_t *p = (int64_t *)spb__alloc(n * sizeof(int64_t));
+  for (size_t i = 0; i < n; i++) p[i] = (int64_t)sp_PolyArray_get(a, (sp_int)i).v.i;
+  o->ptr = p;
+  o->len = n;
+}
+
 /* spb__check_obj_values で確かめた値の配列を、ハンドルの配列にする（各ハンドルは参照を 1 つ持つ） */
 static void spb__out_obj_values(sp_PolyArray *a, spb_list *o) {
   size_t n = (size_t)sp_PolyArray_length(a);
@@ -713,6 +731,19 @@ C
       /* boxed の値には、オブジェクト自身のクラス番号（子クラスなら子の番号）を付ける。Spinel はこの番号でメソッドを呼び分ける */
       void *o = spb__unwrap(c->#{n}_vals[i], 0, "#{t.cls}", &spb__cid_#{t.cls});
       sp_StrPolyHash_set(#{a}, sp_String_cstr(k), sp_box_obj(o, (int)*(sp_int *)o));
+    }
+  }
+C
+      when "int_obj_hash"
+        # キーは整数を、値はオブジェクト自身のクラス番号を付けて boxed にして入れる
+        return <<C
+  sp_PolyPolyHash *#{a} = NULL;
+  SP_GC_ROOT(#{a});
+  if (!(#{nil_test})) {
+    #{a} = sp_PolyPolyHash_new();
+    for (size_t i = 0; i < c->#{n}_len; i++) {
+      void *o = spb__unwrap(c->#{n}_vals[i], 0, "#{t.cls}", &spb__cid_#{t.cls});
+      sp_PolyPolyHash_set(#{a}, sp_box_int((sp_int)c->#{n}_keys[i]), sp_box_obj(o, (int)*(sp_int *)o));
     }
   }
 C
@@ -870,6 +901,15 @@ C
 
     # Hash の戻り値をキーと値の 2 つの配列にする
     def self.hash_out(kind, t = nil)
+      if kind == "int_obj_hash"
+        # キーも値も boxed。キーが全部整数（int64 に入る）で、値が全部該当クラス（か子孫）かを先に確かめてから確保する
+        kmsg = "spinbind: a key of #{t.rbs} is not an Integer that fits in 64 bits"
+        vmsg = "spinbind: a value of #{t.rbs} is not a #{t.cls}"
+        return "{ sp_int cid = spb__class_id(\"#{t.cls}\", &spb__cid_#{t.cls}); " \
+               "sp_PolyArray *ks = sp_PolyPolyHash_keys(r); SP_GC_ROOT(ks); sp_PolyArray *vs = sp_PolyPolyHash_values(r); SP_GC_ROOT(vs); " \
+               "spb__check_int_values(ks, \"#{kmsg}\"); spb__check_obj_values(vs, cid, \"#{t.cls}\", \"#{vmsg}\"); " \
+               "spb__out_int_values(ks, c->spb_out_keys); spb__out_obj_values(vs, c->spb_out_vals); }"
+      end
       if kind == "str_obj_hash"
         # 値は boxed なので、全部が該当クラス（か子孫）のインスタンスかを先に確かめてから確保する
         msg = "spinbind: a value of #{t.rbs} is not a #{t.cls}"

@@ -15,7 +15,7 @@ module Spinbind
       "str_int_hash" => "sp_StrIntHash*", "str_str_hash" => "sp_StrStrHash*",
       "int_int_hash" => "sp_IntIntHash*", "int_str_hash" => "sp_IntStrHash*"
     }
-    SUPPORTED = "Integer, Float, bool, String, それらの `?`、Array[Integer|Float|String|classes のクラス]、Hash[String, classes のクラス]、" \
+    SUPPORTED = "Integer, Float, bool, String, それらの `?`、Array[Integer|Float|String|classes のクラス]、Hash[String|Integer, classes のクラス]、" \
                 "Hash[String, Integer|String]、Hash[Integer, Integer|String]"
 
     # RBS の型表記を [kind, nullable, クラス名] にする。未対応なら nil。
@@ -42,7 +42,7 @@ module Spinbind
         parts = Rbs.split_top(t[5, t.length - 6]).map { |x| x.strip }
         h = HASHES[parts.join(",")]
         return [h, nullable, ""] unless h.nil?
-        # 値が公開クラスのインスタンスの Hash（キーは String のみ。Integer キーは spinel がキーまで boxed にする）
+        # 値が公開クラスのインスタンスの Hash（String キーは sp_StrPolyHash、Integer キーはキーも boxed の sp_PolyPolyHash）
         if parts.length == 2 && classes.include?(parts[1])
           return ["str_obj_hash", nullable, parts[1]] if parts[0] == "String"
           return ["int_obj_hash", nullable, parts[1]] if parts[0] == "Integer"
@@ -81,7 +81,11 @@ module Spinbind
         return Ty.new("obj", k[1], rbs, ctype, k[2])
       end
       if k[0] == "int_obj_hash"
-        raise Error, "#{what}: `#{rbs}` はエクスポートできません（Integer キーでオブジェクトを値にする Hash は spinel がキーまで boxed にします。String キーにしてください）"
+        # spinel はキーも値も boxed の Hash（sp_PolyPolyHash）にする。キーが整数で値が該当クラスかは境界で確かめる
+        if ctype != "sp_PolyPolyHash*"
+          raise Error, "#{what}: RBS は `#{rbs}` ですが、spinel のコンパイル結果は `#{ctype}` です"
+        end
+        return Ty.new("int_obj_hash", k[1], rbs, ctype, k[2])
       end
       if k[0] == "str_obj_hash"
         # spinel は値の型が決まらない Hash（sp_StrPolyHash）にする。値のクラスは RBS から取り、境界で確かめる
@@ -135,6 +139,8 @@ module Spinbind
       return base(inferred) == "untyped" || base(inferred) == "Array[untyped]" if k[0] == "obj_array"
       # Hash[String, Item] は Hash[String, untyped] と出る
       return base(inferred) == "Hash[String,untyped]" if k[0] == "str_obj_hash"
+      # Hash[Integer, Item] は Hash[untyped, untyped] と出る
+      return base(inferred) == "Hash[untyped,untyped]" if k[0] == "int_obj_hash"
       false
     end
 

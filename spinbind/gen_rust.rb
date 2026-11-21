@@ -616,6 +616,25 @@ RS
             sig_params.push("#{n}: &crate::#{t.cls}")
             args.push("#{n}.spb_handle()")
           end
+        when "int_obj_hash"
+          if t.nullable
+            # None に型注釈が要らないよう、nil 許容のときは具体的な型にする
+            sig_params.push("#{n}: Option<&[(i64, &crate::#{t.cls})]>")
+            pre += "    let #{v}_pairs: &[(i64, &crate::#{t.cls})] = #{n}.unwrap_or(&[]);\n"
+            pre += "    let #{v}_k: Vec<i64> = #{v}_pairs.iter().map(|(k, _)| *k).collect();\n"
+            pre += "    let #{v}_vh: Vec<*mut std::ffi::c_void> = #{v}_pairs.iter().map(|(_, o)| o.spb_handle()).collect();\n"
+            args.push("#{v}_k.as_ptr()", "#{v}_vh.as_ptr()", "#{v}_pairs.len()", "#{n}.is_none() as u8")
+          else
+            kg = "K#{i}"
+            vg = "V#{i}"
+            ig = "I#{i}"
+            generics.push("#{kg}: std::borrow::Borrow<i64>", "#{vg}: std::borrow::Borrow<crate::#{t.cls}>", "#{ig}: IntoIterator<Item = (#{kg}, #{vg})>")
+            sig_params.push("#{n}: #{ig}")
+            pre += "    let #{v}_pairs: Vec<(#{kg}, #{vg})> = #{n}.into_iter().collect();\n"
+            pre += "    let #{v}_k: Vec<i64> = #{v}_pairs.iter().map(|(k, _)| *k.borrow()).collect();\n"
+            pre += "    let #{v}_vh: Vec<*mut std::ffi::c_void> = #{v}_pairs.iter().map(|(_, o)| o.borrow().spb_handle()).collect();\n"
+            args.push("#{v}_k.as_ptr()", "#{v}_vh.as_ptr()", "#{v}_pairs.len()")
+          end
         when "str_obj_hash"
           if t.nullable
             # None に型注釈が要らないよう、nil 許容のときは具体的な型にする
@@ -773,6 +792,12 @@ RS
         decl = "    let mut spb_out = ffi::SpbBytes::empty();\n"
         args.push("&mut spb_out")
         conv = "crate::take_string(spb_out)?"
+      when "int_obj_hash"
+        base = "HashMap<i64, crate::#{r.cls}>"
+        decl = "    let mut spb_out_k = ffi::SpbList::empty();\n    let mut spb_out_v = ffi::SpbList::empty();\n"
+        args.push("&mut spb_out_k", "&mut spb_out_v")
+        conv = "{ let vs: Vec<crate::#{r.cls}> = crate::take_handles(spb_out_v).into_iter().map(crate::#{r.cls}::spb_from_handle).collect(); " \
+               "crate::take_i64s(spb_out_k).into_iter().zip(vs).collect::<#{base}>() }"
       when "str_obj_hash"
         # 値のハンドルを先に構造体に包む。キーの UTF-8 の検査で早期 return しても、Drop で release される
         base = "HashMap<String, crate::#{r.cls}>"

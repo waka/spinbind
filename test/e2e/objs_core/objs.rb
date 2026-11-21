@@ -140,4 +140,29 @@ module Shop
   # クラス番号が 0 でないクラス（TodoList）を値にする Hash
   #: (Hash[String, TodoList]) -> Integer
   def self.caps(h) = h.values.sum { |l| l.cap }
+
+  # Integer をキーにしてオブジェクトを値にする Hash（spinel はキーも boxed にする）
+  #: (Integer) -> Hash[Integer, Item]
+  def self.id_map(n)
+    h = {}
+    n.times { |i| h[(i + 1) * 10] = Item.new("n#{i}", (i + 1) * 5) }
+    h
+  end
+
+  #: (Hash[Integer, Item]) -> Integer
+  def self.id_total(h) = h.keys.sum + h.values.sum { |x| x.price }
+
+  #: (Hash[Integer, Item], Integer) -> Item?
+  def self.id_pick(h, k) = h[k]
+
+  #: (Hash[Integer, Item]?) -> Integer
+  def self.id_count(h) = h.nil? ? -1 : h.size
+
+  # int64 に入らないキー（境界で TypeError になる）
+  #: () -> Hash[Integer, Item]
+  def self.big_key
+    h = {}
+    h[2 ** 70] = Item.new("big", 1)
+    h
+  end
 end

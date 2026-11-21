@@ -18,4 +18,8 @@ catalog: 2 entries (k0,k1), hprice 300
 pick(k1) is the same object: True
 pick(zz): True
 hcount: -1 2
+id_map: 10,20, id_total 45
+id_pick(20) is the same object: True
+id_count: -1 2
+big_key: TypeError
 Item.Free: gift 0

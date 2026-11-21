@@ -52,6 +52,12 @@ using (var c2 = Puppy.Create("pp"))
 }
 Console.WriteLine($"Cat.Add: {Cat.Add(2, 3)} / Dog.Kind: {Dog.Kind()} / Puppy.Kind: {Puppy.Kind()}");
 
+// Integer キーで、値に子クラスが混ざる Hash（値は実際のクラスのオブジェクト）
+var num = Zoo.Numbered();
+Console.WriteLine($"numbered: {num[1].GetType().Name} {num[2].GetType().Name} / num_voices: {Zoo.NumVoices(num)}");
+Console.WriteLine($"num_voices(mixed): {Zoo.NumVoices(new Dictionary<long, Animal> { [7] = pup, [8] = cat })}");
+foreach (var v in num.Values) v.Dispose();
+
 // 親の型を値にする Hash
 Console.WriteLine($"voices: {Zoo.Voices(new Dictionary<string, Animal> { ["a"] = dog, ["b"] = cat })}");
 var pets = Zoo.Pets();

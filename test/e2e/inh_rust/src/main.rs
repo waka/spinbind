@@ -53,6 +53,10 @@ fn main() -> inh::Result<()> {
     let created = Dog::create("made")?;
     println!("Dog::create is Dog: {}, Puppy::create is Puppy: {}", created.is::<Dog>(), Puppy::create("pp")?.is::<Puppy>());
     println!("Cat::add: {} / Dog::kind: {} / Puppy::kind: {}", Cat::add(2, 3)?, Dog::kind()?, Puppy::kind()?);
+    // Integer キーで、値に子クラスが混ざる Hash
+    let num = zoo::numbered()?;
+    println!("numbered: 1 is Dog {}, 2 is Cat {} / num_voices: {}", num[&1].is::<Dog>(), num[&2].is::<Cat>(), zoo::num_voices(&num)?);
+    println!("num_voices(mixed): {}", zoo::num_voices([(7, &**pup), (8, &*cat)])?);
     let pets = zoo::pets()?;
     let mut keys: Vec<&String> = pets.keys().collect();
     keys.sort();

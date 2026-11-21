@@ -82,6 +82,17 @@ fn main() -> objs::Result<()> {
     println!("pick(zz): {:?}", shop::pick(vec![("a", &apple)], "zz")?.is_none());
     println!("hcount: {} {}", shop::hcount(None)?, shop::hcount(Some(&[("a", &apple), ("b", &pear)]))?);
     println!("caps: {}", shop::caps([("l", &list), ("o", &other)])?);
+    // Integer をキーにしてオブジェクトを値にする Hash
+    let ids = shop::id_map(2)?;
+    let mut ks: Vec<&i64> = ids.keys().collect();
+    ks.sort();
+    println!("id_map: {:?}, id_total {}", ks, shop::id_total(&ids)?);
+    println!("id_pick(20) is the same object: {}", shop::id_pick(&ids, 20)?.unwrap().same_object(&ids[&20]));
+    println!("id_count: {} {}", shop::id_count(None)?, shop::id_count(Some(&[(1, &apple), (2, &pear)]))?);
+    match shop::big_key() {
+        Ok(_) => println!("big_key: unexpected ok"),
+        Err(e) => println!("big_key: {}", e.class),
+    }
     let free = Item::free("gift")?;
     println!("Item::free: {} {}", free.name()?, free.price()?);
     Ok(())

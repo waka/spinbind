@@ -17,4 +17,8 @@ pick(k1) is the same object: true
 pick(zz): true
 hcount: -1 2
 caps: 8
+id_map: [10, 20], id_total 45
+id_pick(20) is the same object: true
+id_count: -1 2
+big_key: TypeError
 Item::free: gift 0

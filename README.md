@@ -31,7 +31,7 @@ your-project/
 | 用途 | 必要なもの |
 |---|---|
 | 必須 | Spinel（`spinel` と `spin`）、C コンパイラ（`cc`）、`objcopy` / `ar`（binutils） |
-| 必須 | Spinel の PIC 版ランタイム（Spinel のソースで `make runtime-pic`） |
+| 必須 | Spinel の PIC 版ランタイム（Spinel のソースで `make runtime-pic`）。Spinel を更新したら `make && make runtime-pic` をやり直してください（ランタイムのヘッダより古い `spinel` やランタイムがあると、spinbind が警告を出します） |
 | Windows 用 DLL | mingw-w64（`sudo apt install --no-install-recommends gcc-mingw-w64-x86-64-posix`）、`make`、Spinel のソース（git リポジトリ） |
 | Rust から使う | Rust（cargo） |
 | C# から使う | .NET 10 SDK |
@@ -392,7 +392,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 
 `platforms = ["windows"]` を指定すると、Linux（WSL を含む）から mingw-w64 でクロスビルドします。
 
-- **初回のランタイムビルド**: Windows 用の Spinel ランタイム（通常版とスレッド版）を、初回だけ自動でビルドします（1 分程度）。Spinel のソースを作業ツリーに触れずに展開してビルドし（未コミットの変更も含みます）、`~/.cache/spinbind/spinel-windows/` にキャッシュします。Spinel のリビジョンが変わると作り直します。
+- **初回のランタイムビルド**: Windows 用の Spinel ランタイム（通常版とスレッド版）を、初回だけ自動でビルドします（1 分程度）。Spinel のソースを作業ツリーに触れずに展開してビルドし（未コミットの変更も含みます）、`~/.cache/spinbind/spinel-windows/` にキャッシュします。Spinel のリビジョンが変わると作り直し、古いキャッシュは新しい順に 3 つまで残します。
 - **依存 DLL**: DLL が依存するのは Windows 標準の DLL（UCRT を含む）だけです。
 - **公開シンボル**: 公開するのは `spb_<lib>_*` だけです。
 
@@ -419,7 +419,7 @@ SPINEL_PATH=~/src/github.com/waka/spinel scripts/e2e.sh
 scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 ```
 
-`scripts/e2e.sh` の Windows と C# の確認は、それぞれの環境があるときだけ実行されます。
+`scripts/e2e.sh` の Windows と C# の確認は、それぞれの環境があるときだけ実行されます。Windows で動かす Rust / C# のアプリの一覧は `scripts/apps.sh` にあり、`e2e.sh` と `export-windows-check.sh` の両方がこれを使います。
 
 - **Windows DLL**: mingw-w64 と WSL 相互運用が必要です。
 - **C#**: .NET 10 SDK が必要です。WSL に無ければ、Windows 側の `dotnet.exe` を使います。

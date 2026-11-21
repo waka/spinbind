@@ -156,7 +156,22 @@ H
           next if Util.run(c, true)
           raise Error, "Windows 用ランタイムのビルドに失敗しました（ログ: #{log}）"
         end
+        prune_cache(dir)
         dir
+      end
+
+      # Spinel を更新するたびにキャッシュが増える（1 つ 20 MB 弱）ので、同じコンパイラ・同じビルド方法の
+      # ものは新しい順に CACHE_KEEP 個だけ残す。ブランチを行き来しても作り直さずに済むよう、少し余分に残す
+      CACHE_KEEP = 3
+
+      def prune_cache(dir)
+        parent = File.dirname(dir)
+        suffix = File.basename(dir)[16, File.basename(dir).length - 16]
+        olds = Dir.children(parent).select { |c| c != File.basename(dir) && c.end_with?(suffix) && File.directory?(File.join(parent, c)) }
+        olds = olds.sort_by { |c| -File.mtime(File.join(parent, c)).to_i }
+        olds.drop(CACHE_KEEP - 1).each do |c|
+          Util.run("rm -rf " + Util.shq(File.join(parent, c)), true)
+        end
       end
 
       def runtimes_ready?(dir)

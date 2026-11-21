@@ -45,6 +45,16 @@ module Spinbind
       out
     end
 
+    # Spinel を更新した後に再ビルドを忘れていないか。ランタイムのヘッダ（spinel_rt.h）より古い
+    # spinel / PIC ランタイムのパスを返す。インストール時のコピー順のずれは許す（60 秒）
+    def stale_parts
+      return [] if @runtime_dir == ""
+      hdr = File.join(@runtime_dir, "spinel_rt.h")
+      limit = File.mtime(hdr).to_i - 60
+      parts = [@spinel] + ["libspinel_rt_pic.a", "libspinel_rt_mt_pic.a"].map { |a| File.join(@runtime_dir, a) }
+      parts.select { |p| File.exist?(p) && File.mtime(p).to_i < limit }
+    end
+
     # PIC ランタイムのアーカイブ。ステップ 2（ネイティブビルド）で使う
     def runtime_pic_lib
       raise Error, "Spinel のランタイムが見つかりません。SPINEL_HDR_DIR にランタイムの lib ディレクトリを指定してください" if @runtime_dir == ""

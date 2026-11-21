@@ -1,0 +1,9 @@
+# scripts/e2e.sh と scripts/export-windows-check.sh が読み込む、Windows で動かすアプリの一覧。
+# テスト用のコアやアプリを足すときは、ここに書く（パスはリポジトリの直下から）
+
+# 生成されたバインディング（その下の csharp / rust / native/win-x64 を Windows へコピーする）
+WIN_BINDINGS="examples/bindings test/e2e/kinds_core/bindings test/e2e/objs_core/bindings test/e2e/thr_core/bindings"
+# Windows の cargo（msvc ターゲット）で実行する Rust のアプリ
+WIN_RUST_APPS="examples/app/rust test/e2e/kinds_rust test/e2e/objs_rust test/e2e/thr_rust"
+# dotnet で実行する C# のアプリ
+CSHARP_APPS="examples/app/csharp test/e2e/kinds_csharp test/e2e/objs_csharp test/e2e/thr_csharp"

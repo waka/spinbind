@@ -14,6 +14,7 @@ if [ -n "${SPINEL_PATH:-}" ]; then
   [ -x "$d/bin/spin" ] && d="$d/bin"
   PATH="$d:$PATH"; export PATH
 fi
+. scripts/apps.sh
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -121,7 +122,7 @@ if [ -n "$WINROOT" ]; then
   [ -n "$p" ] && WCARGO=$(wslpath "$p")
 fi
 if [ -n "$WCARGO" ]; then
-  for app in examples/app/rust test/e2e/kinds_rust test/e2e/objs_rust test/e2e/thr_rust; do
+  for app in $WIN_RUST_APPS; do
     (cd "$WINROOT/$app" && "$WCARGO" run -q) | tr -d '\r' > "$TMP/out_wrs.txt"
     diff -u "$app/expected.txt" "$TMP/out_wrs.txt"
     echo "e2e: Rust (Windows) $app ok"
@@ -141,7 +142,7 @@ elif [ -n "$WINROOT" ] && [ -x "/mnt/c/Program Files/dotnet/dotnet.exe" ] &&
   CSROOT="$WINROOT"
 fi
 if [ -n "$DOTNET" ]; then
-  for app in examples/app/csharp test/e2e/kinds_csharp test/e2e/objs_csharp test/e2e/thr_csharp; do
+  for app in $CSHARP_APPS; do
     (cd "$CSROOT/$app" && timeout 300 "$DOTNET" run) | tr -d '\r' > "$TMP/out_cs.txt"
     diff -u "$app/expected.txt" "$TMP/out_cs.txt"
     echo "e2e: C# $app ok"

@@ -39,6 +39,12 @@ TXT
     raise Error, "spin.toml が見つかりません（コアのディレクトリで実行してください）" if root == ""
     config = Config.load(root)
     tc = Toolchain.detect
+    stale = tc.stale_parts
+    unless stale.empty?
+      # ヘッダと食い違うと、生成 C のコンパイルが分かりにくいエラー（未定義の識別子など）で失敗する
+      $stderr.puts "spinbind: 警告: Spinel の #{stale.map { |p| File.basename(p) }.join(" / ")} がランタイムのヘッダ（#{File.join(tc.runtime_dir, "spinel_rt.h")}）より古いです。" \
+                   "Spinel を更新した後なら、Spinel のソースで `make && make runtime-pic` を実行してください"
+    end
     an = analyze(config, tc)
     model = an.model
     puts model.dump if dump

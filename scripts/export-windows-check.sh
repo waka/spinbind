@@ -6,13 +6,10 @@ set -eu
 [ $# -eq 1 ] || { echo "usage: $0 DEST" >&2; exit 2; }
 cd "$(dirname "$0")/.."
 DEST=$1
-for p in examples/bindings/csharp examples/bindings/rust examples/bindings/native/win-x64 examples/app/csharp examples/app/rust \
-         test/e2e/kinds_core/bindings/csharp test/e2e/kinds_core/bindings/rust test/e2e/kinds_core/bindings/native/win-x64 \
-         test/e2e/kinds_csharp test/e2e/kinds_rust \
-         test/e2e/objs_core/bindings/csharp test/e2e/objs_core/bindings/rust test/e2e/objs_core/bindings/native/win-x64 \
-         test/e2e/objs_csharp test/e2e/objs_rust \
-         test/e2e/thr_core/bindings/csharp test/e2e/thr_core/bindings/rust test/e2e/thr_core/bindings/native/win-x64 \
-         test/e2e/thr_csharp test/e2e/thr_rust; do
+. scripts/apps.sh
+paths=""
+for b in $WIN_BINDINGS; do paths="$paths $b/csharp $b/rust $b/native/win-x64"; done
+for p in $paths $CSHARP_APPS $WIN_RUST_APPS; do
   [ -e "$p" ] || { echo "$p がありません（先にバインディングを生成してください）" >&2; exit 1; }
   mkdir -p "$DEST/$p"
   # ビルド結果（C# の bin/ obj/、Rust の target/）は持っていかない
@@ -23,7 +20,5 @@ for p in examples/bindings/csharp examples/bindings/rust examples/bindings/nativ
 done
 echo "コピーしました: $DEST"
 echo "Windows で次を実行し、出力を expected.txt と比べてください:"
-printf '%s\n' '  cd examples\app\csharp; dotnet run' '  cd test\e2e\kinds_csharp; dotnet run' '  cd test\e2e\objs_csharp; dotnet run' \
-              '  cd test\e2e\thr_csharp; dotnet run' \
-              '  cd examples\app\rust; cargo run' '  cd test\e2e\kinds_rust; cargo run' '  cd test\e2e\objs_rust; cargo run' \
-              '  cd test\e2e\thr_rust; cargo run'
+for app in $CSHARP_APPS; do printf '  cd %s; dotnet run\n' "$(echo "$app" | tr / '\\')"; done
+for app in $WIN_RUST_APPS; do printf '  cd %s; cargo run\n' "$(echo "$app" | tr / '\\')"; done

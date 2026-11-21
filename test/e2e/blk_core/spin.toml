@@ -1,0 +1,13 @@
+[package]
+name = "blk"
+version = "0.1.0"
+
+[dependencies]
+spinbind = { path = "../../.." }
+
+[spinbind]
+entries = ["Blk.each_n", "Blk.map_sum", "Blk.pick", "Blk.render", "Blk.scale", "Blk.plain"]
+classes = ["Item", "Bag"]
+out = "bindings"
+targets = []
+platforms = ["linux"]

@@ -1,0 +1,10 @@
+each_n: ret=4 sum=6 calls=4
+map_sum: 14
+pick: 2 items, first bb
+render: 0:0.0|1:0.5|2:1.0
+scale: 5.0
+raised ArgumentError: stopped by the host
+after error: calls=2
+each_item: ret=3 names=0:0.0,1:0.0,2:0.0, hits=3 inner=9
+count_if: 3
+plain: 42

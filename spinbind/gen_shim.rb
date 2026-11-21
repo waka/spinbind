@@ -377,12 +377,21 @@ static int32_t spb__run(void (*body)(void *), void *ctx, spb_error *err) {
    その worker が safepoint に来るか world の外に出るのを待つ。そこで shim 専用の
    スレッドを 1 本立てて init もすべての呼び出しもそこで実行し、ホストのスレッドは
    依頼を置いて完了を待つだけにする。ディスパッチスレッドは依頼を待つ間 world の外に出る */
+/* ブロックのホストの関数の実行の依頼。ディスパッチスレッドから、呼び出したホストのスレッドに渡して実行してもらう
+   （ブロックは呼び出したスレッドで動く。Rust のクロージャに Send が要らず、C# の UI スレッドなどの前提も崩れない） */
+typedef struct {
+  void (*run)(void *);
+  void *arg;
+  void *done;                    /* atomic: 終わったら非 NULL */
+} spb__hostcb;
+
 typedef struct {
   void (*body)(void *);
   void *ctx;
   spb_error *err;
   int32_t rc;
   void *done;                    /* atomic: 終わったら非 NULL（spb__pending と同じく spb__spin_wait で待てる） */
+  spb__hostcb *cb;               /* atomic: ホストのスレッドに実行してほしいブロック（無ければ NULL） */
 } spb__req;
 
 /* 依頼の受け渡しは 1 件のスロット。待つ側はまず短くスピンし、来なければ条件変数で眠る。
@@ -422,29 +431,55 @@ static int64_t spb__now_ns(void) {
   return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
-/* *p が 0 でなくなるまで、最大 SPB__SPIN_NS だけスピンする。時計は 32 回に 1 回だけ読む */
-static int spb__spin_wait(void *const *p) {
+/* 相手が眠っていれば起こす */
+static void spb__wake(int *sleeping, pthread_cond_t *cv) {
+  if (__atomic_load_n(sleeping, __ATOMIC_SEQ_CST)) {
+    pthread_mutex_lock(&spb__qlock);
+    pthread_cond_broadcast(cv);
+    pthread_mutex_unlock(&spb__qlock);
+  }
+}
+
+/* *a か *b（b は NULL 可）が非 NULL になるまで待つ。まず最大 SPB__SPIN_NS だけスピンし、来なければ cv で眠る。
+   眠る前に *sleeping を立てる。起こす側は値を書いてから *sleeping を見るので、どちらも seq_cst にして取りこぼさない */
+static void spb__wait2(void *const *a, void *const *b, int *sleeping, pthread_cond_t *cv) {
   int64_t until = 0;
   for (int i = 0;; i++) {
-    if (__atomic_load_n(p, __ATOMIC_ACQUIRE)) return 1;
+    if (__atomic_load_n(a, __ATOMIC_ACQUIRE) || (b && __atomic_load_n(b, __ATOMIC_ACQUIRE))) return;
     spb__pause();
     if ((i & 31) == 31) {
       int64_t t = spb__now_ns();
       if (!until) until = t + SPB__SPIN_NS;
-      else if (t >= until) return 0;
+      else if (t >= until) break;
     }
   }
+  pthread_mutex_lock(&spb__qlock);
+  __atomic_store_n(sleeping, 1, __ATOMIC_SEQ_CST);
+  while (!__atomic_load_n(a, __ATOMIC_SEQ_CST) && !(b && __atomic_load_n(b, __ATOMIC_SEQ_CST)))
+    pthread_cond_wait(cv, &spb__qlock);
+  __atomic_store_n(sleeping, 0, __ATOMIC_RELAXED);
+  pthread_mutex_unlock(&spb__qlock);
 }
 
-static spb__req *spb__take(void) {
-  spb__req *r;
-  if (spb__spin_wait((void *const *)&spb__pending)) return __atomic_load_n(&spb__pending, __ATOMIC_ACQUIRE);
-  pthread_mutex_lock(&spb__qlock);
-  __atomic_store_n(&spb__disp_sleeping, 1, __ATOMIC_SEQ_CST);
-  while (!(r = __atomic_load_n(&spb__pending, __ATOMIC_SEQ_CST))) pthread_cond_wait(&spb__qcv, &spb__qlock);
-  __atomic_store_n(&spb__disp_sleeping, 0, __ATOMIC_RELAXED);
-  pthread_mutex_unlock(&spb__qlock);
-  return r;
+/* ディスパッチスレッドが待つ: 新しい依頼（spb__pending）か、*also が非 NULL になるまで（also は NULL 可） */
+static void spb__disp_wait(void *const *also) {
+  spb__wait2((void *const *)&spb__pending, also, &spb__disp_sleeping, &spb__qcv);
+}
+
+/* ディスパッチスレッドが今実行している依頼（ブロックの依頼の宛先）。ディスパッチスレッドだけが触る */
+static spb__req *spb__cur;
+
+/* 置かれた依頼を 1 件実行して完了を知らせる（world の中で呼ぶ）。入れ子の依頼のために spb__cur を戻す */
+static void spb__serve(void) {
+  spb__req *r = __atomic_load_n(&spb__pending, __ATOMIC_ACQUIRE);
+  __atomic_store_n(&spb__pending, NULL, __ATOMIC_RELAXED);
+  spb__req *outer = spb__cur;
+  spb__cur = r;
+  r->rc = spb__run(r->body, r->ctx, r->err);
+  spb__cur = outer;
+  /* done を立てた後の r はホストのスタックから消えうるので触らない */
+  __atomic_store_n(&r->done, (void *)r, __ATOMIC_SEQ_CST);
+  spb__wake(&spb__host_sleeping, &spb__dcv);
 }
 
 static void *spb__dispatch_main(void *arg) {
@@ -452,19 +487,47 @@ static void *spb__dispatch_main(void *arg) {
   for (;;) {
     /* 依頼を待つ間は world の外にいる（GC はこのスレッドを待たない） */
     sp_native_enter();
-    spb__req *r = spb__take();
+    spb__disp_wait(NULL);
     sp_native_leave();
-    r->rc = spb__run(r->body, r->ctx, r->err);
-    __atomic_store_n(&spb__pending, NULL, __ATOMIC_RELAXED);
-    /* done を立てた後の r はホストのスタックから消えうるので触らない */
-    __atomic_store_n(&r->done, (void *)r, __ATOMIC_SEQ_CST);
-    if (__atomic_load_n(&spb__host_sleeping, __ATOMIC_SEQ_CST)) {
-      pthread_mutex_lock(&spb__qlock);
-      pthread_cond_broadcast(&spb__dcv);
-      pthread_mutex_unlock(&spb__qlock);
-    }
+    spb__serve();
   }
   return NULL;
+}
+
+/* ブロックのホストの関数を、今の依頼を出したホストのスレッドで実行してもらう（ディスパッチスレッドで、
+   world の中から呼ぶ）。終わるのを待つ間は world の外に出て、ホストのスレッドがブロックの中から出した
+   依頼（再入）が来たら、world に戻って実行する */
+static void spb__host_run(void (*run)(void *), void *arg) {
+  spb__req *r = spb__cur;
+  spb__hostcb cb = { run, arg, NULL };
+  sp_native_enter();
+  __atomic_store_n(&r->cb, &cb, __ATOMIC_SEQ_CST);
+  spb__wake(&spb__host_sleeping, &spb__dcv);
+  for (;;) {
+    spb__disp_wait((void *const *)&cb.done);
+    if (__atomic_load_n(&cb.done, __ATOMIC_ACQUIRE)) break;
+    sp_native_leave();
+    spb__serve();
+    sp_native_enter();
+  }
+  sp_native_leave();
+}
+
+/* ホストのスレッドが待つ: 依頼 r が終わるまで。その間にブロックの依頼が来たら、このスレッドで実行する */
+static void spb__host_wait(spb__req *r) {
+  for (;;) {
+    spb__wait2((void *const *)&r->done, (void *const *)&r->cb, &spb__host_sleeping, &spb__dcv);
+    spb__hostcb *cb = __atomic_load_n(&r->cb, __ATOMIC_ACQUIRE);
+    if (cb) {
+      __atomic_store_n(&r->cb, NULL, __ATOMIC_RELAXED);
+      cb->run(cb->arg);
+      /* done を立てた後の cb はディスパッチスレッドのスタックから消えうるので触らない */
+      __atomic_store_n(&cb->done, (void *)cb, __ATOMIC_SEQ_CST);
+      spb__wake(&spb__disp_sleeping, &spb__qcv);
+      continue;
+    }
+    if (__atomic_load_n(&r->done, __ATOMIC_ACQUIRE)) return;
+  }
 }
 
 #ifndef _WIN32
@@ -493,6 +556,9 @@ static void spb__start(void) {
   pthread_attr_destroy(&a);
 }
 
+/* このホストのスレッドが呼び出しの中にいる深さ（ブロックの中からの再入を見分ける） */
+static __thread int spb__host_depth;
+
 /* 依頼をディスパッチスレッドに渡して終わるのを待つ。ホストの呼び出しは spb__lock で 1 本ずつにする */
 static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
   if (err) memset(err, 0, sizeof *err);
@@ -506,26 +572,21 @@ static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
     return 1;
   }
   if (pthread_equal(pthread_self(), spb__thread)) {
-    /* 呼び出しの中（ブロックの中のホストの関数）からの再入。ディスパッチスレッドが world の中で
+    /* ディスパッチスレッドの上からの呼び出し（コアの中から shim を通って呼ばれた場合）。world の中で
        呼び出しを実行している最中なので、待たずにその場で実行する（待つと自分を待ってデッドロックする） */
     return spb__run(body, ctx, err);
   }
-  spb__req r = { body, ctx, err, 0, NULL };
-  pthread_mutex_lock(&spb__lock);
+  spb__req r = { body, ctx, err, 0, NULL, NULL };
+  /* ブロックの中からの再入なら、外側の呼び出しがロックを持っているので取らない（取り直すとデッドロックする）。
+     ディスパッチスレッドはブロックの終わりを待ちながら、この依頼を受け付ける */
+  int outer = spb__host_depth == 0;
+  if (outer) pthread_mutex_lock(&spb__lock);
+  spb__host_depth++;
   __atomic_store_n(&spb__pending, &r, __ATOMIC_SEQ_CST);
-  if (__atomic_load_n(&spb__disp_sleeping, __ATOMIC_SEQ_CST)) {
-    pthread_mutex_lock(&spb__qlock);
-    pthread_cond_signal(&spb__qcv);
-    pthread_mutex_unlock(&spb__qlock);
-  }
-  if (!spb__spin_wait((void *const *)&r.done)) {
-    pthread_mutex_lock(&spb__qlock);
-    __atomic_store_n(&spb__host_sleeping, 1, __ATOMIC_SEQ_CST);
-    while (!__atomic_load_n(&r.done, __ATOMIC_SEQ_CST)) pthread_cond_wait(&spb__dcv, &spb__qlock);
-    __atomic_store_n(&spb__host_sleeping, 0, __ATOMIC_RELAXED);
-    pthread_mutex_unlock(&spb__qlock);
-  }
-  pthread_mutex_unlock(&spb__lock);
+  spb__wake(&spb__disp_sleeping, &spb__qcv);
+  spb__host_wait(&r);
+  spb__host_depth--;
+  if (outer) pthread_mutex_unlock(&spb__lock);
   return r.rc;
 }
 #else
@@ -544,6 +605,9 @@ static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
   pthread_mutex_unlock(&spb__lock);
   return rc;
 }
+
+/* ブロックのホストの関数は、呼び出したこのスレッドでそのまま実行する */
+static void spb__host_run(void (*run)(void *), void *arg) { run(arg); }
 #endif
 
 static void *spb__alloc(size_t n) {
@@ -936,58 +1000,86 @@ C
       ps
     end
 
-    # ブロックの中から FFI で呼ばれる関数。ホストの関数を呼び、例外なら Ruby の例外にする。
+    # ブロックの中から FFI で呼ばれる関数。ホストの関数の呼び出しを、引数をまとめた構造体と実行する関数の組にして
+    # spb__host_run に渡す（スレッドを使うコアでは、呼び出したホストのスレッドで実行される）。例外なら Ruby の例外にする。
     # 引数の型はファサードの ffi_func の宣言（整数とポインタは size_t）と合わせる
     def self.trampoline(lib, e)
+      id = facade_name(e)
+      bt = block_type(lib, e)
       cps = ["size_t spb_fp", "size_t spb_ctx"]
-      hargs = ["(void *)(uintptr_t)spb_ctx"]
+      fields = ["  #{bt} f;", "  void *ctx;"]
+      hargs = ["c->ctx"]
+      fill = ""
       pre = ""
       post = ""
       e.block.params.each_with_index do |t, i|
         case t.kind
         when "int"
           cps.push("size_t a#{i}")
-          hargs.push("(int64_t)a#{i}")
+          fields.push("  int64_t a#{i};")
+          fill += "  c.a#{i} = (int64_t)a#{i};\n"
+          hargs.push("c->a#{i}")
         when "float"
           cps.push("double a#{i}")
-          hargs.push("a#{i}")
+          fields.push("  double a#{i};")
+          fill += "  c.a#{i} = a#{i};\n"
+          hargs.push("c->a#{i}")
         when "bool"
           cps.push("int a#{i}")
-          hargs.push("(uint8_t)(a#{i} != 0)")
+          fields.push("  uint8_t a#{i};")
+          fill += "  c.a#{i} = (uint8_t)(a#{i} != 0);\n"
+          hargs.push("c->a#{i}")
         when "str"
           cps.push("const char *a#{i}", "size_t a#{i}_len")
-          hargs.push("(const uint8_t *)a#{i}", "a#{i}_len")
+          fields.push("  const uint8_t *a#{i};", "  size_t a#{i}_len;")
+          fill += "  c.a#{i} = (const uint8_t *)a#{i};\n  c.a#{i}_len = a#{i}_len;\n"
+          hargs.push("c->a#{i}", "c->a#{i}_len")
         else
           # オブジェクトはファサードのスロットから取り出す（FFI は Ruby のオブジェクトを渡せない）。
           # 呼び出しの間だけハンドル表に入れて渡す（ホストには借りたハンドルとして見える）
-          hargs.push("a#{i}")
-          pre += "  void *a#{i} = (void *)sp_SpinbindSlot_s_take_#{facade_name(e)}_#{i}();\n"
-          pre += "  if (a#{i}) spb__hretain(a#{i});\n"
-          post += "  if (a#{i}) spb__hrelease(a#{i});\n"
+          fields.push("  void *a#{i};")
+          pre += "  c.a#{i} = (void *)sp_SpinbindSlot_s_take_#{id}_#{i}();\n"
+          pre += "  if (c.a#{i}) spb__hretain(c.a#{i});\n"
+          post += "  if (c.a#{i}) spb__hrelease(c.a#{i});\n"
+          hargs.push("c->a#{i}")
         end
       end
       rk = e.block.ret.kind
       cret = { "void" => "void", "int" => "size_t", "float" => "double", "bool" => "int", "str" => "const char *" }[rk]
-      odecl = { "void" => "", "int" => "  int64_t out = 0;\n", "float" => "  double out = 0;\n", "bool" => "  uint8_t out = 0;\n",
-                "str" => "  spb_bytes out = { NULL, 0 };\n" }[rk]
-      hargs.push("&out") unless rk == "void"
-      hargs.push("&e")
+      ofield = { "int" => "int64_t", "float" => "double", "bool" => "uint8_t", "str" => "spb_bytes" }[rk]
+      unless ofield.nil?
+        fields.push("  #{ofield} out;")
+        hargs.push("&c->out")
+      end
+      fields.push("  spb_error e;", "  int32_t rc;")
+      hargs.push("&c->e")
       conv = case rk
              when "void" then ""
-             when "int" then "  return (size_t)out;\n"
-             when "float" then "  return out;\n"
-             when "bool" then "  return out ? 1 : 0;\n"
-             else "  return spb__host_str(&out);\n"
+             when "int" then "  return (size_t)c.out;\n"
+             when "float" then "  return c.out;\n"
+             when "bool" then "  return c.out ? 1 : 0;\n"
+             else "  return spb__host_str(&c.out);\n"
              end
       <<C
 
+/* #{e.ruby_name} のブロック: ホストの関数の呼び出し */
+typedef struct {
+#{fields.join("\n")}
+} spb__blkcall_#{id};
+
+static void spb__blkrun_#{id}(void *p) {
+  spb__blkcall_#{id} *c = (spb__blkcall_#{id} *)p;
+  c->rc = c->f(#{hargs.join(", ")});
+}
+
 /* #{e.ruby_name} のブロックの中から FFI で呼ばれる */
-#{cret} spb__blk_#{lib}_#{facade_name(e)}(#{cps.join(", ")}) {
-  #{block_type(lib, e)} f = (#{block_type(lib, e)})(uintptr_t)spb_fp;
-  spb_error e;
-  memset(&e, 0, sizeof e);
-#{odecl}#{pre}  int32_t rc = f(#{hargs.join(", ")});
-#{post}  if (rc) spb__raise_host(&e);
+#{cret} spb__blk_#{lib}_#{id}(#{cps.join(", ")}) {
+  spb__blkcall_#{id} c;
+  memset(&c, 0, sizeof c);
+  c.f = (#{bt})(uintptr_t)spb_fp;
+  c.ctx = (void *)(uintptr_t)spb_ctx;
+#{fill}#{pre}  spb__host_run(spb__blkrun_#{id}, &c);
+#{post}  if (c.rc) spb__raise_host(&c.e);
 #{conv}}
 C
     end

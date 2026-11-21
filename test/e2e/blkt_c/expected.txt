@@ -1,0 +1,3 @@
+each_n: 303, inner 9, block ran on the calling thread: yes
+hosts: ok
+churn progressed during the block: yes, gc ran: yes

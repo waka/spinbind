@@ -86,4 +86,12 @@ module Kinds
   # 生成コードのローカル変数（out / err / rc）と同じ名前の引数が、隠されずに届く
   #: (Integer, String, Array[String]) -> Integer
   def self.shadow(out, err, rc) = out * 100 + err.length * 10 + rc.length
+
+  # UTF-8 として不正なキーを持つ Hash（ホスト側でキーの変換に失敗する。値の領域も解放されること）
+  #: () -> Hash[String, String]
+  def self.bad_key
+    h = {}
+    h["\xff".b] = "v"
+    h
+  end
 end

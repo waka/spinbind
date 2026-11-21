@@ -540,7 +540,12 @@ CS
         args.push("&spbOutKeys", "&spbOutVals")
         kf = r.kind.start_with?("str_") ? "TakeStrings" : "TakeLongs"
         vf = r.kind.end_with?("_str_hash") ? "TakeStrings" : "TakeLongs"
-        ret.push("var spbKeys = Interop.#{kf}(spbOutKeys);", "var spbVals = Interop.#{vf}(spbOutVals);",
+        kt = r.kind.start_with?("str_") ? "string[]" : "long[]"
+        # キーの変換（UTF-8 の検査）で例外になっても、値の領域を解放してから投げる
+        ret.push("#{kt} spbKeys;",
+                 "try { spbKeys = Interop.#{kf}(spbOutKeys); }",
+                 "catch { Native.spb_#{lib}_free(spbOutVals.Ptr); throw; }",
+                 "var spbVals = Interop.#{vf}(spbOutVals);",
                  "return Interop.ToDict(spbKeys, spbVals);")
       end
       if r.nullable && !r.obj?

@@ -11,6 +11,7 @@ entries = [
   "Kinds.hsum", "Kinds.swap", "Kinds.squares", "Kinds.tag", "Kinds.hsum_opt", "Kinds.count_strs",
   "Kinds.or_zero", "Kinds.bump", "Kinds.bumped", "Kinds.split_opt", "Kinds.counts_opt",
   "Kinds.binary", "Kinds.nil_elem", "Kinds.shadow",
+  "Kinds.bad_key",
 ]
 out = "bindings"
 targets = ["rust", "csharp"]

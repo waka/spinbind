@@ -41,6 +41,15 @@ catch (SpinelException e)
 {
     Console.WriteLine($"binary: {e.ClassName}");
 }
+try
+{
+    Kinds.BadKey();
+    Console.WriteLine("bad_key: unexpected ok");
+}
+catch (SpinelException e)
+{
+    Console.WriteLine($"bad_key: {e.ClassName}");
+}
 Console.WriteLine($"shadow: {Kinds.Shadow(7, "ab", new[] { "x", "y", "z" })}");
 Console.WriteLine($"nil_elem: {Show(Kinds.NilElem())}");
 try

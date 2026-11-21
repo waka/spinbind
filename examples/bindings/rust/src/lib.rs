@@ -468,7 +468,7 @@ pub mod hoge {
         unsafe {
             let spb_rc = ffi::spb_hoge_core_hoge_word_count(text.as_ptr(), text.len(), &mut spb_out_k, &mut spb_out_v, &mut spb_err);
             crate::check(spb_rc, &mut spb_err)?;
-            Ok({ let ks = crate::take_strings(spb_out_k)?; let vs = crate::take_i64s(spb_out_v); ks.into_iter().zip(vs).collect::<HashMap<String, i64>>() })
+            Ok({ let ks = crate::take_strings(spb_out_k); let vs = Ok::<_, crate::Error>(crate::take_i64s(spb_out_v)); ks?.into_iter().zip(vs?).collect::<HashMap<String, i64>>() })
         }
     }
 

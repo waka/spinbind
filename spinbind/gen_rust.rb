@@ -632,9 +632,11 @@ RS
         base = "HashMap<#{kstr ? "String" : "i64"}, #{vstr ? "String" : "i64"}>"
         decl = "    let mut spb_out_k = ffi::SpbList::empty();\n    let mut spb_out_v = ffi::SpbList::empty();\n"
         args.push("&mut spb_out_k", "&mut spb_out_v")
-        ks = kstr ? "crate::take_strings(spb_out_k)?" : "crate::take_i64s(spb_out_k)"
-        vs = vstr ? "crate::take_strings(spb_out_v)?" : "crate::take_i64s(spb_out_v)"
-        conv = "{ let ks = #{ks}; let vs = #{vs}; ks.into_iter().zip(vs).collect::<#{base}>() }"
+        # キーと値の両方を受け取って（解放して）から、UTF-8 の検査の結果を見る（片方で早期 return して
+        # もう片方を解放し忘れないように）
+        ks = kstr ? "crate::take_strings(spb_out_k)" : "Ok::<_, crate::Error>(crate::take_i64s(spb_out_k))"
+        vs = vstr ? "crate::take_strings(spb_out_v)" : "Ok::<_, crate::Error>(crate::take_i64s(spb_out_v))"
+        conv = "{ let ks = #{ks}; let vs = #{vs}; ks?.into_iter().zip(vs?).collect::<#{base}>() }"
       end
       if r.nullable
         decl += "    let mut spb_out_nil: u8 = 0;\n"

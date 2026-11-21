@@ -488,13 +488,27 @@ static void spb__out_str(sp_String *s, spb_bytes *o) {
   o->len = n;
 }
 
+/* 要素に nil があれば raise する。Hash の戻り値ではキーと値の両方を先に確かめてから確保するので、
+   片方を確保した後にもう片方で raise して確保した領域が漏れることがない */
+static void spb__check_int_array(sp_IntArray *a) {
+  size_t n = (size_t)sp_IntArray_length(a);
+  for (size_t i = 0; i < n; i++) {
+    if (sp_IntArray_elem_nil(a, (sp_int)i)) sp_raise_cls("TypeError", "spinbind: nil element in Array[Integer]");
+  }
+}
+
+static void spb__check_str_array(sp_StrArray *a) {
+  size_t n = (size_t)sp_StrArray_length(a);
+  for (size_t i = 0; i < n; i++) {
+    if (!sp_StrArray_get_e(a, (sp_int)i)) sp_raise_cls("TypeError", "spinbind: nil element in Array[String]");
+  }
+}
+
 static void spb__out_int_array(sp_IntArray *a, spb_list *o) {
+  spb__check_int_array(a);
   size_t n = (size_t)sp_IntArray_length(a);
   int64_t *p = (int64_t *)spb__alloc(n * sizeof(int64_t));
-  for (size_t i = 0; i < n; i++) {
-    if (sp_IntArray_elem_nil(a, (sp_int)i)) { free(p); sp_raise_cls("TypeError", "spinbind: nil element in Array[Integer]"); }
-    p[i] = sp_IntArray_get(a, (sp_int)i);
-  }
+  for (size_t i = 0; i < n; i++) p[i] = sp_IntArray_get(a, (sp_int)i);
   o->ptr = p;
   o->len = n;
 }
@@ -512,13 +526,10 @@ static void spb__out_float_array(sp_FloatArray *a, spb_list *o) {
 
 /* spb_bytes の表と文字列の中身を 1 つの領域にまとめる */
 static void spb__out_str_array(sp_StrArray *a, spb_list *o) {
+  spb__check_str_array(a);
   size_t n = (size_t)sp_StrArray_length(a);
   size_t total = n * sizeof(spb_bytes);
-  for (size_t i = 0; i < n; i++) {
-    sp_String *e = sp_StrArray_get_e(a, (sp_int)i);
-    if (!e) sp_raise_cls("TypeError", "spinbind: nil element in Array[String]");
-    total += (size_t)sp_String_length(e) + 1;
-  }
+  for (size_t i = 0; i < n; i++) total += (size_t)sp_String_length(sp_StrArray_get_e(a, (sp_int)i)) + 1;
   spb_bytes *tab = (spb_bytes *)spb__alloc(total);
   uint8_t *buf = (uint8_t *)(tab + n);
   for (size_t i = 0; i < n; i++) {
@@ -688,8 +699,11 @@ C
       vfn = kind.end_with?("_int_hash") ? "spb__out_int_array" : "spb__out_str_array"
       kty = kind.start_with?("str_") ? "sp_StrArray" : "sp_IntArray"
       vty = kind.end_with?("_int_hash") ? "sp_IntArray" : "sp_StrArray"
+      kchk = kind.start_with?("str_") ? "spb__check_str_array" : "spb__check_int_array"
+      vchk = kind.end_with?("_int_hash") ? "spb__check_int_array" : "spb__check_str_array"
+      # キーと値の nil を先に両方確かめてから確保する（片方だけ確保した後に raise して漏れないように）
       "{ #{kty} *ks = #{prefix}_keys(r); SP_GC_ROOT(ks); #{vty} *vs = #{prefix}_values(r); SP_GC_ROOT(vs); " \
-        "#{kfn}(ks, c->spb_out_keys); #{vfn}(vs, c->spb_out_vals); }"
+        "#{kchk}(ks); #{vchk}(vs); #{kfn}(ks, c->spb_out_keys); #{vfn}(vs, c->spb_out_vals); }"
     end
   end
 end

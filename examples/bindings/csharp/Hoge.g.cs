@@ -113,7 +113,9 @@ namespace HogeCore
             SpbError spbErr = default;
             int spbRc = Native.spb_hoge_core_hoge_word_count(p_text, n_text, &spbOutKeys, &spbOutVals, &spbErr);
             Interop.Check(spbRc, &spbErr);
-            var spbKeys = Interop.TakeStrings(spbOutKeys);
+            string[] spbKeys;
+            try { spbKeys = Interop.TakeStrings(spbOutKeys); }
+            catch { Native.spb_hoge_core_free(spbOutVals.Ptr); throw; }
             var spbVals = Interop.TakeLongs(spbOutVals);
             return Interop.ToDict(spbKeys, spbVals);
         }

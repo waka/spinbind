@@ -17,4 +17,5 @@ split_opt: Some(["a", "b"]) None
 counts_opt: Some({"n": 3}) None
 binary: EncodingError
 nil_elem: [1, 2]
+bad_key: EncodingError
 shadow: 723

@@ -134,26 +134,36 @@ H
         cache = File.join(ENV["HOME"].to_s, ".cache") if cache == ""
         # 末尾の bsj はランタイムを組み込み setjmp でビルドしたことを表す（ビルド方法を変えたらキーも変える）
         dir = File.join(cache, "spinbind", "spinel-windows", tree[0, 16] + "-" + File.basename(@cc) + "-bsj")
-        # mt 版の無い古いキャッシュは作り直す
-        return dir if runtimes_ready?(dir)
+        # 完了の印（.complete）の無いもの（ビルドの途中で止まったもの、mt 版の無い古いもの）は作り直す
+        return dir if cache_ready?(dir)
 
-        puts "spinbind: Windows 用の Spinel ランタイムをビルドします（初回のみ）: #{dir}"
-        tmp = dir + ".tmp"
+        Util.mkdir_p(File.dirname(dir))
+        puts "spinbind: Windows 用の Spinel ランタイムを用意します（初回のみ。ほかのプロセスがビルド中なら終わるのを待ちます）: #{dir}"
+        # 同時に走る spinbind（別のコアや CI）と壊し合わないよう、ビルドは flock で 1 つずつにし、
+        # 作業用のディレクトリはプロセスごとに分ける。印は最後に置き、置き終えたものだけを使う
+        tmp = dir + ".tmp." + Process.pid.to_s
         log = File.join(@scratch, "spinel-windows-build.log")
         header = File.join(@scratch, SETJMP_HEADER)
         File.write(header, SETJMP_OVERRIDE)
-        cmds = [
+        script = File.join(@scratch, "spinel-windows-build.sh")
+        File.write(script, [
+          "set -e",
+          # ロックを待っている間に、ほかのプロセスが作り終えていればそれを使う
+          "[ -f " + Util.shq(File.join(dir, ".complete")) + " ] && exit 0",
           "rm -rf " + Util.shq(tmp) + " && mkdir -p " + Util.shq(tmp),
-          "git -C " + Util.shq(src) + " archive " + Util.shq(commit) + " | tar -x -C " + Util.shq(tmp),
+          "git -C " + Util.shq(src) + " archive " + Util.shq(commit) + " > " + Util.shq(tmp + ".tar"),
+          "tar -x -C " + Util.shq(tmp) + " -f " + Util.shq(tmp + ".tar") + " && rm -f " + Util.shq(tmp + ".tar"),
           "cp " + Util.shq(header) + " " + Util.shq(File.join(tmp, "lib", SETJMP_HEADER)),
-          "make -C " + Util.shq(tmp) + " -j4 CC=" + Util.shq(@cc + " -include " + File.join(tmp, "lib", SETJMP_HEADER)) +
+          "make -C " + Util.shq(tmp) + " -j4 CC=" + Util.shq(@cc + " -include " + Util.shq(File.join(tmp, "lib", SETJMP_HEADER))) +
             " " + RUNTIMES.map { |r| "lib/" + r }.join(" ") + " > " + Util.shq(log) + " 2>&1",
           # 使うのはランタイムのアーカイブとヘッダ（lib/）だけなので、それ以外は消して容量を抑える
           "find " + Util.shq(tmp) + " -mindepth 1 -maxdepth 1 ! -name lib -exec rm -rf {} +",
-          "rm -rf " + Util.shq(dir) + " && mv " + Util.shq(tmp) + " " + Util.shq(dir)
-        ]
-        cmds.each do |c|
-          next if Util.run(c, true)
+          "touch " + Util.shq(File.join(tmp, ".complete")),
+          "rm -rf " + Util.shq(dir) + " && mv " + Util.shq(tmp) + " " + Util.shq(dir),
+        ].join("\n") + "\n")
+        lock = File.join(File.dirname(dir), ".lock")
+        unless Util.run("flock " + Util.shq(lock) + " sh " + Util.shq(script), true)
+          Util.run("rm -rf " + Util.shq(tmp) + " " + Util.shq(tmp + ".tar"), true)
           raise Error, "Windows 用ランタイムのビルドに失敗しました（ログ: #{log}）"
         end
         prune_cache(dir)
@@ -164,10 +174,16 @@ H
       # ものは新しい順に CACHE_KEEP 個だけ残す。ブランチを行き来しても作り直さずに済むよう、少し余分に残す
       CACHE_KEEP = 3
 
+      # 名前は "<ツリーの先頭 16 文字>-<コンパイラ>-bsj"。キーの後ろが完全に一致するものだけを対象にする
+      # （末尾の一致だと、コンパイラ名が別のものの末尾と重なるときに消しすぎる）。この名前のディレクトリは
+      # どれもビルドを終えてから mv したもの（作業中は .tmp.<pid>）なので、印の無い古い版のキャッシュも消してよい
       def prune_cache(dir)
         parent = File.dirname(dir)
-        suffix = File.basename(dir)[16, File.basename(dir).length - 16]
-        olds = Dir.children(parent).select { |c| c != File.basename(dir) && c.end_with?(suffix) && File.directory?(File.join(parent, c)) }
+        name = File.basename(dir)
+        suffix = name[16, name.length - 16]
+        olds = Dir.children(parent).select do |c|
+          c != name && c.length == name.length && c[16, c.length - 16] == suffix && File.directory?(File.join(parent, c))
+        end
         olds = olds.sort_by { |c| -File.mtime(File.join(parent, c)).to_i }
         olds.drop(CACHE_KEEP - 1).each do |c|
           Util.run("rm -rf " + Util.shq(File.join(parent, c)), true)
@@ -176,6 +192,11 @@ H
 
       def runtimes_ready?(dir)
         RUNTIMES.all? { |r| File.exist?(File.join(dir, "lib", r)) }
+      end
+
+      # キャッシュはビルドを最後まで終えた印（.complete）があるものだけを使う
+      def cache_ready?(dir)
+        File.exist?(File.join(dir, ".complete")) && runtimes_ready?(dir)
       end
     end
   end

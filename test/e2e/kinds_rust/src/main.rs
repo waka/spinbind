@@ -53,5 +53,9 @@ fn main() {
         Err(e) => println!("binary: {}", e.class),
     }
     println!("nil_elem: {:?}", k::nil_elem().unwrap());
+    match k::bad_key() {
+        Ok(h) => println!("bad_key: unexpected ok {:?}", h),
+        Err(e) => println!("bad_key: {}", e.class),
+    }
     println!("shadow: {}", k::shadow(7, "ab", &["x", "y", "z"]).unwrap());
 }

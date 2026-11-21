@@ -66,7 +66,7 @@ echo "e2e: C objs ok"
 diff -u test/e2e/objs_rust/expected.txt "$TMP/out_objs_rust.txt"
 echo "e2e: Rust objs ok"
 
-# スレッドを使うコア: test/e2e/thr_core を C（静的 / 共有ライブラリ / dlopen / Windows DLL）と Rust で確認する（C# は下）。
+# スレッドを使うコア: test/e2e/thr_core を C（静的 / 共有ライブラリ / dlopen / Windows DLL / LoadLibrary）と Rust で確認する（C# は下）。
 # 複数のホストスレッドからの呼び出し、裏の Thread が GC を起こしている間の呼び出し、
 # 呼び出しから戻った後も動き続ける Thread（init で起こしたものを含む）
 (cd test/e2e/thr_core && spin run spinbind)
@@ -95,6 +95,11 @@ if [ -f "$TW/thr.dll" ] && [ -n "$MINGW" ] && [ -e /proc/sys/fs/binfmt_misc/WSLI
   (cd "$TMP/thr_win" && timeout 120 ./thr.exe) | tr -d '\r' > "$TMP/out_thr_win.txt"
   diff -u test/e2e/thr_c/expected.txt "$TMP/out_thr_win.txt"
   echo "e2e: C threads (Windows DLL) ok"
+  # C# と同じく実行時に LoadLibrary で読み込み、FreeLibrary しても外れないこと
+  "$MINGW" -O1 -Wall -I"$TN" test/e2e/thr_c/loadlib.c -static -o "$TMP/thr_win/loadlib.exe"
+  (cd "$TMP/thr_win" && timeout 120 ./loadlib.exe) | tr -d '\r' > "$TMP/out_thr_ll.txt"
+  diff -u test/e2e/thr_c/expected_loadlib.txt "$TMP/out_thr_ll.txt"
+  echo "e2e: C threads (Windows LoadLibrary) ok"
 else
   echo "e2e: C threads（Windows DLL）の確認をスキップ（DLL・mingw-w64・WSL 相互運用のいずれかが無い）"
 fi

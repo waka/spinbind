@@ -1,0 +1,4 @@
+loadlib add 42
+after FreeLibrary: loaded: yes
+after FreeLibrary: ticker advances: yes
+after FreeLibrary: add 3

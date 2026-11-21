@@ -375,7 +375,9 @@ static void spb__atfork_child(void) { __atomic_store_n(&spb__forked, 1, __ATOMIC
 static void spb__start(void) {
 #ifdef _WIN32
   /* DLL を FreeLibrary で外させない（Linux はリンク時の -z nodelete）。ディスパッチスレッドとコアの
-     Thread は止められないので、外すと解放されたコードの上で動き続けてしまう */
+     Thread は止められないので、外すと解放されたコードの上で動き続けてしまう。
+     UCRT の _beginthreadex もスレッドが動いている間はモジュールの参照を持つが、CRT の内部の
+     ふるまいに頼らないよう、ここで明示的に固定する */
   HMODULE self;
   GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                      (LPCWSTR)(void *)spb__start, &self);

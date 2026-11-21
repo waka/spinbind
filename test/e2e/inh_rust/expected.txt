@@ -15,5 +15,7 @@ chorus(mixed): Woof,Meow,Yip
 dogs: 2 / walk_all: d fetches,p fetches
 walk_all(dogs): rex fetches,x fetches
 cats: c1,c2
+Dog::create is Dog: true, Puppy::create is Puppy: true
+Cat::add: 5 / Dog::kind: canine / Puppy::kind: canine
 pet rex: Woof dog=true
 pet tama: Meow dog=false

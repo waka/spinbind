@@ -68,9 +68,11 @@ module Spinbind
       @rmeth = rmeth == "" ? meth : rmeth
     end
 
+    # role: "fn"（モジュール関数）、"ctor"（new）、"method"（インスタンスメソッド）、"cmethod"（クラスメソッド）
     def ruby_name
       return @cls + ".new" if @role == "ctor"
       return @cls + "#" + @rmeth if @role == "method"
+      return @cls + "." + @rmeth if @role == "cmethod"
       @mod + "." + @meth
     end
 

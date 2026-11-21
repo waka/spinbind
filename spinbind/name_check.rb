@@ -24,6 +24,7 @@ module Spinbind
     def self.label(e)
       return e.cls + ".new" if e.role == "ctor"
       return e.cls + "#" + e.rmeth if e.role == "method"
+      return e.cls + "." + e.rmeth if e.role == "cmethod"
       e.mod + "." + e.meth
     end
 
@@ -56,7 +57,8 @@ module Spinbind
       end
       model.classes.each do |c|
         errors.push("#{c}: Rust の型名 `#{c}` は生成物が使う名前です（別のクラス名にしてください）") if RUST_ROOT_TYPES.include?(c)
-        ms = model.members(c).select { |e| e.role == "method" }
+        # インスタンスメソッドとクラスメソッドは同じ impl に並ぶ
+        ms = model.members(c).select { |e| e.role == "method" || e.role == "cmethod" }
         ms.each do |e|
           n = GenRust.fn_name(e.rmeth)
           errors.push("#{label(e)}: Rust のメソッド名 `#{n}` は生成物が使う名前です") if RUST_CLASS_MEMBERS.include?(n)
@@ -81,7 +83,8 @@ module Spinbind
         dups(fns.map { |e| [GenCsharp.method_name(e.meth), label(e)] }, "C# の #{m}", errors)
       end
       model.classes.each do |c|
-        ms = model.members(c).select { |e| e.role == "method" }
+        # インスタンスメソッドとクラスメソッドは同じクラスに並ぶ
+        ms = model.members(c).select { |e| e.role == "method" || e.role == "cmethod" }
         ms.each do |e|
           n = GenCsharp.method_name(e.rmeth)
           errors.push("#{label(e)}: C# のメソッド名 `#{n}` は生成物が使う名前です") if CS_CLASS_MEMBERS.include?(n)

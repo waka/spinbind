@@ -30,8 +30,10 @@ module Spinbind
     end
 
     # shim が公開する関数名: spb_<lib>_<module>_<method>
-    #   クラスの new / インスタンスメソッドは spb_<lib>_<class>_<method>（new は _new）
+    #   クラスの new / インスタンスメソッドは spb_<lib>_<class>_<method>（new は _new）、
+    #   クラスメソッドは spb_<lib>_<class>_s_<method>（インスタンスメソッドと区別する）
     def self.shim_func(lib, entry)
+      return "spb_" + lib + "_" + snake(entry.cls) + "_s_" + meth_ident(entry.rmeth) if entry.role == "cmethod"
       return "spb_" + lib + "_" + snake(entry.cls) + "_" + meth_ident(entry.rmeth) if entry.role != "fn"
       "spb_" + lib + "_" + snake(entry.mod) + "_" + meth_ident(entry.meth)
     end

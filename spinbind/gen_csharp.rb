@@ -466,7 +466,10 @@ CS
       body = ""
       # 公開された祖先にある名前のメソッドは、継承して使う（Ruby 側で子の実装に振り分けられる）
       model.members(cls).each do |e|
-        body += method_cs(lib, e, config.csharp_namespace) unless e.role == "method" && model.inherited_member?(cls, e.rmeth)
+        next if e.role == "method" && model.inherited_member?(cls, e.rmeth)
+        # 祖先と同じ名前のクラスメソッドは new で隠す（子から呼ぶと Ruby 側も子から呼ぶので、継承では済まない）
+        hide = e.role == "cmethod" && model.ancestors(cls).any? { |a| model.members(a).any? { |x| x.role == "cmethod" && x.rmeth == e.rmeth } }
+        body += method_cs(lib, e, config.csharp_namespace, hide)
       end
       parent = model.parent(cls)
       sealed = model.subclasses?(cls) ? "" : "sealed "
@@ -535,7 +538,7 @@ CS
 
     # ns は C# の名前空間。戻り値を包むクラスは global:: から書く（Zoo.Dog のように、モジュールに
     # クラスと同じ名前のメソッドがあると、Dog.SpbWrap の Dog がメソッドとして解決されるため）
-    def self.method_cs(lib, e, ns)
+    def self.method_cs(lib, e, ns, hide = false)
       sig = []
       pre = []
       args = []
@@ -722,8 +725,8 @@ CS
         return doc + "        public #{e.cls}(#{sig.join(", ")}) : this(new SpbHandle(SpbNew(#{names.join(", ")}))) { }\n\n" \
                "        private static IntPtr SpbNew(#{sig.join(", ")})\n        {\n#{body}\n        }\n\n"
       end
-      mod = e.role == "method" ? "public" : "public static"
-      name = method_name(e.role == "method" ? e.rmeth : e.meth)
+      mod = e.role == "method" ? "public" : (hide ? "public static new" : "public static")
+      name = method_name(e.role == "fn" ? e.meth : e.rmeth)
       doc + "        #{mod} #{rtype} #{name}(#{sig.join(", ")})\n        {\n#{body}\n        }\n\n"
     end
   end

@@ -17,3 +17,4 @@ pick(k1) is the same object: true
 pick(zz): true
 hcount: -1 2
 caps: 8
+Item::free: gift 0

@@ -117,3 +117,7 @@ using (var picked = Shop.Pick(cat, "k1"))
 Console.WriteLine($"pick(zz): {Shop.Pick(new Dictionary<string, Item> { ["a"] = apple }, "zz") is null}");
 Console.WriteLine($"hcount: {Shop.Hcount(null)} {Shop.Hcount(new Dictionary<string, Item> { ["a"] = apple, ["b"] = pear })}");
 foreach (var v in cat.Values) v.Dispose();
+
+// クラスメソッド（静的メソッド）
+using var free = Item.Free("gift");
+Console.WriteLine($"Item.Free: {free.Name()} {free.Price()}");

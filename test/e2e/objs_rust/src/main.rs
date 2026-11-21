@@ -82,5 +82,7 @@ fn main() -> objs::Result<()> {
     println!("pick(zz): {:?}", shop::pick(vec![("a", &apple)], "zz")?.is_none());
     println!("hcount: {} {}", shop::hcount(None)?, shop::hcount(Some(&[("a", &apple), ("b", &pear)]))?);
     println!("caps: {}", shop::caps([("l", &list), ("o", &other)])?);
+    let free = Item::free("gift")?;
+    println!("Item::free: {} {}", free.name()?, free.price()?);
     Ok(())
 }

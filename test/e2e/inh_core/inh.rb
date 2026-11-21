@@ -11,6 +11,13 @@ class Animal
 
   #: () -> String
   def speak = "..."
+
+  # クラスメソッド（子クラスから呼ぶと、new は子クラスのインスタンスを作る）
+  #: (String) -> Animal
+  def self.create(name) = new(name)
+
+  #: (Integer, Integer) -> Integer
+  def self.add(a, b) = a + b
 end
 
 class Dog < Animal
@@ -19,6 +26,10 @@ class Dog < Animal
 
   #: () -> String
   def fetch = "#{@name} fetches"
+
+  # 子クラスだけのクラスメソッド
+  #: () -> String
+  def self.kind = "canine"
 end
 
 # 孫のクラス（name と initialize は Animal、fetch は Dog から継承する）

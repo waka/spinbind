@@ -44,6 +44,14 @@ Console.WriteLine($"cats: {string.Join(",", Zoo.Cats().Select(c => c.Name()))}")
 foreach (var a in zall) a.Dispose();
 foreach (var d in dogs) d.Dispose();
 
+// クラスメソッド（静的メソッド）。子クラスから呼ぶと子クラスのインスタンスができる
+using (var c1 = Dog.Create("made"))
+using (var c2 = Puppy.Create("pp"))
+{
+    Console.WriteLine($"create: {c1.GetType().Name} {c2.GetType().Name}");
+}
+Console.WriteLine($"Cat.Add: {Cat.Add(2, 3)} / Dog.Kind: {Dog.Kind()} / Puppy.Kind: {Puppy.Kind()}");
+
 // 親の型を値にする Hash
 Console.WriteLine($"voices: {Zoo.Voices(new Dictionary<string, Animal> { ["a"] = dog, ["b"] = cat })}");
 var pets = Zoo.Pets();

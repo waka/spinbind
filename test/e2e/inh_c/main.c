@@ -110,6 +110,21 @@ int main(void) {
   spb_inh_release(d2);
   spb_inh_release(pup);
 
+  /* クラスメソッド: 子クラスから呼ぶと、継承した create の new も子クラスのインスタンスを作る */
+  void *c1, *c2, *c3;
+  int64_t n;
+  spb_inh_animal_s_create((const uint8_t *)"a", 1, &c1, &err);
+  spb_inh_dog_s_create((const uint8_t *)"d", 1, &c2, &err);
+  spb_inh_puppy_s_create((const uint8_t *)"p", 1, &c3, &err);
+  printf("create: animal=%d dog=%d puppy=%d\n", spb_inh_class_of(c1) == spb_inh_class_Animal,
+         spb_inh_class_of(c2) == spb_inh_class_Dog, spb_inh_class_of(c3) == spb_inh_class_Puppy);
+  spb_inh_cat_s_add(2, 3, &n, &err);
+  printf("cat.add: %lld\n", (long long)n);
+  print_str("puppy.kind", spb_inh_puppy_s_kind(&s, &err), &s, &err);
+  spb_inh_release(c1);
+  spb_inh_release(c2);
+  spb_inh_release(c3);
+
   spb_inh_release(dog);
   spb_inh_release(cat);
   return 0;

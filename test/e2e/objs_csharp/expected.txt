@@ -18,3 +18,4 @@ catalog: 2 entries (k0,k1), hprice 300
 pick(k1) is the same object: True
 pick(zz): True
 hcount: -1 2
+Item.Free: gift 0

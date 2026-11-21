@@ -145,7 +145,12 @@ module Spinbind
       errors = []
       names.each do |name|
         fn = fns.find { |x| x.entry == name }
-        label = fn.nil? ? name : (fn.role == "ctor" ? fn.cls + ".new" : fn.cls + "#" + fn.rmeth)
+        label = name
+        unless fn.nil?
+          label = fn.cls + ".new" if fn.role == "ctor"
+          label = fn.cls + "#" + fn.rmeth if fn.role == "method"
+          label = fn.cls + "." + fn.rmeth if fn.role == "cmethod"
+        end
         dot = name.index(".")
         mod = name[0, dot]
         meth = name[dot + 1, name.length - dot - 1]

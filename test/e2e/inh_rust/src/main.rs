@@ -49,6 +49,10 @@ fn main() -> inh::Result<()> {
         Err(e) => println!("unexpected: {}", e),
     }
     println!("cats: {}", zoo::cats()?.iter().map(|c| c.name().unwrap()).collect::<Vec<_>>().join(","));
+    // クラスメソッド（関連関数）。継承したものも子クラスに生える
+    let created = Dog::create("made")?;
+    println!("Dog::create is Dog: {}, Puppy::create is Puppy: {}", created.is::<Dog>(), Puppy::create("pp")?.is::<Puppy>());
+    println!("Cat::add: {} / Dog::kind: {} / Puppy::kind: {}", Cat::add(2, 3)?, Dog::kind()?, Puppy::kind()?);
     let pets = zoo::pets()?;
     let mut keys: Vec<&String> = pets.keys().collect();
     keys.sort();

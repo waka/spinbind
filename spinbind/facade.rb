@@ -64,26 +64,28 @@ module Spinbind
       defs = instance_defs(config, tc, flags, scratch)
       config.classes.each do |cls|
         rows = tables[cls]
-        # ブロックを取るメソッドは、ブロックなし / ありの 2 行が載るので名前単位で飛ばす
-        with_block = rows.select { |r| r[4] }.map { |r| r[0] }.uniq
-        with_block.each { |name| warnings.push("#{cls}##{name}: ブロックを取るメソッドはまだ公開できないので飛ばします") }
+        # ブロックを取るメソッドは、ブロックなし / ありの 2 行が載るので名前単位で飛ばす。
+        # 名前はインスタンスメソッド（Cls#m）とクラスメソッド（Cls.m）で区別する（同じ名前を両方に持てる）
+        with_block = rows.select { |r| r[4] }.map { |r| (r[3] ? "." : "#") + r[0] }.uniq
+        with_block.each { |key| warnings.push("#{cls}#{key}: ブロックを取るメソッドはまだ公開できないので飛ばします") }
         seen = []
         rows.each do |r|
           name = r[0]
-          next if with_block.include?(name)
+          key = (r[3] ? "." : "#") + name
+          next if with_block.include?(key)
           # 演算子（==、+、[] など）とセッター（name=）は、ファサードの関数名にも呼び出しの形にもできない
           unless plain_method_name?(name)
-            unless seen.include?(name)
-              warnings.push("#{cls}##{name}: 演算子とセッターはまだ公開できないので飛ばします（公開するなら普通の名前のメソッドを用意してください）")
-              seen.push(name)
+            unless seen.include?(key)
+              warnings.push("#{cls}#{key}: 演算子とセッターはまだ公開できないので飛ばします（公開するなら普通の名前のメソッドを用意してください）")
+              seen.push(key)
             end
             next
           end
-          if seen.include?(name) && !r[3]
-            errors.push("#{cls}##{name}: 省略可能引数・可変長引数のあるメソッドは公開できません")
+          if seen.include?(key)
+            errors.push("#{cls}#{key}: 省略可能引数・可変長引数のあるメソッドは公開できません")
             next
           end
-          seen.push(name)
+          seen.push(key)
           begin
             body += member_source(config, cls, r, defs, hier, fns, errors, warnings)
           rescue Error => e
@@ -127,6 +129,35 @@ module Spinbind
       parents
     end
 
+    # クラスメソッド（def self.xxx）。ファサードの関数から Cls.xxx を呼ぶ（子クラスなら子から呼ぶので、
+    # 継承したクラスメソッドの中の new や self も子クラスになる）。注釈は定義したクラスから親をたどって探す
+    # （spinel は子クラス向けに別の実装を作ることがあり、表の定義元が def のあるクラスと違うことがある）
+    def self.cmethod_source(config, cls, r, defs, hier, fns, errors)
+      name = r[0]
+      d = nil
+      cur = r[2]
+      while d.nil? && !cur.nil? && cur >= 0
+        cname = hier["names"][cur]
+        break if cname.nil?
+        d = defs[cname + "." + name]
+        cur = hier["supers"][cur]
+      end
+      if d.nil?
+        errors.push("#{cls}.#{name}: クラスメソッドの定義が見つかりません（def self.#{name} で定義してください）")
+        return ""
+      end
+      sig = Rbs.annotation_at(d.file, d.line, config.root)
+      if sig.nil?
+        errors.push("#{cls}.#{name}: inline RBS 注釈がありません（spinel の推論では `#: #{d.signature}`。公開しないなら private_class_method にしてください）")
+        return ""
+      end
+      fn = FacadeFn.new(cls, name, "cmethod", Names.snake(cls) + "__s__" + Names.meth_ident(name), sig.location)
+      call = "#{cls}.#{name}(#{d.params.join(", ")})"
+      call = "(#{call}; nil)" if Types.base(sig.ret) == "void"
+      fns.push(fn)
+      fn_source(fn, cls, d.params, sig.params, sig.ret, call)
+    end
+
     # 識別子として使えるメソッド名か（英小文字か _ で始まり、英数字と _、末尾に ? か ! が 1 つ付いてもよい）
     def self.plain_method_name?(name)
       return false if name.empty?
@@ -148,8 +179,7 @@ module Spinbind
     def self.member_source(config, cls, r, defs, hier, fns, errors, warnings)
       name = r[0]
       if r[3]
-        # 特異メソッドは new だけを扱う（クラスメソッドは後回し）
-        return "" unless name == "new"
+        return cmethod_source(config, cls, r, defs, hier, fns, errors) unless name == "new"
         # initialize は、無ければ親クラスをたどって探す（継承した initialize の引数を使う）
         d = nil
         cur = r[5]
@@ -286,8 +316,9 @@ module Spinbind
       i = 0
       while i < types.length
         t = types[i]
-        # 公開しない親クラスの def も集める（子クラスに継承したメソッドの注釈を、定義元から取るため）
-        if t["kind"] == "DefNode" && t["singleton"] != true && t["owner"].to_s != ""
+        # 公開しない親クラスの def も集める（子クラスに継承したメソッドの注釈を、定義元から取るため）。
+        # インスタンスメソッドは "Cls#meth"、クラスメソッドは "Cls.meth" で引く
+        if t["kind"] == "DefNode" && t["owner"].to_s != ""
           sig = Rbs.parse_sig(t["signature"].to_s, "spinel の推論")
           # 引数のレコードは DefNode の直後に、引数の数だけ並ぶ
           params = []
@@ -298,7 +329,8 @@ module Spinbind
           end
           file = t["file"].to_s
           file = File.expand_path(file, config.root) unless file.start_with?("/")
-          found[t["owner"].to_s + "#" + t["name"].to_s] = DefInfo.new(file, t["line"].to_i, t["signature"].to_s, params)
+          sep = t["singleton"] == true ? "." : "#"
+          found[t["owner"].to_s + sep + t["name"].to_s] = DefInfo.new(file, t["line"].to_i, t["signature"].to_s, params)
         end
         i += 1
       end

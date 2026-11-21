@@ -13,6 +13,10 @@ class Item
   #: () -> Integer
   def price = @price
 
+  # クラスメソッド（継承と関係ないクラス）
+  #: (String) -> Item
+  def self.free(name) = new(name, 0)
+
   #: (Integer) -> void
   def discount(pct)
     @price = @price * (100 - pct) / 100

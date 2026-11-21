@@ -228,7 +228,7 @@ module Shop
 end
 ```
 
-- **公開されるもの**: `new` と、public なインスタンスメソッドがすべて公開されます。親クラスから継承したメソッドも、子クラスのメソッドとして公開されます（注釈は定義したクラスのものを使い、親クラスは `classes` に無くても構いません）。`initialize` を継承している場合、`new` は親クラスの `initialize` の引数を取ります。`initialize` と公開するメソッドには、inline RBS が必須です（`initialize` の戻り値は `void` と書きます）。公開したくないメソッドは `private` にしてください。
+- **公開されるもの**: `new` と、public なインスタンスメソッドとクラスメソッド（`def self.xxx`）がすべて公開されます。親クラスから継承したメソッドも、子クラスのメソッドとして公開されます（注釈は定義したクラスのものを使い、親クラスは `classes` に無くても構いません）。`initialize` を継承している場合、`new` は親クラスの `initialize` の引数を取ります。`initialize` と公開するメソッドには、inline RBS が必須です（`initialize` の戻り値は `void` と書きます）。公開したくないメソッドは `private` にしてください。
 - **ほかの型での利用**: `classes` のクラスは、モジュール関数やほかのメソッドの引数・戻り値にも使えます（nil 許容の `TodoList?` も使えます）。
 - **参照の意味**: Ruby と同じく参照の受け渡しです。同じオブジェクトを指す参照はどれも、状態の変化を共有します。同じ Ruby オブジェクトが返ってきた場合は、同じハンドルになります。
 - **寿命**: ホストが参照を持っている間は、Ruby 側の GC から守られます。最後の参照を手放すと、GC の対象になります。
@@ -266,6 +266,10 @@ Shop.Total(apple, null);
 - クラスは `IDisposable` な `public sealed class` になります。`Dispose` で参照を手放します。
 - `Dispose` を忘れても、ファイナライザが参照を手放します（`SafeHandle` を使っています）。
 - `Dispose` 済みの参照を使うと `ObjectDisposedException` になります。同一性は `SameObject` で比べます。
+
+### クラスメソッド
+
+クラスの `def self.xxx` は、Rust では関連関数（`TodoList::make(...)`）、C# では静的メソッド（`TodoList.Make(...)`）になります。C の関数名は `spb_<lib>_<class>_s_<method>` です。子クラスには、継承したクラスメソッドも生成します。子クラスから呼ぶと Ruby 側も子クラスから呼ぶので、`def self.create(n) = new(n)` を `Dog` から呼べば `Dog` のインスタンスができます（戻り値の型は注釈どおりで、C# では実際のクラスのオブジェクトとして返ります）。クラスメソッドは `entries` には書けません（`classes` のクラスのものが自動で公開されます）。
 
 ### 継承
 
@@ -321,7 +325,8 @@ if (a is Dog d) d.Fetch();
 | `classes` に無いクラスを使う引数・戻り値 | エラー（`classes` に追加するよう案内する） |
 | ブロックを取るメソッド、`attr_*` で作ったメソッド、演算子（`==`、`+` など）、セッター（`name=`） | 警告を出して飛ばす（未対応） |
 | 省略可能引数・可変長引数のあるメソッド | エラー |
-| クラスメソッド（`def self.xxx`） | 公開しない（モジュール関数として `entries` に書く） |
+| RBS 注釈の無い public なクラスメソッド（`def self.xxx`） | エラー（`private_class_method` にするか、注釈を書く） |
+| 同じクラスの、同じ名前のクラスメソッドとインスタンスメソッド（`self.size` と `size`） | エラー（Rust・C# で同じ名前になる） |
 
 ## スレッドを使うコア
 
@@ -465,7 +470,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - 引数を破壊的に変更するメソッドは、spinel がコンパイルを拒否します（値はコピーで渡るので、変更しても呼び出し側には届きません）。
 - C を同梱する spin パッケージ（`[package] sources`）には、まだ対応していません。
 - macOS は未対応です。
-- Integer をキーにしてオブジェクトを値にする Hash（`Hash[Integer, TodoList]`）、クラスメソッドは未対応です。
+- Integer をキーにしてオブジェクトを値にする Hash（`Hash[Integer, TodoList]`）は未対応です。
 
 ## 開発
 

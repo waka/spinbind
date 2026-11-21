@@ -4,6 +4,7 @@
 # WSL で Windows の実行ファイルを起動できる場合は、Windows 用 DLL も C のホストで確認する。
 # C# は .NET 10 SDK（WSL、または WSL 相互運用で Windows 側）があれば examples/app/csharp などを実行する。
 # Windows 側に cargo があれば、Rust のアプリも Windows（msvc ターゲット）で実行する。
+# rustup に x86_64-pc-windows-gnu ターゲットがあれば、Linux から Windows 向けにクロスビルドして実行する。
 #
 # spinel / spin が PATH に無い場合は SPINEL_PATH で場所を指定する。
 set -eu
@@ -129,6 +130,21 @@ if [ -n "$WCARGO" ]; then
   done
 else
   echo "e2e: Rust（Windows）の確認をスキップ（DLL・WSL 相互運用・Windows 側の cargo のいずれかが無い）"
+fi
+
+# Rust（Linux から Windows 向けにクロスビルド）: gnu ターゲットで exe を作り、WSL 相互運用で実行する
+if [ -n "$WINROOT" ] && command -v rustup > /dev/null 2>&1 &&
+   rustup target list --installed 2>/dev/null | grep -qx x86_64-pc-windows-gnu; then
+  for app in $WIN_RUST_APPS; do
+    (cd "$app" && cargo build -q --target x86_64-pc-windows-gnu)
+    d="$app/target/x86_64-pc-windows-gnu/debug"
+    exe=$(sed -n 's/^name = "\(.*\)"$/\1/p' "$app/Cargo.toml" | head -1).exe
+    (cd "$d" && timeout 120 "./$exe") | tr -d '\r' > "$TMP/out_xgnu.txt"
+    diff -u "$app/expected.txt" "$TMP/out_xgnu.txt"
+    echo "e2e: Rust (Linux -> Windows gnu) $app ok"
+  done
+else
+  echo "e2e: Rust（Linux から Windows 向け）の確認をスキップ（WSL 相互運用・rustup の x86_64-pc-windows-gnu ターゲットのいずれかが無い）"
 fi
 
 # C#: WSL の dotnet があればそれを、無ければ WSL 相互運用で Windows 側の dotnet.exe を使う

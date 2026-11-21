@@ -335,7 +335,14 @@ fn main() -> Result<(), hoge_core::Error> {
 - Ruby のモジュールごとに Rust のモジュールができます（`Hoge` は `hoge_core::hoge`）。
 - メソッド名は `foo?` が `is_foo`、`foo!` が `foo_bang` になります。Rust の予約語は `r#` を付けます。
 - 戻り値は `hoge_core::Result<T>`（`Error { class, message }`）です。
-- Windows では DLL を `raw-dylib` で参照するので、インポートライブラリは要りません。既定の msvc ターゲットでも gnu ターゲットでも使えます。ビルド時に DLL を `target/<profile>`（と `deps/`、`examples/`）へコピーするので、`cargo run` や `cargo test` でそのまま動きます。配布するときは、exe と同じ場所に `<lib>.dll` を置いてください。
+- Windows では、どちらのターゲットでも同じ DLL を使います。ビルド時に DLL を `target/<profile>`（と `deps/`、`examples/`）へコピーするので、`cargo run` や `cargo test` でそのまま動きます。配布するときは、exe と同じ場所に `<lib>.dll` を置いてください。
+
+  | ビルドする場所 | ターゲット | 必要なもの |
+  |---|---|---|
+  | Windows | `x86_64-pc-windows-msvc`（rustup の既定） | 追加なし（DLL を `raw-dylib` で参照する） |
+  | Linux / WSL（クロスビルド） | `x86_64-pc-windows-gnu` | mingw-w64（リンカ。同梱の `lib<lib>.dll.a` にリンクする） |
+  | Windows | `x86_64-pc-windows-gnu` | MSYS2 などの mingw-w64（リンカの `x86_64-w64-mingw32-gcc`） |
+
 - Linux では静的ライブラリをリンクするので、実行時に `.so` は要りません。ネイティブライブラリの場所は、環境変数 `SPINBIND_<LIB>_NATIVE_DIR`（`<rid>` のディレクトリそのもの）で上書きできます。
 - nil 許容の String 配列や Hash の引数は、`Option<&dyn ...>` で受け取ります。
   ```rust

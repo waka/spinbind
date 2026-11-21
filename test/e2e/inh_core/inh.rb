@@ -21,6 +21,12 @@ class Dog < Animal
   def fetch = "#{@name} fetches"
 end
 
+# 孫のクラス（name と initialize は Animal、fetch は Dog から継承する）
+class Puppy < Dog
+  #: () -> String
+  def speak = "Yip"
+end
+
 class Cat < Animal
   #: () -> String
   def speak = "Meow"

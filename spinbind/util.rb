@@ -23,7 +23,11 @@ module Spinbind
       ok = run(cmd + " 2> " + shq(tmp), false)
       if File.exist?(tmp)
         File.read(tmp).split("\n").each do |line|
-          $stderr.puts line unless line.start_with?("Wrote ")
+          next if line.start_with?("Wrote ")
+          # オーバーライドしたメソッドの戻り値は、関連するクラスどうしで 1 つの表し方にそろえられる（注釈は適用されない）。
+          # そろえた結果が注釈と食い違えば spinbind が C の型でメソッド名付きのエラーにするので、この警告は出さない
+          next if line.include?("is overridden in a related class, whose calls share one return representation")
+          $stderr.puts line
         end
         File.delete(tmp)
       end

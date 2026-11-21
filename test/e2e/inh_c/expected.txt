@@ -11,3 +11,10 @@ voices: a=Woof b=Meow
 pets: 2
 rex: rex: Woof
 tama: tama: Meow
+dog_name(new dog): pochi
+puppy_name: chibi
+puppy_fetch: chibi fetches
+puppy_speak: Yip
+walk(puppy): chibi fetches
+hear(puppy): chibi: Yip
+raised TypeError: spinbind: Dog expected but got Animal

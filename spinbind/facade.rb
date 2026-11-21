@@ -48,8 +48,10 @@ module Spinbind
       # 先にクラスごとのメソッド表を作る（存在しないクラスはここでクラス名付きのエラーにする）
       tables = {}
       missing = []
+      # クラス番号 -> クラス名、クラス番号 -> 親クラスの番号（継承したメソッドの定義元と、initialize をたどるのに使う）
+      hier = { "names" => {}, "supers" => {} }
       config.classes.each do |cls|
-        rows = method_rows(config, tc, flags, scratch, cls)
+        rows = method_rows(config, tc, flags, scratch, cls, hier)
         if rows.nil?
           missing.push(cls)
         else
@@ -83,7 +85,7 @@ module Spinbind
           end
           seen.push(name)
           begin
-            body += member_source(config, cls, r, defs, fns, errors, warnings)
+            body += member_source(config, cls, r, defs, hier, fns, errors, warnings)
           rescue Error => e
             errors.push("#{cls}##{name}: " + e.message)
           end
@@ -122,12 +124,20 @@ module Spinbind
     end
 
     # メソッド表の 1 行分のファサード関数の Ruby を返す（公開しないなら ""）
-    def self.member_source(config, cls, r, defs, fns, errors, warnings)
+    def self.member_source(config, cls, r, defs, hier, fns, errors, warnings)
       name = r[0]
       if r[3]
         # 特異メソッドは new だけを扱う（クラスメソッドは後回し）
         return "" unless name == "new"
-        d = defs[cls + "#initialize"]
+        # initialize は、無ければ親クラスをたどって探す（継承した initialize の引数を使う）
+        d = nil
+        cur = r[5]
+        while d.nil? && !cur.nil? && cur >= 0
+          cname = hier["names"][cur]
+          break if cname.nil?
+          d = defs[cname + "#initialize"]
+          cur = hier["supers"][cur]
+        end
         sig = d.nil? ? Sig.new([], "void", "#{cls}.new") : Rbs.annotation_at(d.file, d.line, config.root)
         if sig.nil?
           errors.push("#{cls}#initialize: inline RBS 注釈がありません（spinel の推論では `#: #{d.signature}`。戻り値は void と書いてください）")
@@ -138,11 +148,16 @@ module Spinbind
         fns.push(fn)
         return fn_source(fn, cls, params, sig.params, cls, "#{cls}.new(#{params.join(", ")})")
       end
+      # 継承したメソッドは、定義したクラス（表の 3 列目の番号）の def から注釈を取る
+      owner = cls
       if r[2] != r[5]
-        warnings.push("#{cls}##{name}: 継承したメソッドはまだ公開できないので飛ばします")
-        return ""
+        owner = hier["names"][r[2]]
+        if owner.nil?
+          warnings.push("#{cls}##{name}: 継承したメソッドの定義元のクラスが分からないので飛ばします")
+          return ""
+        end
       end
-      d = defs[cls + "#" + name]
+      d = defs[owner + "#" + name]
       if d.nil?
         warnings.push("#{cls}##{name}: def で定義されていないメソッド（attr_* など）はまだ公開できないので飛ばします")
         return ""
@@ -168,7 +183,7 @@ module Spinbind
     # `spinel --ext-class <cls> -c` のメソッド表を読む。
     # 各行は [名前, 引数の数, 定義したクラスの id, 特異メソッドか, ブロックを取るか, このクラスの id]。
     # クラスが見つからないなど spinel が失敗したら nil
-    def self.method_rows(config, tc, flags, scratch, cls)
+    def self.method_rows(config, tc, flags, scratch, cls, hier)
       out = File.join(scratch, "classes_" + cls + ".c")
       cmd = Util.shq(tc.spinel) + " " + flags + " " + Util.shq(config.entry_path) +
             " -c --no-line-map --force --ext-init spb_discover --ext-class " + Util.shq(cls) +
@@ -194,7 +209,48 @@ module Spinbind
         rows.push([name, cols[0].to_i, cols[1].to_i, cols[2] == "1", cols[4].to_s.start_with?("1"), own])
       end
       raise Error, "クラス #{cls} のメソッド表を読めませんでした（spinel の出力形式が変わった可能性があります）" if own < 0
+      read_hierarchy(text, hier)
       rows
+    end
+
+    # 生成 C の sp_class_to_s（`case 1:return SPL("Dog");`）と sp_class_superclass（`case 1: return ((sp_Class){0});`）
+    # から、クラス番号 -> 名前と、クラス番号 -> 親クラスの番号を読む（ユーザーのクラスは番号が 0 以上）
+    def self.read_hierarchy(text, hier)
+      in_super = false
+      text.split("\n").each do |line|
+        if line.include?("const char *sp_class_to_s(sp_Class c)")
+          pos = 0
+          while (i = line.index("case ", pos))
+            colon = line.index(":return SPL(\"", i)
+            break if colon.nil?
+            id = line[i + 5, colon - i - 5].strip
+            q = colon + 13
+            e = line.index("\")", q)
+            break if e.nil?
+            hier["names"][id.to_i] = line[q, e - q] if digits?(id)
+            pos = e
+          end
+        end
+        in_super = true if line.include?("sp_Class sp_class_superclass(sp_Class c)")
+        if in_super
+          l = line.strip
+          in_super = false if l == "}"
+          if l.start_with?("case ") && l.include?(": return ((sp_Class){")
+            colon = l.index(":")
+            id = l[5, colon - 5].strip
+            b = l.index("{", colon) + 1
+            e = l.index("}", b)
+            pid = l[b, e - b].strip
+            hier["supers"][id.to_i] = pid.to_i if digits?(id) && (digits?(pid) || (pid.start_with?("-") && digits?(pid[1, pid.length - 1])))
+          end
+        end
+      end
+    end
+
+    def self.digits?(s)
+      return false if s.empty?
+      s.each_char { |c| return false unless c >= "0" && c <= "9" }
+      true
     end
 
     # `--emit-types --ext-class` から、公開候補クラスのインスタンスメソッドの定義情報を集める（"Cls#meth" => DefInfo）
@@ -209,7 +265,8 @@ module Spinbind
       i = 0
       while i < types.length
         t = types[i]
-        if t["kind"] == "DefNode" && t["singleton"] != true && config.classes.include?(t["owner"].to_s)
+        # 公開しない親クラスの def も集める（子クラスに継承したメソッドの注釈を、定義元から取るため）
+        if t["kind"] == "DefNode" && t["singleton"] != true && t["owner"].to_s != ""
           sig = Rbs.parse_sig(t["signature"].to_s, "spinel の推論")
           # 引数のレコードは DefNode の直後に、引数の数だけ並ぶ
           params = []

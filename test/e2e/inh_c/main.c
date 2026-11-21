@@ -63,6 +63,25 @@ int main(void) {
     show_err(&err);
   }
 
+  /* 継承したメソッドと initialize: Dog.new / Puppy.new は Animal の initialize の引数を取る */
+  void *d2, *pup;
+  if (spb_inh_dog_new((const uint8_t *)"pochi", 5, &d2, &err)) show_err(&err);
+  if (spb_inh_puppy_new((const uint8_t *)"chibi", 5, &pup, &err)) show_err(&err);
+  print_str("dog_name(new dog)", spb_inh_dog_name(d2, &s, &err), &s, &err);
+  print_str("puppy_name", spb_inh_puppy_name(pup, &s, &err), &s, &err);
+  print_str("puppy_fetch", spb_inh_puppy_fetch(pup, &s, &err), &s, &err);
+  print_str("puppy_speak", spb_inh_puppy_speak(pup, &s, &err), &s, &err);
+  /* 孫のクラスは、親（Dog）の型の引数にも祖父母（Animal）の型の引数にも渡せる */
+  print_str("walk(puppy)", spb_inh_zoo_walk(pup, &s, &err), &s, &err);
+  print_str("hear(puppy)", spb_inh_zoo_hear(pup, &s, &err), &s, &err);
+  /* 子クラスのメソッドに親クラスのインスタンスは渡せない */
+  void *an;
+  if (spb_inh_animal_new((const uint8_t *)"x", 1, &an, &err)) show_err(&err);
+  print_str("dog_name(animal)", spb_inh_dog_name(an, &s, &err), &s, &err);
+  spb_inh_release(an);
+  spb_inh_release(d2);
+  spb_inh_release(pup);
+
   spb_inh_release(dog);
   spb_inh_release(cat);
   return 0;

@@ -115,8 +115,8 @@ spin run spinbind [-- OPTIONS]
 |---|---|
 | `SPINEL_PATH` | `spinel` の実行ファイル、またはそれを含むディレクトリ（`bin/` を含むチェックアウトでも可）。未指定なら `PATH` から探す。`spin` は `spinel` と同じディレクトリから探す |
 | `SPINEL_HDR_DIR` | Spinel ランタイムの `lib` ディレクトリ。未指定なら `spinel` の位置からたどる |
-| `CC` | Linux 向けの C コンパイラ（既定: `cc`） |
-| `SPINBIND_MINGW_CC` | Windows 向けの C コンパイラ（既定: `x86_64-w64-mingw32-gcc-posix`） |
+| `CC` | Linux 向けの C コンパイラ（既定: `cc`）。`make` と同じく、`ccache cc` のように引数を含めて書けます（空白を含むパスは使えません） |
+| `SPINBIND_MINGW_CC` | Windows 向けの C コンパイラ（既定: `x86_64-w64-mingw32-gcc-posix`）。`CC` と同じく引数を含めて書けます |
 | `SPINEL_WINDOWS_RUNTIME_DIR` | Windows 用にクロスビルドした Spinel のディレクトリ。未指定なら自動でビルドしてキャッシュする（後述） |
 | `XDG_CACHE_HOME` | キャッシュの場所（既定: `~/.cache`） |
 | `SPINBIND_VERBOSE` | 空でなければ、実行する外部コマンドを表示する |
@@ -398,7 +398,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - **引数**: String は `(const uint8_t *, size_t)`、配列は `(ptr, len)`、String の配列は `(ptrs, lens, len)` で渡します。Hash はキーの列と値の列、および要素数で渡します。nil 許容の引数には、末尾に `uint8_t <name>_nil` が付きます。
 - **戻り値**: 出力引数 `spb_out` に書き込まれます（Hash は `spb_out_keys` と `spb_out_vals`）。nil 許容の戻り値には `spb_out_nil` が付きます。
 - **解放**: 受け取った `spb_bytes` / `spb_list` の `ptr` は `spb_<lib>_free` で解放します。String の配列は1回で全体を解放できます。例外の内容は `spb_<lib>_error_free` で解放します。
-- **オブジェクト**: `void *` のハンドルで受け渡します（nil は `NULL`）。関数名は `spb_<lib>_<class>_new`、`spb_<lib>_<class>_<method>` で、インスタンスメソッドの第1引数はレシーバです。戻り値で受け取ったハンドルは参照を1つ持っているので、使い終わったら `spb_<lib>_release` で手放します。複製するときは `spb_<lib>_retain` で参照を増やします。手放したハンドルを渡すと `ArgumentError` になります。
+- **オブジェクト**: `void *` のハンドルで受け渡します（nil は `NULL`）。関数名は `spb_<lib>_<class>_new`、`spb_<lib>_<class>_<method>` で、インスタンスメソッドの第1引数はレシーバです。戻り値で受け取ったハンドルは参照を1つ持っているので、使い終わったら `spb_<lib>_release` で手放します。複製するときは `spb_<lib>_retain` で参照を増やします。手放したハンドルを渡すと `ArgumentError` になります。ただし、手放した後に GC で回収されたオブジェクトのアドレスが別のオブジェクトに再利用されると、古いハンドルがその別のオブジェクトを指してしまいます。手放したハンドルは使わないでください（Rust と C# のバインディングでは、型の仕組みでこれが起きないようにしています）。
 - **スレッド**: 呼び出しはライブラリ内部で直列化されるので、どのスレッドから呼んでも構いません。初期化（コアのトップレベルの実行）は、最初の呼び出しのときに自動で行われます。
 - **スレッドを使うコア**: コアが `Thread` / `Mutex` / `Queue` などを使う場合も、ホストからの呼び方は同じです（上の「スレッドを使うコア」）。
 

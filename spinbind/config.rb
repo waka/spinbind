@@ -35,6 +35,8 @@ module Spinbind
       end
 
       @entry = str_or(toml.get("spinbind", "entry"), @package + ".rb")
+      # クラス用に生成する Ruby が build/spinbind/ から require_relative するので、spin.toml からの相対パスにする
+      raise Error, "[spinbind] entry は spin.toml からの相対パスで書いてください: #{@entry}" if @entry.start_with?("/")
       @entries = toml.get_array("spinbind", "entries")
       @entries.each { |e| check_entry(e) }
       # new と public インスタンスメソッドを公開するクラス
@@ -43,6 +45,8 @@ module Spinbind
         if c.include?("::") || !(c[0] >= "A" && c[0] <= "Z")
           raise Error, "[spinbind] classes の `#{c}` はトップレベルのクラス名で書いてください（ネストしたクラスは未対応です）"
         end
+        # クラス名は生成する Ruby・C・Rust・C# の識別子とファイル名にそのまま入る
+        check_ident(c, "[spinbind] classes")
       end
       if @entries.empty? && @classes.empty?
         raise Error, "[spinbind] entries も classes も空です（例: entries = [\"Hoge.add\"]、classes = [\"TodoList\"]）"
@@ -70,6 +74,8 @@ module Spinbind
       end
 
       @csharp_namespace = str_or(toml.get("spinbind.csharp", "namespace"), Util.pascal(@package))
+      # 名前空間は C# のコードと csproj のファイル名（<namespace>.csproj）にそのまま入る
+      @csharp_namespace.split(".", -1).each { |seg| check_ident(seg, "[spinbind.csharp] namespace の `#{@csharp_namespace}` の") }
     end
 
     # 入口ファイルの絶対パス

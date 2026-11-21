@@ -79,7 +79,8 @@ module Spinbind
         objs = []
         [core_c, shim_c].each do |src|
           obj = File.join(scratch, File.basename(src, ".c") + ".o")
-          cmd = Util.shq(pf.cc) + " -c " + flags.join(" ") + " " + Util.shq(src) + " -o " + Util.shq(obj)
+          # コンパイラは make の CC と同じく、引数を含むコマンドとして扱う（ccache cc なども使える）
+          cmd = pf.cc + " -c " + flags.join(" ") + " " + Util.shq(src) + " -o " + Util.shq(obj)
           raise Error, "#{File.basename(src)} の #{pf.rid} 向けコンパイルに失敗しました" unless Util.run(cmd, true)
           objs.push(obj)
         end

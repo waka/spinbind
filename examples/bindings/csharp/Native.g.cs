@@ -180,7 +180,8 @@ namespace HogeCore
         }
 
         internal static KeyValuePair<TK, TV>[] Pairs<TK, TV>(IEnumerable<KeyValuePair<TK, TV>>? e) =>
-            e is null ? Array.Empty<KeyValuePair<TK, TV>>() : new List<KeyValuePair<TK, TV>>(e).ToArray();
+            // Enumerable.ToArray は ICollection（Dictionary など）なら要素数を見て 1 回のコピーで済ませる
+            e is null ? Array.Empty<KeyValuePair<TK, TV>>() : System.Linq.Enumerable.ToArray(e);
 
         internal static TK[] Keys<TK, TV>(KeyValuePair<TK, TV>[] p)
         {
@@ -202,6 +203,10 @@ namespace HogeCore
     {
         private readonly List<IntPtr> _allocs = new List<IntPtr>();
 
+        // 不正な UTF-16（対になっていないサロゲート）は U+FFFD に置き換えず例外にする
+        // （戻り値の側も、不正な UTF-8 は EncodingError にしている）
+        private static readonly UTF8Encoding Strict = new UTF8Encoding(false, true);
+
         private void* Alloc(nuint size)
         {
             void* p = NativeMemory.Alloc(size == 0 ? 1 : size);
@@ -212,10 +217,11 @@ namespace HogeCore
         public byte* Utf8(string? s, out nuint len)
         {
             if (s is null) { len = 0; return null; }
-            byte[] bytes = Encoding.UTF8.GetBytes(s);
-            len = (nuint)bytes.Length;
-            byte* p = (byte*)Alloc(len);
-            bytes.CopyTo(new Span<byte>(p, bytes.Length));
+            // 長さを数えてから、アンマネージドメモリへ直接書く（managed の byte[] を経由しない）
+            int n = Strict.GetByteCount(s);
+            byte* p = (byte*)Alloc((nuint)n);
+            if (n > 0) fixed (char* c = s) Strict.GetBytes(c, s.Length, p, n);
+            len = (nuint)n;
             return p;
         }
 
@@ -243,12 +249,24 @@ namespace HogeCore
             len = (nuint)n;
             byte** ptrs = (byte**)Alloc((nuint)n * (nuint)sizeof(byte*));
             lens = (nuint*)Alloc((nuint)n * (nuint)sizeof(nuint));
+            // 中身は 1 つの領域にまとめる（要素ごとに確保しない）
+            nuint total = 0;
             for (int i = 0; i < n; i++)
             {
                 string s = a![i];
                 if (s is null) throw new ArgumentNullException(nameof(a), "null element");
-                ptrs[i] = Utf8(s, out nuint l);
-                lens[i] = l;
+                lens[i] = (nuint)Strict.GetByteCount(s);
+                total += lens[i];
+            }
+            byte* buf = (byte*)Alloc(total);
+            for (int i = 0; i < n; i++)
+            {
+                // 数え直した後に要素が変わっていても、GetBytes は書き込み先の長さを超えない（超えるなら例外）
+                string s = a![i];
+                int l = (int)lens[i];
+                if (l > 0) fixed (char* c = s) Strict.GetBytes(c, s.Length, buf, l);
+                ptrs[i] = buf;
+                buf += l;
             }
             return ptrs;
         }

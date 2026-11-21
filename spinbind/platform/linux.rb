@@ -13,6 +13,7 @@ module Spinbind
         @rid
       end
 
+      # make の CC と同じく、引数を含むコマンドとして扱う（"ccache cc" なども使える。空白を含むパスは使えない）
       def cc
         ENV["CC"].to_s == "" ? "cc" : ENV["CC"].to_s
       end

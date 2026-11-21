@@ -50,6 +50,16 @@ catch (SpinelException e)
 {
     Console.WriteLine($"bad_key: {e.ClassName}");
 }
+// 不正な UTF-16（対になっていないサロゲート）は、黙って置き換えずに例外にする
+try
+{
+    Kinds.Shadow(1, "\uD800", Array.Empty<string>());
+    Console.WriteLine("lone surrogate: unexpected ok");
+}
+catch (ArgumentException e)
+{
+    Console.WriteLine($"lone surrogate: {e.GetType().Name}");
+}
 Console.WriteLine($"shadow: {Kinds.Shadow(7, "ab", new[] { "x", "y", "z" })}");
 Console.WriteLine($"nil_elem: {Show(Kinds.NilElem())}");
 try

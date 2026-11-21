@@ -78,7 +78,18 @@ int main(void) {
   void *an;
   if (spb_inh_animal_new((const uint8_t *)"x", 1, &an, &err)) show_err(&err);
   print_str("dog_name(animal)", spb_inh_dog_name(an, &s, &err), &s, &err);
+  /* 実際のクラス（一番近い公開クラスの番号）と is_a */
+  void *a0;
+  spb_inh_zoo_any(1, &a0, &err);
+  printf("class_of: dog=%d cat=%d puppy=%d animal=%d any(1)=%d\n", spb_inh_class_of(dog) == spb_inh_class_Dog,
+         spb_inh_class_of(cat) == spb_inh_class_Cat, spb_inh_class_of(pup) == spb_inh_class_Puppy,
+         spb_inh_class_of(an) == spb_inh_class_Animal, spb_inh_class_of(a0) == spb_inh_class_Cat);
+  printf("is_a: puppy<Animal=%d puppy<Dog=%d cat<Dog=%d animal<Dog=%d\n", spb_inh_is_a(pup, spb_inh_class_Animal),
+         spb_inh_is_a(pup, spb_inh_class_Dog), spb_inh_is_a(cat, spb_inh_class_Dog), spb_inh_is_a(an, spb_inh_class_Dog));
+  spb_inh_release(a0);
   spb_inh_release(an);
+  /* 解放済みのハンドルは -1 / 0 */
+  printf("released: class_of=%d is_a=%d\n", spb_inh_class_of(an), spb_inh_is_a(an, spb_inh_class_Animal));
   spb_inh_release(d2);
   spb_inh_release(pup);
 

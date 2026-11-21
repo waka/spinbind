@@ -88,6 +88,9 @@ cc -O1 -Wall -I"$IN" test/e2e/inh_c/main.c "$IL/libinh.a" $(cat "$IL/inh.libs") 
 run_in . "$TMP/out_inh_c.txt" "$TMP/inh_host"
 diff -u test/e2e/inh_c/expected.txt "$TMP/out_inh_c.txt"
 echo "e2e: C inheritance ok"
+run_in test/e2e/inh_rust "$TMP/out_inh_rust.txt" cargo run -q
+diff -u test/e2e/inh_rust/expected.txt "$TMP/out_inh_rust.txt"
+echo "e2e: Rust inheritance ok"
 
 # スレッドを使うコア: test/e2e/thr_core を C（静的 / 共有ライブラリ / dlopen / Windows DLL / LoadLibrary）と Rust で確認する（C# は下）。
 # 複数のホストスレッドからの呼び出し、裏の Thread が GC を起こしている間の呼び出し、

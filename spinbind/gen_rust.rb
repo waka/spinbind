@@ -223,7 +223,7 @@ RS
         pub fn spb_#{lib}_retain(handle: *mut std::ffi::c_void);
         pub fn spb_#{lib}_release(handle: *mut std::ffi::c_void);
         pub fn spb_#{lib}_error_free(err: *mut SpbError);
-    }
+#{model.classes.empty? ? "" : "        pub fn spb_#{lib}_class_of(handle: *mut std::ffi::c_void) -> i32;\n        pub fn spb_#{lib}_is_a(handle: *mut std::ffi::c_void, cls: i32) -> i32;\n"}    }
 }
 
 // ---- ネイティブの値 → Rust の値（コピーして解放する） ----
@@ -296,6 +296,7 @@ unsafe fn take_strings(l: ffi::SpbList) -> Result<Vec<String>> {
 }
 RS
       out += nullable_traits
+      out += subclass_trait if model.classes.any? { |c| model.parent(c) != "" }
       model.classes.each { |c| out += class_rs(lib, model, c) }
       mods = []
       model.functions.each { |e| mods.push(e.mod) unless mods.include?(e.mod) }
@@ -408,9 +409,123 @@ RS
 
     # ---- クラス ----
 
+    # 継承: 子クラスは親を base に持ち、Deref で親のメソッドを使う。downcast / is はこのトレイトで型を受ける
+    def self.subclass_trait
+      <<RS
+
+/// `P` の公開された子孫のクラス（`P::downcast::<T>()` と `P::is::<T>()` で使う）
+pub trait Subclass<P>: Sized + AsRef<P> {
+    #[doc(hidden)]
+    const SPB_CLASS: i32;
+    #[doc(hidden)]
+    fn spb_from_base(base: P) -> Self;
+}
+RS
+    end
+
+    # 公開された子孫を持つクラスの is / downcast
+    def self.downcast_rs(lib)
+      <<RS
+
+    /// 実際のクラスが `T`（かその子孫）か
+    pub fn is<T: crate::Subclass<Self>>(&self) -> bool {
+        unsafe { ffi::spb_#{lib}_is_a(self.spb_handle(), T::SPB_CLASS) == 1 }
+    }
+
+    /// 実際のクラスが `T`（かその子孫）なら `T` に変換する。違えば元の値を `Err` で返す
+    pub fn downcast<T: crate::Subclass<Self>>(self) -> std::result::Result<T, Self> {
+        if self.is::<T>() {
+            Ok(T::spb_from_base(self))
+        } else {
+            Err(self)
+        }
+    }
+RS
+    end
+
+    # 親を公開している子クラス。中身は親（base）で、ハンドルの寿命も親に任せる
+    def self.subclass_rs(lib, model, cls, members)
+      parent = model.parent(cls)
+      down = model.subclasses?(cls) ? downcast_rs(lib) : ""
+      out = <<RS
+
+/// Ruby の `#{cls}` クラス（`#{parent}` の子クラス）のインスタンス（への参照）
+///
+/// `Deref` で `#{parent}` のメソッドが使え、`&#{cls}` は `&#{parent}` の引数に渡せる。
+pub struct #{cls} {
+    base: crate::#{parent},
+}
+
+impl #{cls} {
+    #[doc(hidden)]
+    pub(crate) fn spb_from_handle(h: *mut std::ffi::c_void) -> Self {
+        #{cls} { base: crate::#{parent}::spb_from_handle(h) }
+    }
+#{down}#{members}}
+
+impl std::ops::Deref for #{cls} {
+    type Target = crate::#{parent};
+    fn deref(&self) -> &crate::#{parent} {
+        &self.base
+    }
+}
+
+impl Clone for #{cls} {
+    fn clone(&self) -> Self {
+        #{cls} { base: self.base.clone() }
+    }
+}
+
+impl fmt::Debug for #{cls} {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{cls}({:p})", self.spb_handle())
+    }
+}
+RS
+      # 公開されたすべての祖先への変換（AsRef / Borrow は参照、From は値）と、downcast の受け口
+      model.ancestors(cls).each do |a|
+        direct = a == parent
+        aref = direct ? "&self.base" : "AsRef::<crate::#{a}>::as_ref(&self.base)"
+        from = direct ? "c.base" : "crate::#{a}::from(c.base)"
+        make = direct ? "#{cls} { base }" : "#{cls} { base: <crate::#{parent} as crate::Subclass<crate::#{a}>>::spb_from_base(base) }"
+        out += <<RS
+
+impl AsRef<crate::#{a}> for #{cls} {
+    fn as_ref(&self) -> &crate::#{a} {
+        #{aref}
+    }
+}
+
+impl std::borrow::Borrow<crate::#{a}> for #{cls} {
+    fn borrow(&self) -> &crate::#{a} {
+        #{aref}
+    }
+}
+
+impl From<#{cls}> for crate::#{a} {
+    fn from(c: #{cls}) -> crate::#{a} {
+        #{from}
+    }
+}
+
+impl crate::Subclass<crate::#{a}> for #{cls} {
+    const SPB_CLASS: i32 = #{model.class_index(cls)};
+    fn spb_from_base(base: crate::#{a}) -> Self {
+        #{make}
+    }
+}
+RS
+      end
+      out
+    end
+
     def self.class_rs(lib, model, cls)
       members = ""
-      model.members(cls).each { |e| members += wrapper(lib, e) }
+      # 公開された祖先にある名前のメソッドは、Deref で祖先のものを使う（Ruby 側で子の実装に振り分けられる）
+      model.members(cls).each { |e| members += wrapper(lib, e) unless e.role == "method" && model.inherited_member?(cls, e.rmeth) }
+      return subclass_rs(lib, model, cls, members) if model.parent(cls) != ""
+      down = model.subclasses?(cls) ? downcast_rs(lib) : ""
+      members = down + members
       <<RS
 
 /// Ruby の `#{cls}` クラスのインスタンス（への参照）

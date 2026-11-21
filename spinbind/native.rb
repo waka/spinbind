@@ -67,6 +67,7 @@ module Spinbind
       File.write(shim_c, GenShim.source(lib, model, File.basename(core_c, ".c") + ".h"))
       exports = model.entries.map { |e| Names.shim_func(lib, e) } +
                 ["spb_#{lib}_free", "spb_#{lib}_error_free", "spb_#{lib}_retain", "spb_#{lib}_release"]
+      exports += ["spb_#{lib}_class_of", "spb_#{lib}_is_a"] unless model.classes.empty?
 
       outs = [header]
       config.platforms.each do |name|

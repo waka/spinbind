@@ -267,6 +267,49 @@ Shop.Total(apple, null);
 - `Dispose` を忘れても、ファイナライザが参照を手放します（`SafeHandle` を使っています）。
 - `Dispose` 済みの参照を使うと `ObjectDisposedException` になります。同一性は `SameObject` で比べます。
 
+### 継承
+
+`classes` に親クラスと子クラスを並べると、ホスト側でも親子関係が使えます。オーバーライドしたメソッドは、親の型のまま呼んでも Ruby 側で子の実装に振り分けられます。
+
+```ruby
+class Animal
+  #: (String) -> void
+  def initialize(name) = (@name = name)
+  #: () -> String
+  def speak = "..."
+end
+
+class Dog < Animal
+  #: () -> String
+  def speak = "Woof"
+  #: () -> String
+  def fetch = "fetch!"
+end
+```
+
+```rust
+let dog = Dog::new("rex")?;           // Animal の initialize の引数を取る
+dog.speak()?;                          // Deref で Animal のメソッドが使える（"Woof"）
+zoo::hear(&dog)?;                      // &Dog は &Animal の引数に渡せる
+let a: Animal = zoo::any(0)?;          // 親の型で返ったもの
+if a.is::<Dog>() {
+    let d: Dog = a.downcast::<Dog>().unwrap();   // 違えば Err で元の値が戻る
+}
+let up: Animal = dog.clone().into();   // アップキャスト
+```
+
+```csharp
+using var dog = new Dog("rex");
+Zoo.Hear(dog);                         // Dog は Animal を継承している
+using var a = Zoo.Any(0);              // 実際のクラスのオブジェクト（Dog）として返る
+if (a is Dog d) d.Fetch();
+```
+
+- Rust: 子クラスは `Deref<Target = 親>`、`AsRef` / `Borrow` / `From`（すべての祖先）を実装します。nil 許容の引数（`Option<&Animal>`）には `Some(dog.as_ref())` のように渡します。
+- C#: 子クラスは親クラスを継承し、子孫の無いクラスだけが `sealed` です。オブジェクトを返すところ（配列の要素、Hash の値を含む）では、実際のクラスに一番近い公開クラスのオブジェクトを作ります。
+- 親クラスで公開しているメソッドは、子クラスには生成しません（継承や `Deref` で親のものを使います）。親クラスを `classes` に入れない場合は、継承したメソッドを子クラスに直接生成します。
+- 親クラスの配列（`Array[Animal]`）は、spinel が要素を boxed にするので未対応です。
+
 ### 公開できないもの
 
 次のものは、メソッドごとに理由を示してエラーまたは警告になります。
@@ -401,7 +444,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - **引数**: String は `(const uint8_t *, size_t)`、配列は `(ptr, len)`、String の配列は `(ptrs, lens, len)` で渡します。Hash はキーの列と値の列、および要素数で渡します。nil 許容の引数には、末尾に `uint8_t <name>_nil` が付きます。
 - **戻り値**: 出力引数 `spb_out` に書き込まれます（Hash は `spb_out_keys` と `spb_out_vals`）。nil 許容の戻り値には `spb_out_nil` が付きます。
 - **解放**: 受け取った `spb_bytes` / `spb_list` の `ptr` は `spb_<lib>_free` で解放します。String の配列は1回で全体を解放できます。例外の内容は `spb_<lib>_error_free` で解放します。
-- **オブジェクト**: `void *` のハンドルで受け渡します（nil は `NULL`）。関数名は `spb_<lib>_<class>_new`、`spb_<lib>_<class>_<method>` で、インスタンスメソッドの第1引数はレシーバです。戻り値で受け取ったハンドルは参照を1つ持っているので、使い終わったら `spb_<lib>_release` で手放します。複製するときは `spb_<lib>_retain` で参照を増やします。オブジェクトの配列は、引数ならハンドルの配列と要素数（`void *const *`, `size_t`）で渡し、戻り値なら `spb_list`（`void *` の配列）で受け取ります。受け取った各ハンドルは 1 つずつ `spb_<lib>_release` し、配列自体は `spb_<lib>_free` で解放します。オブジェクトを値にする Hash も同じで、値はハンドルの配列になります。手放したハンドルを渡すと `ArgumentError` になります。ハンドルのクラスも確かめるので、別のクラスのハンドルを渡すと `TypeError`（`Item expected but got TodoList` など）になります。子クラスのハンドルは、親クラスの型の引数に渡せます。ただし、手放した後に GC で回収されたオブジェクトのアドレスが別のオブジェクトに再利用されると、古いハンドルがその別のオブジェクトを指してしまいます。手放したハンドルは使わないでください（Rust と C# のバインディングでは、型の仕組みでこれが起きないようにしています）。
+- **オブジェクト**: `void *` のハンドルで受け渡します（nil は `NULL`）。関数名は `spb_<lib>_<class>_new`、`spb_<lib>_<class>_<method>` で、インスタンスメソッドの第1引数はレシーバです。戻り値で受け取ったハンドルは参照を1つ持っているので、使い終わったら `spb_<lib>_release` で手放します。複製するときは `spb_<lib>_retain` で参照を増やします。オブジェクトの配列は、引数ならハンドルの配列と要素数（`void *const *`, `size_t`）で渡し、戻り値なら `spb_list`（`void *` の配列）で受け取ります。受け取った各ハンドルは 1 つずつ `spb_<lib>_release` し、配列自体は `spb_<lib>_free` で解放します。オブジェクトを値にする Hash も同じで、値はハンドルの配列になります。手放したハンドルを渡すと `ArgumentError` になります。ハンドルのクラスも確かめるので、別のクラスのハンドルを渡すと `TypeError`（`Item expected but got TodoList` など）になります。子クラスのハンドルは、親クラスの型の引数に渡せます。ハンドルの実際のクラスは `spb_<lib>_class_of`（一番近い公開クラスの番号。番号はヘッダの `spb_<lib>_class_<Cls>`）で、親子関係は `spb_<lib>_is_a(handle, cls)` で調べられます。ただし、手放した後に GC で回収されたオブジェクトのアドレスが別のオブジェクトに再利用されると、古いハンドルがその別のオブジェクトを指してしまいます。手放したハンドルは使わないでください（Rust と C# のバインディングでは、型の仕組みでこれが起きないようにしています）。
 - **スレッド**: 呼び出しはライブラリ内部で直列化されるので、どのスレッドから呼んでも構いません。初期化（コアのトップレベルの実行）は、最初の呼び出しのときに自動で行われます。
 - **スレッドを使うコア**: コアが `Thread` / `Mutex` / `Queue` などを使う場合も、ホストからの呼び方は同じです（上の「スレッドを使うコア」）。
 
@@ -422,7 +465,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - 引数を破壊的に変更するメソッドは、spinel がコンパイルを拒否します（値はコピーで渡るので、変更しても呼び出し側には届きません）。
 - C を同梱する spin パッケージ（`[package] sources`）には、まだ対応していません。
 - macOS は未対応です。
-- Integer をキーにしてオブジェクトを値にする Hash（`Hash[Integer, TodoList]`）、継承とポリモーフィズム、クラスメソッドは未対応です。
+- Integer をキーにしてオブジェクトを値にする Hash（`Hash[Integer, TodoList]`）、親クラスの配列（`Array[Animal]`）、クラスメソッドは未対応です。
 
 ## 開発
 

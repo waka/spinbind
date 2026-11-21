@@ -7,11 +7,11 @@ module Spinbind
     RUST_ROOT_MODULES = ["ffi", "fmt"]
     RUST_ROOT_TYPES = ["Error", "Result", "Borrow", "StrList", "StrIntMap", "StrStrMap", "IntIntMap", "IntStrMap"]
     # Rust: クラスの構造体に生成物が置くメソッド
-    RUST_CLASS_MEMBERS = ["new", "same_object", "spb_from_handle", "spb_handle"]
+    RUST_CLASS_MEMBERS = ["new", "same_object", "spb_from_handle", "spb_handle", "is", "downcast"]
     # C#: 名前空間に生成物が置く型
     CS_TYPES = ["Native", "Interop", "SpbHandle", "ArgBuffer", "SpinelException", "SpbBytes", "SpbList", "SpbError"]
     # C#: クラスに生成物が置くメンバー
-    CS_CLASS_MEMBERS = ["Dispose", "SameObject", "Spb", "SpbNew"]
+    CS_CLASS_MEMBERS = ["Dispose", "SameObject", "Spb", "SpbNew", "SpbWrap"]
 
     def self.check(config, model)
       errors = []

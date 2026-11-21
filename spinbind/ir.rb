@@ -83,12 +83,67 @@ module Spinbind
   # 生成対象全体
   class Model
     attr_reader :init_func, :try_func, :entries, :classes
+    # 公開クラス -> 一番近い公開された祖先のクラス（無ければ ""）
+    attr_accessor :parents
 
     def initialize(init_func, try_func, entries, classes = [])
       @init_func = init_func
       @try_func = try_func
       @entries = entries
       @classes = classes
+      @parents = {}
+    end
+
+    def parent(cls)
+      p = @parents[cls]
+      p.nil? ? "" : p
+    end
+
+    # 近い順の公開された祖先
+    def ancestors(cls)
+      out = []
+      p = parent(cls)
+      while p != ""
+        out.push(p)
+        p = parent(p)
+      end
+      out
+    end
+
+    # 公開された子孫を持つか
+    def subclasses?(cls)
+      @classes.any? { |c| ancestors(c).include?(cls) }
+    end
+
+    # cls と、その公開された子孫（子孫が先）
+    def self_and_descendants(cls)
+      class_order.select { |c| c == cls || ancestors(c).include?(cls) }
+    end
+
+    # 公開クラスを深い順（子孫が先）に並べたもの。spb_<lib>_class_of の番号はこの順
+    def class_order
+      depth = {}
+      max = 0
+      @classes.each do |c|
+        depth[c] = ancestors(c).length
+        max = depth[c] if depth[c] > max
+      end
+      out = []
+      d = max
+      while d >= 0
+        @classes.each { |c| out.push(c) if depth[c] == d }
+        d -= 1
+      end
+      out
+    end
+
+    def class_index(cls)
+      class_order.index(cls)
+    end
+
+    # 公開された祖先が同じ名前のインスタンスメソッドを公開しているか（ホスト側では祖先のものを継承して使う）
+    def inherited_member?(cls, rmeth)
+      ancestors(cls).any? { |a| members(a).any? { |e| e.role == "method" && e.rmeth == rmeth } }
     end
 
     # モジュール関数だけ

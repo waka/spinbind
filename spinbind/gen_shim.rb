@@ -114,6 +114,7 @@ C
         out += "\n/* #{e.ruby_name}: (#{e.params.map { |p| p.ty.rbs }.join(", ")}) -> #{e.ret.rbs} */\n"
         out += prototype(lib, e) + ";\n"
       end
+      out += class_header(lib, model)
       out += <<C
 
 /* 戻り値として受け取った spb_bytes / spb_list の ptr を解放する */
@@ -636,6 +637,7 @@ SPB_API void spb_#{lib}_release(void *handle) {
   spb__call(spb__release_body, handle, NULL);
 }
 
+#{class_source(lib, model)}
 SPB_API void spb_#{lib}_error_free(spb_error *err) {
   if (!err) return;
   free(err->cls.ptr);
@@ -779,6 +781,68 @@ C
 #{pre}  if (!r) {
 #{nil_branch}  }
   #{conv}
+C
+    end
+
+    # 公開クラスの番号（深い順）と、ハンドルの実際のクラスを調べる関数の宣言
+    def self.class_header(lib, model)
+      return "" if model.classes.empty?
+      order = model.class_order
+      out = "\n/* 公開クラスの番号（子孫が先）。spb_#{lib}_class_of / spb_#{lib}_is_a で使う */\n"
+      items = []
+      order.each_with_index { |c, i| items.push("  spb_#{lib}_class_#{c} = #{i}") }
+      out += "enum {\n" + items.join(",\n") + "\n};\n"
+      out += "/* ハンドルの実際のクラスに一番近い公開クラスの番号（不正なハンドルなら -1） */\n"
+      out += "SPB_API int32_t spb_#{lib}_class_of(void *handle);\n"
+      out += "/* ハンドルが公開クラス cls か、その子孫のインスタンスなら 1、そうでなければ 0 */\n"
+      out += "SPB_API int32_t spb_#{lib}_is_a(void *handle, int32_t cls);\n"
+      out
+    end
+
+    def self.class_source(lib, model)
+      return "" if model.classes.empty?
+      order = model.class_order
+      n = order.length
+      <<C
+/* ---- ハンドルの実際のクラス ----
+   公開クラスを深い順（子孫が先）に並べ、最初に is_a が真になったものを実際のクラスとする
+   （公開していない子孫のクラスなら、一番近い公開された祖先になる） */
+static const char *const spb__classes[#{n}] = { #{order.map { |c| "\"#{c}\"" }.join(", ")} };
+static sp_int spb__class_cids[#{n}] = { #{order.map { "-1" }.join(", ")} };
+
+static int spb__is_a(void *h, int32_t i) {
+  sp_int got = *(sp_int *)h;
+  return got == spb__class_id(spb__classes[i], &spb__class_cids[i]) ||
+         (sp_class_kind_of_name_fn && sp_class_kind_of_name_fn((int)got, spb__classes[i]));
+}
+
+typedef struct { void *h; int32_t cls; int32_t out; } spb__class_ctx;
+
+static void spb__class_of_body(void *p) {
+  spb__class_ctx *c = (spb__class_ctx *)p;
+  if (spb__hfind(c->h) == (size_t)-1) return;
+  for (int32_t i = 0; i < #{n}; i++) {
+    if (spb__is_a(c->h, i)) { c->out = i; return; }
+  }
+}
+
+static void spb__is_a_body(void *p) {
+  spb__class_ctx *c = (spb__class_ctx *)p;
+  if (spb__hfind(c->h) == (size_t)-1) return;
+  c->out = spb__is_a(c->h, c->cls) ? 1 : 0;
+}
+
+SPB_API int32_t spb_#{lib}_class_of(void *handle) {
+  spb__class_ctx c = { handle, 0, -1 };
+  if (!handle || spb__call(spb__class_of_body, &c, NULL)) return -1;
+  return c.out;
+}
+
+SPB_API int32_t spb_#{lib}_is_a(void *handle, int32_t cls) {
+  spb__class_ctx c = { handle, cls, 0 };
+  if (!handle || cls < 0 || cls >= #{n} || spb__call(spb__is_a_body, &c, NULL)) return 0;
+  return c.out;
+}
 C
     end
 

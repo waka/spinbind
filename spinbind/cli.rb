@@ -95,10 +95,12 @@ TXT
     # クラスを公開する場合は、ファサードを生成してそれを spinel の入口にする
     entries = config.entries.dup
     fns = []
+    parents = {}
     unless config.classes.empty?
       res = Facade.generate(config, tc, flags, dir)
       entry = res[0]
       fns = res[1]
+      parents = res[2]
       fns.each { |f| entries.push(f.entry) }
     end
     # --print-build を付けると、C と契約ヘッダの出力に加えてビルド材料が標準出力に出る
@@ -124,6 +126,8 @@ TXT
     # C の出力で警告は表示済みなので、ここでは標準エラーごと捨てる
     raise Error, "spinel --emit-types に失敗しました" unless Util.run(tcmd + " 2> /dev/null", true)
     defs = EmitTypes.collect(File.read(j_out), entries, config.root)
-    Analysis.new(Types.build(config, funcs, defs, init_func, entries, fns), info, c_out)
+    model = Types.build(config, funcs, defs, init_func, entries, fns)
+    model.parents = parents
+    Analysis.new(model, info, c_out)
   end
 end

@@ -54,9 +54,11 @@ module Spinbind
       out
     end
 
-    def self.all_params(e)
+    def self.all_params(lib, e)
       ps = []
-      e.params.each { |p| ps.concat(in_params(p)) }
+      e.own_params.each { |p| ps.concat(in_params(p)) }
+      # ブロック: ホストの関数と、その関数に渡す状態
+      ps.push("#{block_type(lib, e)} spb_blk", "void *spb_blk_ctx") if e.block
       ps.concat(out_params(e.ret))
       ps.push("spb_error *spb_err")
       ps
@@ -70,7 +72,7 @@ module Spinbind
     end
 
     def self.prototype(lib, e)
-      "SPB_API int32_t #{Names.shim_func(lib, e)}(#{all_params(e).join(", ")})"
+      "SPB_API int32_t #{Names.shim_func(lib, e)}(#{all_params(lib, e).join(", ")})"
     end
 
     # ---- 公開ヘッダ ----
@@ -112,7 +114,13 @@ typedef struct { spb_bytes cls; spb_bytes msg; } spb_error;
    オブジェクトは void * のハンドルで受け渡す（nil は NULL） */
 C
       model.entries.each do |e|
-        out += "\n/* #{e.ruby_name}: (#{e.params.map { |p| p.ty.rbs }.join(", ")}) -> #{e.ret.rbs} */\n"
+        if e.block
+          bsig = "(#{e.block.params.map { |t| t.rbs }.join(", ")}) -> #{e.block.ret.rbs}"
+          out += "\n/* #{e.ruby_name} のブロック #{bsig}。0 = 成功、1 = 例外（err の cls / msg は spb_#{lib}_alloc で確保する） */\n"
+          out += "typedef int32_t (*#{block_type(lib, e)})(#{block_c_params(e).join(", ")});\n"
+        end
+        sig = "(#{e.own_params.map { |p| p.ty.rbs }.join(", ")})#{e.block ? " { ... }" : ""} -> #{e.ret.rbs}"
+        out += "\n/* #{e.ruby_name}: #{sig} */\n"
         out += prototype(lib, e) + ";\n"
       end
       out += class_header(lib, model)
@@ -120,6 +128,8 @@ C
 
 /* 戻り値として受け取った spb_bytes / spb_list の ptr を解放する */
 SPB_API void spb_#{lib}_free(void *ptr);
+/* ブロックの戻り値の文字列と、ブロックが返す例外の cls / msg を確保する（ライブラリが解放する） */
+SPB_API void *spb_#{lib}_alloc(size_t n);
 /* オブジェクトのハンドル（void *）。戻り値で受け取ったハンドルは参照を 1 つ持っている。
    使い終わったら release する。複製するときは retain する */
 SPB_API void spb_#{lib}_retain(void *handle);
@@ -283,6 +293,36 @@ static void *spb__wrap(void *p, int nullable, const char *what) {
   }
   spb__hretain(p);
   return p;
+}
+
+/* ブロックの中のホストの関数が返した例外を、Ruby の例外として raise する。cls / msg はホストが
+   spb_<lib>_alloc で確保したもの。メッセージは longjmp の後で読まれるので静的な領域にコピーしてから解放する */
+static char spb__hostcls[128];
+static void spb__raise_host(spb_error *e) {
+  snprintf(spb__hostcls, sizeof spb__hostcls, "%.*s", e->cls.ptr ? (int)e->cls.len : 0, e->cls.ptr ? (const char *)e->cls.ptr : "");
+  snprintf(spb__msgbuf, sizeof spb__msgbuf, "%.*s", e->msg.ptr ? (int)e->msg.len : 0, e->msg.ptr ? (const char *)e->msg.ptr : "");
+  free(e->cls.ptr);
+  free(e->msg.ptr);
+  sp_raise_cls(spb__hostcls[0] ? spb__hostcls : "RuntimeError", spb__msgbuf);
+}
+
+/* ブロックが返した文字列（ホストが spb_<lib>_alloc で確保したもの）を FFI の :binstr の戻り値にする。
+   spinel は戻ってすぐに長さ sp_ffi_bin_len 分をコピーするので、使い回す領域に移して元を解放する */
+static char *spb__strbuf;
+static size_t spb__strcap;
+static const char *spb__host_str(spb_bytes *o) {
+  size_t n = o->len;
+  if (n + 1 > spb__strcap) {
+    char *p = (char *)realloc(spb__strbuf, n + 1);
+    if (!p) { free(o->ptr); sp_raise_cls("NoMemoryError", "spinbind: failed to allocate memory"); }
+    spb__strbuf = p;
+    spb__strcap = n + 1;
+  }
+  if (n) memcpy(spb__strbuf, o->ptr, n);
+  spb__strbuf[n] = 0;
+  free(o->ptr);
+  sp_ffi_bin_len = (int)n;
+  return spb__strbuf;
 }
 
 /* 公開クラスの Spinel のクラス番号（boxed の値の cls_id）を名前から引く。初回に一度だけ、生成コードが
@@ -466,9 +506,9 @@ static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
     return 1;
   }
   if (pthread_equal(pthread_self(), spb__thread)) {
-    /* 呼び出しの中（コールバックなど）からの再入。待つと自分を待ってデッドロックする */
-    spb__set_err(err, "ThreadError", "spinbind: reentrant call into the core from inside a call");
-    return 1;
+    /* 呼び出しの中（ブロックの中のホストの関数）からの再入。ディスパッチスレッドが world の中で
+       呼び出しを実行している最中なので、待たずにその場で実行する（待つと自分を待ってデッドロックする） */
+    return spb__run(body, ctx, err);
   }
   spb__req r = { body, ctx, err, 0, NULL };
   pthread_mutex_lock(&spb__lock);
@@ -490,10 +530,17 @@ static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
 }
 #else
 /* ---- スレッドを使わないコア: 呼び出し元のスレッドで、mutex で直列化して実行する ---- */
+/* このスレッドが呼び出しの中にいる深さ。ブロックの中のホストの関数からの再入は、ロックを取らずにその場で
+   実行する（ロックは自分が持っているので、取り直すとデッドロックする） */
+static __thread int spb__depth;
+
 static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
   if (err) memset(err, 0, sizeof *err);
+  if (spb__depth > 0) return spb__run(body, ctx, err);
   pthread_mutex_lock(&spb__lock);
+  spb__depth++;
   int32_t rc = spb__run(body, ctx, err);
+  spb__depth--;
   pthread_mutex_unlock(&spb__lock);
   return rc;
 }
@@ -633,6 +680,8 @@ C
 
 SPB_API void spb_#{lib}_free(void *ptr) { free(ptr); }
 
+SPB_API void *spb_#{lib}_alloc(size_t n) { return malloc(n ? n : 1); }
+
 /* ハンドル表は GC の mark から読まれるので、書き換えは呼び出しと同じ経路で行う
    （スレッドを使うコアでは、ディスパッチスレッドが world の中にいる間だけ書き換わる）。
    retain / release は void なので spb__call のエラーは捨てる。本体が実行されないのは次の場合だけで、
@@ -668,21 +717,24 @@ C
 
     def self.entry_source(lib, e)
       id = Names.local(e)
-      decls = all_params(e)
+      decls = all_params(lib, e)
       fields = decls.map { |d| "  " + d.sub("SPB_API ", "") + ";" }.join("\n")
       body = ""
       args = []
-      e.params.each do |p|
+      e.own_params.each do |p|
         body += in_convert(p)
         args.push("a_" + p.name)
       end
+      # ブロック: ファサードの関数には、ホストの関数ポインタと状態を整数として渡す（ブロックの中の FFI が受け取る）
+      args.push("(sp_int)(intptr_t)c->spb_blk", "(sp_int)(intptr_t)c->spb_blk_ctx") if e.block
       call = "#{e.c_func}(#{args.join(", ")})"
       body += e.ret.void? ? "  #{call};\n" : "  #{e.ret.ctype.sub("*", " *")} r = #{call};\n"
       body += out_convert(e.ret)
       names = decls.map { |d| param_name(d) }
       init = names.map { |n| "#{n}" }.join(", ")
+      tramp = e.block ? trampoline(lib, e) : ""
       <<C
-
+#{tramp}
 /* ---- #{e.ruby_name} ---- */
 typedef struct {
 #{fields}
@@ -853,6 +905,90 @@ C
 #{pre}  if (!r) {
 #{nil_branch}  }
   #{conv}
+C
+    end
+
+    # ブロックの関数の型名
+    def self.block_type(lib, e)
+      Names.shim_func(lib, e) + "_block"
+    end
+
+    # ファサードの関数名（ブロックの中の FFI が呼ぶ shim の関数名に使う）
+    def self.facade_name(e)
+      e.c_func.sub("sp_SpinbindFacade_s_", "")
+    end
+
+    # ホストのブロックの関数の引数（ctx、ブロックの引数、戻り値の出力、err）
+    def self.block_c_params(e)
+      ps = ["void *ctx"]
+      e.block.params.each_with_index do |t, i|
+        case t.kind
+        when "int" then ps.push("int64_t a#{i}")
+        when "float" then ps.push("double a#{i}")
+        when "bool" then ps.push("uint8_t a#{i}")
+        when "str" then ps.push("const uint8_t *a#{i}", "size_t a#{i}_len")
+        else ps.push("void *a#{i}")
+        end
+      end
+      r = { "int" => "int64_t *out", "float" => "double *out", "bool" => "uint8_t *out", "str" => "spb_bytes *out" }[e.block.ret.kind]
+      ps.push(r) unless r.nil?
+      ps.push("spb_error *err")
+      ps
+    end
+
+    # ブロックの中から FFI で呼ばれる関数。ホストの関数を呼び、例外なら Ruby の例外にする。
+    # 引数の型はファサードの ffi_func の宣言（整数とポインタは size_t）と合わせる
+    def self.trampoline(lib, e)
+      cps = ["size_t spb_fp", "size_t spb_ctx"]
+      hargs = ["(void *)(uintptr_t)spb_ctx"]
+      pre = ""
+      post = ""
+      e.block.params.each_with_index do |t, i|
+        case t.kind
+        when "int"
+          cps.push("size_t a#{i}")
+          hargs.push("(int64_t)a#{i}")
+        when "float"
+          cps.push("double a#{i}")
+          hargs.push("a#{i}")
+        when "bool"
+          cps.push("int a#{i}")
+          hargs.push("(uint8_t)(a#{i} != 0)")
+        when "str"
+          cps.push("const char *a#{i}", "size_t a#{i}_len")
+          hargs.push("(const uint8_t *)a#{i}", "a#{i}_len")
+        else
+          # オブジェクトはファサードのスロットから取り出す（FFI は Ruby のオブジェクトを渡せない）。
+          # 呼び出しの間だけハンドル表に入れて渡す（ホストには借りたハンドルとして見える）
+          hargs.push("a#{i}")
+          pre += "  void *a#{i} = (void *)sp_SpinbindSlot_s_take_#{facade_name(e)}_#{i}();\n"
+          pre += "  if (a#{i}) spb__hretain(a#{i});\n"
+          post += "  if (a#{i}) spb__hrelease(a#{i});\n"
+        end
+      end
+      rk = e.block.ret.kind
+      cret = { "void" => "void", "int" => "size_t", "float" => "double", "bool" => "int", "str" => "const char *" }[rk]
+      odecl = { "void" => "", "int" => "  int64_t out = 0;\n", "float" => "  double out = 0;\n", "bool" => "  uint8_t out = 0;\n",
+                "str" => "  spb_bytes out = { NULL, 0 };\n" }[rk]
+      hargs.push("&out") unless rk == "void"
+      hargs.push("&e")
+      conv = case rk
+             when "void" then ""
+             when "int" then "  return (size_t)out;\n"
+             when "float" then "  return out;\n"
+             when "bool" then "  return out ? 1 : 0;\n"
+             else "  return spb__host_str(&out);\n"
+             end
+      <<C
+
+/* #{e.ruby_name} のブロックの中から FFI で呼ばれる */
+#{cret} spb__blk_#{lib}_#{facade_name(e)}(#{cps.join(", ")}) {
+  #{block_type(lib, e)} f = (#{block_type(lib, e)})(uintptr_t)spb_fp;
+  spb_error e;
+  memset(&e, 0, sizeof e);
+#{odecl}#{pre}  int32_t rc = f(#{hargs.join(", ")});
+#{post}  if (rc) spb__raise_host(&e);
+#{conv}}
 C
     end
 

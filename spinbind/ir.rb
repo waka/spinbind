@@ -53,10 +53,21 @@ module Spinbind
   #   role:       "fn"（モジュール関数）/ "ctor"（クラスの new）/ "method"（インスタンスメソッド）
   #   cls, rmeth: role が ctor / method のときの元のクラス名とメソッド名。
   #               method の場合、params の先頭はレシーバ（self_）
-  class Entry
-    attr_reader :mod, :meth, :c_func, :params, :ret, :location, :role, :cls, :rmeth
+  # ブロックの型。params: ブロックの引数の Ty の配列、ret: ブロックの戻り値の Ty
+  class BlockSig
+    attr_reader :params, :ret
 
-    def initialize(mod, meth, c_func, params, ret, location, role = "fn", cls = "", rmeth = "")
+    def initialize(params, ret)
+      @params = params
+      @ret = ret
+    end
+  end
+
+  class Entry
+    # block: ブロックを取るなら BlockSig（params の末尾 2 つはファサードが足したホストの関数ポインタと状態）
+    attr_reader :mod, :meth, :c_func, :params, :ret, :location, :role, :cls, :rmeth, :block
+
+    def initialize(mod, meth, c_func, params, ret, location, role = "fn", cls = "", rmeth = "", block = nil)
       @mod = mod
       @meth = meth
       @c_func = c_func
@@ -66,6 +77,7 @@ module Spinbind
       @role = role
       @cls = cls
       @rmeth = rmeth == "" ? meth : rmeth
+      @block = block
     end
 
     # role: "fn"（モジュール関数）、"ctor"（new）、"method"（インスタンスメソッド）、"cmethod"（クラスメソッド）
@@ -76,9 +88,16 @@ module Spinbind
       @mod + "." + @meth
     end
 
-    # ホスト側から見える引数（インスタンスメソッドのレシーバを除く）
+    # ホスト側から見える引数（インスタンスメソッドのレシーバと、ブロックの関数ポインタ・状態を除く）
     def host_params
-      @role == "method" ? @params[1, @params.length - 1] : @params
+      ps = @role == "method" ? @params[1, @params.length - 1] : @params
+      ps = ps[0, ps.length - 2] if @block
+      ps
+    end
+
+    # ブロックの関数ポインタと状態を除いた、関数そのものの引数（レシーバを含む）
+    def own_params
+      @block ? @params[0, @params.length - 2] : @params
     end
   end
 

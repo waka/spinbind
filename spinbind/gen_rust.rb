@@ -215,7 +215,7 @@ pub mod ffi {
     extern "C" {
 RS
       model.entries.each do |e|
-        params = GenShim.all_params(e).map { |d| ffi_param(d) }
+        params = GenShim.all_params(lib, e).map { |d| ffi_param(d) }
         out += "        pub fn #{Names.shim_func(lib, e)}(#{params.join(", ")}) -> i32;\n"
       end
       out += <<RS

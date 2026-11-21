@@ -26,3 +26,16 @@ n = Spinbind::Rbs.parse_sig("() -> nil", "n")
 puts Spinbind::Types.same_shape?(a, b)
 puts Spinbind::Types.same_shape?(a, c)
 puts Spinbind::Types.same_shape?(v, n)
+
+# ブロックの型
+bs = Spinbind::Rbs.parse_sig("(Integer) { (String, Item) -> bool } -> Integer", "bs")
+puts [bs.params.join(","), bs.block.params.join(","), bs.block.ret, bs.ret, bs.block.block.nil?].join(" | ")
+nb = Spinbind::Rbs.parse_sig("() { () -> void } -> void", "nb")
+puts [nb.params.length, nb.block.params.length, nb.block.ret].join(" | ")
+puts Spinbind::Rbs.parse_sig("(Integer) -> Integer", "x").block.nil?
+begin
+  Spinbind::Rbs.parse_sig("() { () { () -> void } -> void } -> void", "nested")
+  puts "nested: unexpected ok"
+rescue Spinbind::Error => e
+  puts "nested: error"
+end

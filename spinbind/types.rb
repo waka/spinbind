@@ -113,6 +113,18 @@ module Spinbind
       Ty.new(k[0], k[1], rbs, ctype)
     end
 
+    # ブロックの引数と戻り値の型（ファサードが受け渡せる型だけになっている）。ctype は使わない
+    def self.block_tys(block, label, classes)
+      ps = block.params.map do |r|
+        k = kind_of(r, classes)
+        raise Error, "#{label}: ブロックの引数の型 `#{r}` は受け渡せません" if k.nil?
+        Ty.new(k[0], k[1], r, "", k[2])
+      end
+      rk = base(block.ret) == "void" ? ["void", false, ""] : kind_of(block.ret, classes)
+      raise Error, "#{label}: ブロックの戻り値の型 `#{block.ret}` は受け渡せません" if rk.nil?
+      BlockSig.new(ps, Ty.new(rk[0], rk[1], block.ret, "", rk[2]))
+    end
+
     # RBS の型表記を比較用に正規化する（空白と末尾の ? を除く。nil と void は同じ扱い）
     def self.base(rbs)
       t = rbs.gsub(" ", "")
@@ -151,6 +163,8 @@ module Spinbind
       entries = []
       errors = []
       names.each do |name|
+        # ファサードの内部の関数（shim だけが呼ぶ）は IR に入れない
+        next if name.start_with?(Facade::SLOT_MODULE + ".")
         fn = fns.find { |x| x.entry == name }
         label = name
         unless fn.nil?
@@ -192,8 +206,11 @@ module Spinbind
             pname = cp[1].start_with?("lv_") ? cp[1][3, cp[1].length - 3] : cp[1]
             params.push(Param.new(pname, make_ty(sig.params[i], cp[0], "#{label} の引数 #{pname}", config.classes)))
           end
-          # 生成コード（C の shim、Rust、C#）は spb で始まる名前を内部で使う（spb_out、spbOut など）
-          params.each do |p|
+          # 生成コード（C の shim、Rust、C#）は spb で始まる名前を内部で使う（spb_out、spbOut など）。
+          # ブロックを取る関数の末尾の spb_blk_fp / spb_blk_ctx はファサードが足したもの
+          has_block = !fn.nil? && !fn.block.nil?
+          params.each_with_index do |p, i|
+            next if has_block && i >= params.length - 2
             if p.name.start_with?("spb")
               raise Error, "#{label} の引数 #{p.name}: spb で始まる引数名は spinbind が内部で使うので、別の名前にしてください"
             end
@@ -202,10 +219,14 @@ module Spinbind
           params.each do |p|
             raise Error, "#{label} の引数 #{p.name}: void は引数にできません" if p.ty.void?
           end
+          block = has_block ? block_tys(fn.block, label, config.classes) : nil
           if fn.nil?
             entries.push(Entry.new(mod, meth, cname, params, ret, sig.location))
+          elsif fn.role == "fn"
+            # ブロックを取るモジュール関数。名前は元のモジュールと関数（cls がモジュール名）
+            entries.push(Entry.new(fn.cls, fn.rmeth, cname, params, ret, fn.location, "fn", "", fn.rmeth, block))
           else
-            entries.push(Entry.new(mod, meth, cname, params, ret, fn.location, fn.role, fn.cls, fn.rmeth))
+            entries.push(Entry.new(mod, meth, cname, params, ret, fn.location, fn.role, fn.cls, fn.rmeth, block))
           end
         rescue Error => e
           errors.push(e.message)

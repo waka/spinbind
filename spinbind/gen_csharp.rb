@@ -156,7 +156,7 @@ XML
       ns = config.csharp_namespace
       decls = ""
       model.entries.each do |e|
-        params = GenShim.all_params(e).map { |d| ffi_param(d) }
+        params = GenShim.all_params(lib, e).map { |d| ffi_param(d) }
         decls += "        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]\n"
         decls += "        internal static extern int #{Names.shim_func(lib, e)}(#{params.join(", ")});\n\n"
       end

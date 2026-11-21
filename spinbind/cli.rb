@@ -96,12 +96,17 @@ TXT
     entries = config.entries.dup
     fns = []
     parents = {}
-    unless config.classes.empty?
-      res = Facade.generate(config, tc, flags, dir)
+    # クラスやブロックを取る関数を公開する場合は、ファサードを生成してそれを spinel の入口にする。
+    # ブロックを取るモジュール関数は、元の関数ではなくファサードの関数を公開する
+    res = Facade.generate(config, tc, flags, dir)
+    unless res[0].nil?
       entry = res[0]
       fns = res[1]
       parents = res[2]
+      entries = entries.reject { |x| res[3].include?(x) }
       fns.each { |f| entries.push(f.entry) }
+      # ブロックに渡されたオブジェクトを取り出す SpinbindSlot.take_*（shim が C から呼ぶ。ホストには公開しない）
+      res[4].each { |t| entries.push(t) }
     end
     # --print-build を付けると、C と契約ヘッダの出力に加えてビルド材料が標準出力に出る
     info_out = File.join(dir, "build_info.txt")

@@ -4,3 +4,7 @@ false
 true
 false
 true
+Integer | String,Item | bool | Integer | true
+0 | 0 | void
+true
+nested: error

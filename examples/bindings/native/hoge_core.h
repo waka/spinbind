@@ -60,6 +60,8 @@ SPB_API int32_t spb_hoge_core_hoge_check(int64_t n, int64_t *spb_out, spb_error 
 
 /* 戻り値として受け取った spb_bytes / spb_list の ptr を解放する */
 SPB_API void spb_hoge_core_free(void *ptr);
+/* ブロックの戻り値の文字列と、ブロックが返す例外の cls / msg を確保する（ライブラリが解放する） */
+SPB_API void *spb_hoge_core_alloc(size_t n);
 /* オブジェクトのハンドル（void *）。戻り値で受け取ったハンドルは参照を 1 つ持っている。
    使い終わったら release する。複製するときは retain する */
 SPB_API void spb_hoge_core_retain(void *handle);

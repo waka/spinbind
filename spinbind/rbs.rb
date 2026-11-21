@@ -6,12 +6,14 @@
 # nil 許容かどうかはこの注釈を正とする。
 module Spinbind
   class Sig
-    attr_reader :params, :ret, :location   # params: RBS の型表記の配列
+    # params: RBS の型表記の配列。block: ブロックの型（`{ (String) -> bool }`）の Sig、無ければ nil
+    attr_reader :params, :ret, :location, :block
 
-    def initialize(params, ret, location)
+    def initialize(params, ret, location, block = nil)
       @params = params
       @ret = ret
       @location = location
+      @block = block
     end
   end
 
@@ -30,13 +32,25 @@ module Spinbind
       nil
     end
 
-    # "(Integer, String?) -> Array[Integer]" を分解する
-    def self.parse_sig(s, location)
+    # "(Integer, String?) -> Array[Integer]" を分解する。ブロックの型
+    # （"(Integer) { (String) -> bool } -> Integer"）も読む（ブロックの中にブロックは書けない）
+    def self.parse_sig(s, location, in_block = false)
       raise Error, "#{location}: RBS 注釈は `(引数) -> 戻り値` の形で書いてください: #{s}" unless s.start_with?("(")
       close = matching_paren(s, 0)
       raise Error, "#{location}: RBS 注釈の括弧が閉じていません: #{s}" if close < 0
       inner = s[1, close - 1].strip
       rest = s[close + 1, s.length - close - 1].strip
+      block = nil
+      if rest.start_with?("?{")
+        raise Error, "#{location}: 省略可能なブロック（`?{ ... }`）はエクスポートできません: #{s}"
+      end
+      if rest.start_with?("{")
+        raise Error, "#{location}: ブロックの型の中にブロックは書けません: #{s}" if in_block
+        e = matching_brace(rest, 0)
+        raise Error, "#{location}: RBS 注釈のブロックの `{` が閉じていません: #{s}" if e < 0
+        block = parse_sig(rest[1, e - 1].strip, location, true)
+        rest = rest[e + 1, rest.length - e - 1].strip
+      end
       raise Error, "#{location}: RBS 注釈に `-> 戻り値` がありません: #{s}" unless rest.start_with?("->")
       ret = rest[2, rest.length - 2].strip
       params = []
@@ -48,7 +62,19 @@ module Spinbind
         end
         params.push(drop_param_name(p))
       end
-      Sig.new(params, ret, location)
+      Sig.new(params, ret, location, block)
+    end
+
+    def self.matching_brace(s, pos)
+      d = 0
+      j = pos
+      while j < s.length
+        d += 1 if s[j] == "{"
+        d -= 1 if s[j] == "}"
+        return j if d == 0
+        j += 1
+      end
+      -1
     end
 
     # "Integer count" のように名前付きで書かれた引数から型だけを取り出す

@@ -92,6 +92,18 @@ run_in test/e2e/inh_rust "$TMP/out_inh_rust.txt" cargo run -q
 diff -u test/e2e/inh_rust/expected.txt "$TMP/out_inh_rust.txt"
 echo "e2e: Rust inheritance ok"
 
+# ブロック（呼び出しの中で使い切るもの）: test/e2e/blk_core を C で確認する。値の受け渡し、ブロックの戻り値、
+# ブロックが返した例外、ブロックの中からの再入（入れ子も）。blkt_core はスレッドを使うコアで同じことを確かめる
+for c in blk blkt; do
+  (cd test/e2e/${c}_core && spin run spinbind)
+  BN="$ROOT/test/e2e/${c}_core/bindings/native"
+  BL="$BN/$(basename "$L")"
+  cc -O1 -Wall -I"$BN" test/e2e/${c}_c/main.c "$BL/lib$c.a" $(cat "$BL/$c.libs") -lpthread -o "$TMP/${c}_host"
+  run_in . "$TMP/out_${c}_c.txt" timeout 120 "$TMP/${c}_host"
+  diff -u test/e2e/${c}_c/expected.txt "$TMP/out_${c}_c.txt"
+  echo "e2e: C blocks ($c) ok"
+done
+
 # スレッドを使うコア: test/e2e/thr_core を C（静的 / 共有ライブラリ / dlopen / Windows DLL / LoadLibrary）と Rust で確認する（C# は下）。
 # 複数のホストスレッドからの呼び出し、裏の Thread が GC を起こしている間の呼び出し、
 # 呼び出しから戻った後も動き続ける Thread（init で起こしたものを含む）

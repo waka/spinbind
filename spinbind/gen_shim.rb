@@ -717,6 +717,20 @@ C
   }
 C
       when "obj_array"
+        if t.ctype == "sp_PolyArray*"
+          # 要素が boxed の配列。boxed の値には、オブジェクト自身のクラス番号を付ける（Spinel はこれで呼び分ける）
+          return <<C
+  sp_PolyArray *#{a} = NULL;
+  SP_GC_ROOT(#{a});
+  if (!(#{nil_test})) {
+    #{a} = sp_PolyArray_new();
+    for (size_t i = 0; i < c->#{n}_len; i++) {
+      void *o = spb__unwrap(c->#{n}[i], 0, "#{t.cls}", &spb__cid_#{t.cls});
+      sp_PolyArray_push(#{a}, sp_box_obj(o, (int)*(sp_int *)o));
+    }
+  }
+C
+        end
         # 要素はハンドル表で確かめてから入れる（要素は表にあるので、配列だけを GC root にすればよい）
         return <<C
   sp_PtrArray *#{a} = NULL;
@@ -767,7 +781,15 @@ C
              when "int_array" then "spb__out_int_array(r, c->spb_out);"
              when "float_array" then "spb__out_float_array(r, c->spb_out);"
              when "str_array" then "spb__out_str_array(r, c->spb_out);"
-             when "obj_array" then "spb__out_obj_array(r, c->spb_out, \"spinbind: nil element in #{t.rbs}\");"
+             when "obj_array"
+               if t.ctype == "sp_PolyArray*"
+                 # 要素が boxed の配列。全部が該当クラス（か子孫）のインスタンスかを先に確かめてから確保する
+                 "{ sp_int cid = spb__class_id(\"#{t.cls}\", &spb__cid_#{t.cls}); " \
+                   "spb__check_obj_values(r, cid, \"#{t.cls}\", \"spinbind: an element of #{t.rbs} is not a #{t.cls}\"); " \
+                   "spb__out_obj_values(r, c->spb_out); }"
+               else
+                 "spb__out_obj_array(r, c->spb_out, \"spinbind: nil element in #{t.rbs}\");"
+               end
              else hash_out(t.kind, t)
              end
       nil_branch = if t.nullable

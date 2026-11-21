@@ -90,6 +90,23 @@ int main(void) {
   spb_inh_release(an);
   /* 解放済みのハンドルは -1 / 0 */
   printf("released: class_of=%d is_a=%d\n", spb_inh_class_of(an), spb_inh_is_a(an, spb_inh_class_Animal));
+  /* 親の型の配列: 混ざった配列を返す（boxed）・受け取る（ポインタの配列） */
+  spb_list al;
+  if (spb_inh_zoo_all(&al, &err) == 0) {
+    void **as = (void **)al.ptr;
+    printf("all: %zu, class_of:", al.len);
+    for (size_t k = 0; k < al.len; k++) printf(" %d", spb_inh_class_of(as[k]));
+    printf("\n");
+    print_str("chorus(all)", spb_inh_zoo_chorus((void *const *)as, al.len, &s, &err), &s, &err);
+    /* Array[Dog] の引数に Cat が混ざれば TypeError */
+    print_str("walk_all(all)", spb_inh_zoo_walk_all((void *const *)as, al.len, &s, &err), &s, &err);
+    for (size_t k = 0; k < al.len; k++) spb_inh_release(as[k]);
+    spb_inh_free(al.ptr);
+  } else {
+    show_err(&err);
+  }
+  void *dp[2] = { d2, pup };
+  print_str("walk_all(dog, puppy)", spb_inh_zoo_walk_all(dp, 2, &s, &err), &s, &err);
   spb_inh_release(d2);
   spb_inh_release(pup);
 

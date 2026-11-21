@@ -8,6 +8,11 @@ is Dog: d0 fetches
 a1 as Dog: True
 speaks: Woof,Meow,Yip
 same object: True
+all: Dog,Cat,Puppy
+chorus: Woof,Meow,Yip / Woof,Meow,Yip
+dogs: Dog,Puppy / walk_all: d fetches,p fetches
+walk_all ok
+cats: c1,c2
 voices: a=Woof b=Meow
 pet rex: Woof Dog
 pet tama: Meow Cat

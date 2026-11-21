@@ -93,8 +93,9 @@ module Spinbind
       if k[0] == "obj_array"
         # nil 許容にすると spinel は boxed（sp_RbVal）にするので、型付きで受け渡せない
         raise Error, "#{what}: `#{rbs}` はエクスポートできません（nil 許容のオブジェクトの配列は spinel が boxed にします）" if k[1]
-        # spinel はオブジェクトの配列をポインタの配列（sp_PtrArray）にする。要素のクラスは RBS から取る
-        if ctype != "sp_PtrArray*"
+        # spinel はオブジェクトの配列をポインタの配列（sp_PtrArray）にする。継承関係のあるクラスの
+        # インスタンスが混ざる配列を返すときは、要素が boxed の配列（sp_PolyArray）になる。要素のクラスは RBS から取る
+        if ctype != "sp_PtrArray*" && ctype != "sp_PolyArray*"
           raise Error, "#{what}: RBS は `#{rbs}` ですが、spinel のコンパイル結果は `#{ctype}` です"
         end
         return Ty.new("obj_array", k[1], rbs, ctype, k[2])
@@ -130,7 +131,8 @@ module Spinbind
       return true if base(annotated) == base(inferred)
       k = kind_of(annotated, classes)
       return false if k.nil?
-      return base(inferred) == "untyped" if k[0] == "obj_array"
+      # sp_PolyArray のときは Array[untyped] と出る
+      return base(inferred) == "untyped" || base(inferred) == "Array[untyped]" if k[0] == "obj_array"
       # Hash[String, Item] は Hash[String, untyped] と出る
       return base(inferred) == "Hash[String,untyped]" if k[0] == "str_obj_hash"
       false

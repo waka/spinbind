@@ -21,3 +21,7 @@ raised TypeError: spinbind: Dog expected but got Animal
 class_of: dog=1 cat=1 puppy=1 animal=1 any(1)=1
 is_a: puppy<Animal=1 puppy<Dog=1 cat<Dog=0 animal<Dog=0
 released: class_of=-1 is_a=0
+all: 3, class_of: 1 2 0
+chorus(all): Woof,Meow,Yip
+raised TypeError: spinbind: Dog expected but got Cat
+walk_all(dog, puppy): pochi fetches,chibi fetches

@@ -55,6 +55,24 @@ module Zoo
   #: (Hash[String, Animal]) -> String
   def self.voices(h) = h.keys.sort.map { |k| "#{k}=#{h[k].speak}" }.join(" ")
 
+  # 親の型の配列。子クラスのインスタンスが混ざる配列を返すと、spinel は要素を boxed にする（sp_PolyArray）
+  #: () -> Array[Animal]
+  def self.all = [Dog.new("d"), Cat.new("c"), Puppy.new("p")]
+
+  # 受け取る側はポインタの配列（sp_PtrArray）。要素は自分のクラス番号を持つので呼び分けられる
+  #: (Array[Animal]) -> String
+  def self.chorus(xs) = xs.map { |x| x.speak }.join(",")
+
+  #: () -> Array[Dog]
+  def self.dogs = [Dog.new("d"), Puppy.new("p")]
+
+  #: (Array[Dog]) -> String
+  def self.walk_all(xs) = xs.map { |x| x.fetch }.join(",")
+
+  # 子クラスの混ざらない配列はポインタの配列のまま
+  #: () -> Array[Cat]
+  def self.cats = [Cat.new("c1"), Cat.new("c2")]
+
   #: () -> Hash[String, Animal]
   def self.pets
     h = {}

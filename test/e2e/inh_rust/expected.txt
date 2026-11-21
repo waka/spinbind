@@ -9,5 +9,11 @@ not a Dog: c1
 upcast same object: true
 round trip: Yip
 voices: a=Woof b=Meow
+all: ["d:true", "c:false", "p:true"]
+chorus: Woof,Meow,Yip
+chorus(mixed): Woof,Meow,Yip
+dogs: 2 / walk_all: d fetches,p fetches
+walk_all(dogs): rex fetches,x fetches
+cats: c1,c2
 pet rex: Woof dog=true
 pet tama: Meow dog=false

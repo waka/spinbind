@@ -308,7 +308,7 @@ if (a is Dog d) d.Fetch();
 - Rust: 子クラスは `Deref<Target = 親>`、`AsRef` / `Borrow` / `From`（すべての祖先）を実装します。nil 許容の引数（`Option<&Animal>`）には `Some(dog.as_ref())` のように渡します。
 - C#: 子クラスは親クラスを継承し、子孫の無いクラスだけが `sealed` です。オブジェクトを返すところ（配列の要素、Hash の値を含む）では、実際のクラスに一番近い公開クラスのオブジェクトを作ります。
 - 親クラスで公開しているメソッドは、子クラスには生成しません（継承や `Deref` で親のものを使います）。親クラスを `classes` に入れない場合は、継承したメソッドを子クラスに直接生成します。
-- 親クラスの配列（`Array[Animal]`）は、spinel が要素を boxed にするので未対応です。
+- 親クラスの配列（`Array[Animal]`）や Hash（`Hash[String, Animal]`）には、子クラスのインスタンスを混ぜて渡せ、混ざったものを受け取れます（C# では要素も実際のクラスのオブジェクトになります）。
 
 ### 公開できないもの
 
@@ -465,7 +465,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - 引数を破壊的に変更するメソッドは、spinel がコンパイルを拒否します（値はコピーで渡るので、変更しても呼び出し側には届きません）。
 - C を同梱する spin パッケージ（`[package] sources`）には、まだ対応していません。
 - macOS は未対応です。
-- Integer をキーにしてオブジェクトを値にする Hash（`Hash[Integer, TodoList]`）、親クラスの配列（`Array[Animal]`）、クラスメソッドは未対応です。
+- Integer をキーにしてオブジェクトを値にする Hash（`Hash[Integer, TodoList]`）、クラスメソッドは未対応です。
 
 ## 開発
 

@@ -25,6 +25,25 @@ Animal[] all = { dog, cat, pup };
 Console.WriteLine($"speaks: {string.Join(",", all.Select(a => a.Speak()))}");
 Console.WriteLine($"same object: {all[2].SameObject(pup)}");
 
+// 親の型の配列: 要素も実際のクラスのオブジェクトとして返る
+var zall = Zoo.All();
+Console.WriteLine($"all: {string.Join(",", zall.Select(a => a.GetType().Name))}");
+Console.WriteLine($"chorus: {Zoo.Chorus(zall)} / {Zoo.Chorus(new Animal[] { dog, cat, pup })}");
+var dogs = Zoo.Dogs();
+Console.WriteLine($"dogs: {string.Join(",", dogs.Select(d => d.GetType().Name))} / walk_all: {Zoo.WalkAll(dogs)}");
+try
+{
+    Zoo.WalkAll(new Dog[] { dog, (Dog)zall[0] });
+    Console.WriteLine("walk_all ok");
+}
+catch (SpinelException e)
+{
+    Console.WriteLine($"unexpected: {e.ClassName}");
+}
+Console.WriteLine($"cats: {string.Join(",", Zoo.Cats().Select(c => c.Name()))}");
+foreach (var a in zall) a.Dispose();
+foreach (var d in dogs) d.Dispose();
+
 // 親の型を値にする Hash
 Console.WriteLine($"voices: {Zoo.Voices(new Dictionary<string, Animal> { ["a"] = dog, ["b"] = cat })}");
 var pets = Zoo.Pets();

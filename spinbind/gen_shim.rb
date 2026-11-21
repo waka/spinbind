@@ -519,7 +519,14 @@ C
 SPB_API void spb_#{lib}_free(void *ptr) { free(ptr); }
 
 /* ハンドル表は GC の mark から読まれるので、書き換えは呼び出しと同じ経路で行う
-   （スレッドを使うコアでは、ディスパッチスレッドが world の中にいる間だけ書き換わる） */
+   （スレッドを使うコアでは、ディスパッチスレッドが world の中にいる間だけ書き換わる）。
+   retain / release は void なので spb__call のエラーは捨てる。本体が実行されないのは次の場合だけで、
+   どれも困らない:
+   - ディスパッチスレッドの起動や init に失敗した: それまでの呼び出しも失敗しているので、
+     ハンドルを 1 つも受け取っていない
+   - 呼び出しの中からの再入: ディスパッチスレッドの上でホストのコードは動かない（コールバックが無い）
+   - fork した子プロセス: 親から受け継いだハンドルの release が何もしないだけ。子ではもともと
+     コアを呼べず、子が終われば片付く */
 static void spb__retain_body(void *h) { if (spb__hfind(h) != (size_t)-1) spb__hretain(h); }
 static void spb__release_body(void *h) { spb__hrelease(h); }
 

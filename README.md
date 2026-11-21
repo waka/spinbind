@@ -32,7 +32,7 @@ your-project/
 |---|---|
 | 必須 | Spinel（`spinel` と `spin`）、C コンパイラ（`cc`）、`objcopy` / `ar`（binutils） |
 | 必須 | Spinel の PIC 版ランタイム（Spinel のソースで `make runtime-pic`）。Spinel を更新したら `make && make runtime-pic` をやり直してください（ランタイムのヘッダより古い `spinel` やランタイムがあると、spinbind が警告を出します） |
-| Windows 用 DLL | mingw-w64（`sudo apt install --no-install-recommends gcc-mingw-w64-x86-64-posix`）、`make`、`flock`（util-linux）、Spinel のソース（git リポジトリ） |
+| Windows 用 DLL | mingw-w64（`sudo apt install --no-install-recommends gcc-mingw-w64-x86-64-posix`）、`make`、`flock`（util-linux）、Spinel のソース（git リポジトリ）。clang と lld（`sudo apt install clang lld`）もあれば、それでビルドします（おすすめ。後述） |
 | Rust から使う | Rust（cargo） |
 | C# から使う | .NET 10 SDK |
 
@@ -116,7 +116,7 @@ spin run spinbind [-- OPTIONS]
 | `SPINEL_PATH` | `spinel` の実行ファイル、またはそれを含むディレクトリ（`bin/` を含むチェックアウトでも可）。未指定なら `PATH` から探す。`spin` は `spinel` と同じディレクトリから探す |
 | `SPINEL_HDR_DIR` | Spinel ランタイムの `lib` ディレクトリ。未指定なら `spinel` の位置からたどる |
 | `CC` | Linux 向けの C コンパイラ（既定: `cc`）。`make` と同じく、`ccache cc` のように引数を含めて書けます（空白を含むパスは使えません） |
-| `SPINBIND_MINGW_CC` | Windows 向けの C コンパイラ（既定: `x86_64-w64-mingw32-gcc-posix`）。`CC` と同じく引数を含めて書けます |
+| `SPINBIND_MINGW_CC` | Windows 向けの C コンパイラ。既定では、`clang` と `ld.lld` があれば clang（`--target=x86_64-w64-mingw32`）、無ければ `x86_64-w64-mingw32-gcc-posix`。`CC` と同じく引数を含めて書けます |
 | `SPINEL_WINDOWS_RUNTIME_DIR` | Windows 用にクロスビルドした Spinel のディレクトリ。未指定なら自動でビルドしてキャッシュする（後述） |
 | `XDG_CACHE_HOME` | キャッシュの場所（既定: `~/.cache`） |
 | `SPINBIND_VERBOSE` | 空でなければ、実行する外部コマンドを表示する |
@@ -407,6 +407,8 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 `platforms = ["windows"]` を指定すると、Linux（WSL を含む）から mingw-w64 でクロスビルドします。
 
 - **初回のランタイムビルド**: Windows 用の Spinel ランタイム（通常版とスレッド版）を、初回だけ自動でビルドします（1 分程度）。Spinel のソースを作業ツリーに触れずに展開してビルドし（未コミットの変更も含みます）、`~/.cache/spinbind/spinel-windows/` にキャッシュします。Spinel のリビジョンが変わると作り直し、古いキャッシュは新しい順に 3 つまで残します。同時に実行した spinbind どうしでは、ビルドを 1 つずつ行います。
+- **コンパイラ**: clang と lld があれば clang を使います。Ubuntu の mingw GCC 13 はスレッドローカル変数を emutls（アクセスのたびに関数呼び出し）にするので、スレッドを使うコアの処理が clang（Windows ネイティブの TLS）より 3 倍以上遅くなります（割り当ての多いループで 1 周 約 175 ns と約 50 ns）。スレッドを使わないコアではほぼ同じです。clang を使う場合も、ヘッダやライブラリは mingw-w64 のものを使うので、mingw-w64 のパッケージは必要です。
+- **setjmp / longjmp**: Spinel の例外は setjmp / longjmp で実装されています。Windows では CRT のものもコンパイラの組み込み版も使わず、spinbind が DLL に入れる小さな実装を使います。UCRT の longjmp は .NET のように CFG（Control Flow Guard）が有効なプロセスで、mingw 製 DLL への longjmp を不正として強制終了させます。また clang 18 の組み込み版は、Windows x64 で一部の関数のフレームポインタを誤って保存します。
 - **依存 DLL**: DLL が依存するのは Windows 標準の DLL（UCRT を含む）だけです。
 - **公開シンボル**: 公開するのは `spb_<lib>_*` だけです。
 

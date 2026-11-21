@@ -15,7 +15,7 @@ module Spinbind
       "str_int_hash" => "sp_StrIntHash*", "str_str_hash" => "sp_StrStrHash*",
       "int_int_hash" => "sp_IntIntHash*", "int_str_hash" => "sp_IntStrHash*"
     }
-    SUPPORTED = "Integer, Float, bool, String, それらの `?`、Array[Integer|Float|String]、" \
+    SUPPORTED = "Integer, Float, bool, String, それらの `?`、Array[Integer|Float|String|classes のクラス]、" \
                 "Hash[String, Integer|String]、Hash[Integer, Integer|String]"
 
     # RBS の型表記を [kind, nullable, クラス名] にする。未対応なら nil。
@@ -32,8 +32,11 @@ module Spinbind
       return [k, nullable, ""] unless k.nil?
       return ["obj", nullable, t] if classes.include?(t)
       if t.start_with?("Array[") && t.end_with?("]")
-        e = ELEMS[t[6, t.length - 7].strip]
+        inner = t[6, t.length - 7].strip
+        e = ELEMS[inner]
         return [e + "_array", nullable, ""] unless e.nil?
+        # 公開クラスのインスタンスの配列（要素に nil は入れられない）
+        return ["obj_array", nullable, inner] if classes.include?(inner)
       end
       if t.start_with?("Hash[") && t.end_with?("]")
         kv = Rbs.split_top(t[5, t.length - 6]).map { |x| x.strip }.join(",")
@@ -72,6 +75,15 @@ module Spinbind
         end
         return Ty.new("obj", k[1], rbs, ctype, k[2])
       end
+      if k[0] == "obj_array"
+        # nil 許容にすると spinel は boxed（sp_RbVal）にするので、型付きで受け渡せない
+        raise Error, "#{what}: `#{rbs}` はエクスポートできません（nil 許容のオブジェクトの配列は spinel が boxed にします）" if k[1]
+        # spinel はオブジェクトの配列をポインタの配列（sp_PtrArray）にする。要素のクラスは RBS から取る
+        if ctype != "sp_PtrArray*"
+          raise Error, "#{what}: RBS は `#{rbs}` ですが、spinel のコンパイル結果は `#{ctype}` です"
+        end
+        return Ty.new("obj_array", k[1], rbs, ctype, k[2])
+      end
       exp = expected_ctype(k[0], k[1])
       if exp != ctype
         hint = ctype == "sp_RbVal" ? "（boxed になっています。メソッド内で型が混ざっていないか確認してください）" : ""
@@ -88,13 +100,21 @@ module Spinbind
     end
 
     # 注釈と spinel の推論結果が、nil 許容を除いて一致するか
-    def self.same_shape?(sig, inferred)
+    def self.same_shape?(sig, inferred, classes = [])
       return false if sig.params.length != inferred.params.length
-      return false if base(sig.ret) != base(inferred.ret)
+      return false unless same_type?(sig.ret, inferred.ret, classes)
       sig.params.each_with_index do |p, i|
-        return false if base(p) != base(inferred.params[i])
+        return false unless same_type?(p, inferred.params[i], classes)
       end
       true
+    end
+
+    # spinel の --emit-types は、公開クラスの配列（Array[Item]）を untyped と出す。C の型が
+    # sp_PtrArray であることは make_ty が確かめる（注釈が効いていなければそこでエラーになる）
+    def self.same_type?(annotated, inferred, classes)
+      return true if base(annotated) == base(inferred)
+      k = kind_of(annotated, classes)
+      !k.nil? && k[0] == "obj_array" && base(inferred) == "untyped"
     end
 
     # 設定・契約ヘッダ・--emit-types の定義情報から IR を作る。
@@ -130,7 +150,7 @@ module Spinbind
             errors.push("#{label} (#{sig.location}): RBS の引数は #{sig.params.length} 個ですが、メソッドは #{f.params.length} 個です")
             next
           end
-          unless same_shape?(sig, inferred)
+          unless same_shape?(sig, inferred, config.classes)
             errors.push("#{label} (#{sig.location}): RBS 注釈が spinel に適用されていません（推論結果は `#{d.signature}`）")
             next
           end

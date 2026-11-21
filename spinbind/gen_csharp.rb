@@ -23,7 +23,7 @@ module Spinbind
       "const uint8_t *const *" => "byte**", "const size_t *" => "nuint*",
       "int64_t *" => "long*", "double *" => "double*", "uint8_t *" => "byte*",
       "spb_bytes *" => "SpbBytes*", "spb_list *" => "SpbList*", "spb_error *" => "SpbError*",
-      "void *" => "void*", "void **" => "void**"
+      "void *" => "void*", "void **" => "void**", "void *const *" => "void**"
     }
 
     def self.ident(name)
@@ -48,6 +48,7 @@ module Spinbind
 
     def self.cs_type(t)
       return t.nullable ? t.cls + "?" : t.cls if t.obj?
+      return t.nullable ? t.cls + "[]?" : t.cls + "[]" if t.kind == "obj_array"
       base = case t.kind
              when "int" then "long"
              when "float" then "double"
@@ -68,6 +69,7 @@ module Spinbind
     def self.cs_param_type(t)
       base = case t.kind
              when "str_array" then "IReadOnlyList<string>"
+             when "obj_array" then "IReadOnlyList<#{t.cls}>"
              when "str_int_hash", "str_str_hash", "int_int_hash", "int_str_hash"
                k = t.kind.start_with?("str_") ? "string" : "long"
                v = t.kind.end_with?("_str_hash") ? "string" : "long"
@@ -290,6 +292,17 @@ namespace #{ns}
             finally { Native.spb_#{lib}_free(l.Ptr); }
         }
 
+        internal static IntPtr[] TakeHandles(SpbList l)
+        {
+            try
+            {
+                var a = new IntPtr[checked((int)l.Len)];
+                for (int i = 0; i < a.Length; i++) a[i] = (IntPtr)((void**)l.Ptr)[i];
+                return a;
+            }
+            finally { Native.spb_#{lib}_free(l.Ptr); }
+        }
+
         internal static string[] TakeStrings(SpbList l)
         {
             try
@@ -332,6 +345,7 @@ namespace #{ns}
     internal sealed unsafe class ArgBuffer : IDisposable
     {
         private readonly List<IntPtr> _allocs = new List<IntPtr>();
+        private readonly List<SafeHandle> _refs = new List<SafeHandle>();
 
         // 不正な UTF-16（対になっていないサロゲート）は U+FFFD に置き換えず例外にする
         // （戻り値の側も、不正な UTF-8 は EncodingError にしている）
@@ -401,10 +415,24 @@ namespace #{ns}
             return ptrs;
         }
 
+        /// <summary>n 個のハンドルを置く領域</summary>
+        public void** Ptrs(int n) => (void**)Alloc((nuint)n * (nuint)sizeof(void*));
+
+        /// <summary>呼び出しの間 h が解放されないよう参照を増やし、ハンドルを返す（Dispose で戻す）</summary>
+        public void* Ref(SafeHandle h)
+        {
+            bool ok = false;
+            h.DangerousAddRef(ref ok);
+            if (ok) _refs.Add(h);
+            return (void*)h.DangerousGetHandle();
+        }
+
         public void Dispose()
         {
             foreach (var p in _allocs) NativeMemory.Free((void*)p);
             _allocs.Clear();
+            foreach (var h in _refs) h.DangerousRelease();
+            _refs.Clear();
         }
     }
 }
@@ -509,6 +537,12 @@ CS
         when "str_array"
           pre.push("byte** p_#{x} = spbArgs.Strings(#{n}, out nuint* l_#{x}, out nuint n_#{x});")
           args.push("p_#{x}", "l_#{x}", "n_#{x}")
+        when "obj_array"
+          # 各要素の SafeHandle は呼び出しの間だけ参照を増やす（spbArgs の Dispose で戻す）
+          pre.push("int c_#{x} = #{n}?.Count ?? 0;",
+                   "void** p_#{x} = spbArgs.Ptrs(c_#{x});",
+                   "for (int i = 0; i < c_#{x}; i++) p_#{x}[i] = spbArgs.Ref((#{n}![i] ?? throw new ArgumentNullException(nameof(#{n}), \"null element\")).Spb);")
+          args.push("p_#{x}", "(nuint)c_#{x}")
         else
           pre.push("var kv_#{x} = Interop.Pairs(#{n});")
           if t.kind.start_with?("str_")
@@ -555,6 +589,14 @@ CS
         outs.push("SpbBytes spbOut = default;")
         args.push("&spbOut")
         ret.push("return Interop.TakeString(spbOut);")
+      when "obj_array"
+        # 返ったハンドルはそれぞれ参照を 1 つ持っているので、そのまま SafeHandle に包む
+        outs.push("SpbList spbOut = default;")
+        args.push("&spbOut")
+        ret.push("var spbHs = Interop.TakeHandles(spbOut);",
+                 "var spbRes = new #{r.cls}[spbHs.Length];",
+                 "for (int i = 0; i < spbHs.Length; i++) spbRes[i] = new #{r.cls}(new SpbHandle(spbHs[i]));",
+                 "return spbRes;")
       when "int_array", "float_array", "str_array"
         outs.push("SpbList spbOut = default;")
         args.push("&spbOut")

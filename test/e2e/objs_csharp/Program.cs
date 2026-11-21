@@ -69,3 +69,22 @@ Parallel.For(0, 4, t =>
     for (int i = 0; i < 1000; i++) shared.Add($"t{t}-{i}");
 });
 Console.WriteLine($"threads: {shared.Items().Length}");
+
+// オブジェクトの配列: Item[] で受け取り、IReadOnlyList<Item> で渡す
+var bundle = Shop.Bundle(3);
+Console.WriteLine($"bundle: {bundle.Length} items, sum {Shop.Sum(bundle)}");
+var cheapArr = Shop.Cheaper(new List<Item> { bundle[0], bundle[2], apple }, 25);
+Console.WriteLine($"cheaper: {cheapArr.Length} items, first is bundle[0]: {cheapArr[0].SameObject(bundle[0])}");
+// Dispose 済みの要素は渡せない
+bundle[1].Dispose();
+try
+{
+    Shop.Sum(bundle);
+    Console.WriteLine("disposed element: unexpected ok");
+}
+catch (ObjectDisposedException)
+{
+    Console.WriteLine("disposed element: ObjectDisposedException");
+}
+foreach (var b in bundle) b.Dispose();
+foreach (var c in cheapArr) c.Dispose();

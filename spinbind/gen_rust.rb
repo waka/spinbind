@@ -35,7 +35,8 @@ module Spinbind
       "const uint8_t *const *" => "*const *const u8", "const size_t *" => "*const usize",
       "int64_t *" => "*mut i64", "double *" => "*mut f64", "uint8_t *" => "*mut u8",
       "spb_bytes *" => "*mut SpbBytes", "spb_list *" => "*mut SpbList", "spb_error *" => "*mut SpbError",
-      "void *" => "*mut std::ffi::c_void", "void **" => "*mut *mut std::ffi::c_void"
+      "void *" => "*mut std::ffi::c_void", "void **" => "*mut *mut std::ffi::c_void",
+      "void *const *" => "*const *mut std::ffi::c_void"
     }
 
     def self.ffi_param(decl)
@@ -259,6 +260,13 @@ unsafe fn take_string(b: ffi::SpbBytes) -> Result<String> {
     let v = bytes_to_vec(&b);
     ffi::spb_#{lib}_free(b.ptr as *mut std::ffi::c_void);
     utf8(v)
+}
+
+#[allow(dead_code)]
+unsafe fn take_handles(l: ffi::SpbList) -> Vec<*mut std::ffi::c_void> {
+    let v = if l.len == 0 { Vec::new() } else { std::slice::from_raw_parts(l.ptr as *const *mut std::ffi::c_void, l.len).to_vec() };
+    ffi::spb_#{lib}_free(l.ptr);
+    v
 }
 
 #[allow(dead_code)]
@@ -493,6 +501,13 @@ RS
             sig_params.push("#{n}: &crate::#{t.cls}")
             args.push("#{n}.spb_handle()")
           end
+        when "obj_array"
+          # nil 許容の Array[クラス] は spinel が boxed にするので、ここには来ない（types.rb がエラーにする）
+          g = "O#{i}"
+          generics.push("#{g}: std::borrow::Borrow<crate::#{t.cls}>")
+          sig_params.push("#{n}: &[#{g}]")
+          pre += "    let #{v}: Vec<*mut std::ffi::c_void> = #{n}.iter().map(|o| o.borrow().spb_handle()).collect();\n"
+          args.push("#{v}.as_ptr()", "#{v}.len()")
         when "str", "int_array", "float_array"
           rt = { "str" => "&str", "int_array" => "&[i64]", "float_array" => "&[f64]" }[t.kind]
           if t.nullable
@@ -624,6 +639,12 @@ RS
         decl = "    let mut spb_out = ffi::SpbBytes::empty();\n"
         args.push("&mut spb_out")
         conv = "crate::take_string(spb_out)?"
+      when "obj_array"
+        # 返ったハンドルはそれぞれ参照を 1 つ持っているので、そのまま構造体に包む（Drop で release）
+        base = "Vec<crate::#{r.cls}>"
+        decl = "    let mut spb_out = ffi::SpbList::empty();\n"
+        args.push("&mut spb_out")
+        conv = "crate::take_handles(spb_out).into_iter().map(crate::#{r.cls}::spb_from_handle).collect::<Vec<_>>()"
       when "int_array", "float_array", "str_array"
         base = { "int_array" => "Vec<i64>", "float_array" => "Vec<f64>", "str_array" => "Vec<String>" }[r.kind]
         decl = "    let mut spb_out = ffi::SpbList::empty();\n"

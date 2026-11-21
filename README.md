@@ -159,6 +159,7 @@ spin 自体は `[spinbind]` セクションを読まずに無視するので、`
 | `Hash[Integer, String]` | 同上 | `HashMap<i64, String>` | 同上 | `Dictionary<long, string>` |
 | `void`（戻り値のみ） | — | `()` | — | `void` |
 | `classes` のクラス（例: `TodoList`） | `&TodoList` | `TodoList` | `TodoList` | `TodoList` |
+| `Array[TodoList]`（`classes` のクラスの配列） | `&[I]`（`I: Borrow<TodoList>`） | `Vec<TodoList>` | `IReadOnlyList<TodoList>` | `TodoList[]` |
 | `T?`（`bool` 以外） | `Option<T>`（※） | `Option<T>` | `T?` | `T?` |
 
 ※ Rust で nil 許容の `Array[String]` と Hash の引数は、`Option<&dyn StrList>` や `Option<&dyn StrIntMap>` などになります。`None` は型注釈なしで渡せ、`Some(&...)` には `Vec`、配列、スライス、`HashMap`、`BTreeMap` などをそのまま渡せます。
@@ -166,7 +167,8 @@ spin 自体は `[spinbind]` セクションを読まずに無視するので、`
 - `classes` のクラス以外の値は、すべて境界でコピーされます。
 - String は UTF-8 として受け渡します。Ruby から UTF-8 として不正なバイト列が返った場合は、`EncodingError` になります。
 - Hash のキーは C 文字列として渡るので、NUL 文字を含むキーは扱えません。
-- 上の表にない型はエラーになります。対応していないのは、Symbol、ネストした配列、`Hash[String, Float]`、オブジェクトの配列や Hash、ブロックなどです。
+- 上の表にない型はエラーになります。対応していないのは、Symbol、ネストした配列、`Hash[String, Float]`、オブジェクトを値にする Hash（`Hash[String, TodoList]`）、nil 許容のオブジェクトの配列（`Array[TodoList]?`。spinel が boxed にします）、ブロックなどです。
+- オブジェクトの配列の要素に nil は入れられません（引数なら NULL のハンドル、戻り値なら nil の要素はエラー）。
 - 引数名は `spb` で始められません（生成するコードが内部で使います）。
 - 生成する名前がぶつかる場合は、生成する前にまとめてエラーになります。たとえば次のような場合です。
   - C の関数名が同じになる（`Foo.bar_baz` と `FooBar.baz`）
@@ -398,7 +400,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - **引数**: String は `(const uint8_t *, size_t)`、配列は `(ptr, len)`、String の配列は `(ptrs, lens, len)` で渡します。Hash はキーの列と値の列、および要素数で渡します。nil 許容の引数には、末尾に `uint8_t <name>_nil` が付きます。
 - **戻り値**: 出力引数 `spb_out` に書き込まれます（Hash は `spb_out_keys` と `spb_out_vals`）。nil 許容の戻り値には `spb_out_nil` が付きます。
 - **解放**: 受け取った `spb_bytes` / `spb_list` の `ptr` は `spb_<lib>_free` で解放します。String の配列は1回で全体を解放できます。例外の内容は `spb_<lib>_error_free` で解放します。
-- **オブジェクト**: `void *` のハンドルで受け渡します（nil は `NULL`）。関数名は `spb_<lib>_<class>_new`、`spb_<lib>_<class>_<method>` で、インスタンスメソッドの第1引数はレシーバです。戻り値で受け取ったハンドルは参照を1つ持っているので、使い終わったら `spb_<lib>_release` で手放します。複製するときは `spb_<lib>_retain` で参照を増やします。手放したハンドルを渡すと `ArgumentError` になります。ただし、手放した後に GC で回収されたオブジェクトのアドレスが別のオブジェクトに再利用されると、古いハンドルがその別のオブジェクトを指してしまいます。手放したハンドルは使わないでください（Rust と C# のバインディングでは、型の仕組みでこれが起きないようにしています）。
+- **オブジェクト**: `void *` のハンドルで受け渡します（nil は `NULL`）。関数名は `spb_<lib>_<class>_new`、`spb_<lib>_<class>_<method>` で、インスタンスメソッドの第1引数はレシーバです。戻り値で受け取ったハンドルは参照を1つ持っているので、使い終わったら `spb_<lib>_release` で手放します。複製するときは `spb_<lib>_retain` で参照を増やします。オブジェクトの配列は、引数ならハンドルの配列と要素数（`void *const *`, `size_t`）で渡し、戻り値なら `spb_list`（`void *` の配列）で受け取ります。受け取った各ハンドルは 1 つずつ `spb_<lib>_release` し、配列自体は `spb_<lib>_free` で解放します。手放したハンドルを渡すと `ArgumentError` になります。ただし、手放した後に GC で回収されたオブジェクトのアドレスが別のオブジェクトに再利用されると、古いハンドルがその別のオブジェクトを指してしまいます。手放したハンドルは使わないでください（Rust と C# のバインディングでは、型の仕組みでこれが起きないようにしています）。
 - **スレッド**: 呼び出しはライブラリ内部で直列化されるので、どのスレッドから呼んでも構いません。初期化（コアのトップレベルの実行）は、最初の呼び出しのときに自動で行われます。
 - **スレッドを使うコア**: コアが `Thread` / `Mutex` / `Queue` などを使う場合も、ホストからの呼び方は同じです（上の「スレッドを使うコア」）。
 
@@ -419,7 +421,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - 引数を破壊的に変更するメソッドは、spinel がコンパイルを拒否します（値はコピーで渡るので、変更しても呼び出し側には届きません）。
 - C を同梱する spin パッケージ（`[package] sources`）には、まだ対応していません。
 - macOS は未対応です。
-- オブジェクトの配列や Hash（`Array[TodoList]` など）、継承とポリモーフィズム、クラスメソッドは未対応です。
+- オブジェクトを値にする Hash（`Hash[String, TodoList]` など）、継承とポリモーフィズム、クラスメソッドは未対応です。
 
 ## 開発
 

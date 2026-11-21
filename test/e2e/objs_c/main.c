@@ -59,6 +59,24 @@ int main(void) {
   /* NULL は nil 非許容の引数には渡せない */
   if (spb_objs_shop_total(NULL, NULL, &n, &err)) show_err(&err);
 
+  /* オブジェクトの配列: 受け取ったハンドルはそれぞれ release し、配列は spb_objs_free で解放する */
+  spb_list bl;
+  if (spb_objs_shop_bundle(3, &bl, &err)) show_err(&err);
+  void **bs = (void **)bl.ptr;
+  int64_t sum;
+  if (spb_objs_shop_sum((void *const *)bs, bl.len, &sum, &err)) show_err(&err);
+  printf("bundle: %zu items, sum %lld\n", bl.len, (long long)sum);
+  spb_list cl;
+  if (spb_objs_shop_cheaper((void *const *)bs, bl.len, 25, &cl, &err)) show_err(&err);
+  printf("cheaper: %zu items, first is bundle[0]: %d\n", cl.len, cl.len > 0 && ((void **)cl.ptr)[0] == bs[0]);
+  for (size_t k = 0; k < cl.len; k++) spb_objs_release(((void **)cl.ptr)[k]);
+  spb_objs_free(cl.ptr);
+  /* 解放済みのハンドルが混ざっていれば検出される */
+  void *mixed[2] = { bs[0], small };
+  if (spb_objs_shop_sum(mixed, 2, &sum, &err)) show_err(&err);
+  for (size_t k = 0; k < bl.len; k++) spb_objs_release(bs[k]);
+  spb_objs_free(bl.ptr);
+
   spb_objs_release(apple);
   spb_objs_release(pear);
   spb_objs_release(list);

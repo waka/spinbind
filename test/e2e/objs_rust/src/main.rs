@@ -56,5 +56,11 @@ fn main() -> objs::Result<()> {
         h.join().unwrap();
     }
     println!("threads: {}", shared.items()?.len());
+
+    // オブジェクトの配列: Vec<Item> で受け取り、&[Item] でも &[&Item] でも渡せる
+    let bundle = shop::bundle(3)?;
+    println!("bundle: {} items, sum {}", bundle.len(), shop::sum(&bundle)?);
+    let cheap = shop::cheaper(&[&bundle[0], &bundle[2], &apple], 25)?;
+    println!("cheaper: {} items, first is bundle[0]: {}", cheap.len(), cheap[0].same_object(&bundle[0]));
     Ok(())
 }

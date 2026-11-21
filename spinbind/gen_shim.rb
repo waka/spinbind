@@ -27,6 +27,7 @@ module Spinbind
             when "str_str_hash" then ["const uint8_t *const *#{n}_keys", "const size_t *#{n}_key_lens", "const uint8_t *const *#{n}_vals", "const size_t *#{n}_val_lens", "size_t #{n}_len"]
             when "int_int_hash" then ["const int64_t *#{n}_keys", "const int64_t *#{n}_vals", "size_t #{n}_len"]
             when "obj" then ["void *#{n}"]
+            when "obj_array" then ["void *const *#{n}", "size_t #{n}_len"]
             when "int_str_hash" then ["const int64_t *#{n}_keys", "const uint8_t *const *#{n}_vals", "const size_t *#{n}_val_lens", "size_t #{n}_len"]
             else raise Error, "内部エラー: 未対応の引数型 #{t.kind}"
             end
@@ -43,7 +44,7 @@ module Spinbind
             when "float" then ["double *spb_out"]
             when "bool" then ["uint8_t *spb_out"]
             when "str" then ["spb_bytes *spb_out"]
-            when "int_array", "float_array", "str_array" then ["spb_list *spb_out"]
+            when "int_array", "float_array", "str_array", "obj_array" then ["spb_list *spb_out"]
             when "obj" then ["void **spb_out"]
             else ["spb_list *spb_out_keys", "spb_list *spb_out_vals"]
             end
@@ -544,6 +545,19 @@ static void spb__out_str_array(sp_StrArray *a, spb_list *o) {
   o->ptr = tab;
   o->len = n;
 }
+
+/* オブジェクトの配列をハンドルの配列にする。各ハンドルは参照を 1 つ持つ（ホストが 1 つずつ release する）。
+   nil の要素は先に確かめる（確保や retain の後に raise して、漏れたり参照が残ったりしないように） */
+static void spb__out_obj_array(sp_PtrArray *a, spb_list *o, const char *nil_msg) {
+  size_t n = (size_t)sp_PtrArray_length(a);
+  for (size_t i = 0; i < n; i++) {
+    if (!sp_PtrArray_get(a, (sp_int)i)) sp_raise_cls("TypeError", nil_msg);
+  }
+  void **p = (void **)spb__alloc(n * sizeof(void *));
+  for (size_t i = 0; i < n; i++) p[i] = spb__wrap(sp_PtrArray_get(a, (sp_int)i), 0, nil_msg);
+  o->ptr = p;
+  o->len = n;
+}
 C
       model.entries.each { |e| out += entry_source(lib, e) }
       out += <<C
@@ -634,6 +648,16 @@ C
       when "obj"
         # ハンドル表にあるオブジェクトなので、GC root への登録は要らない
         return "  #{t.ctype.sub("*", " *")}#{a} = (#{t.ctype.sub("*", " *")})spb__unwrap(c->#{n}, #{t.nullable ? 1 : 0});\n"
+      when "obj_array"
+        # 要素はハンドル表で確かめてから入れる（要素は表にあるので、配列だけを GC root にすればよい）
+        return <<C
+  sp_PtrArray *#{a} = NULL;
+  SP_GC_ROOT(#{a});
+  if (!(#{nil_test})) {
+    #{a} = sp_PtrArray_new();
+    for (size_t i = 0; i < c->#{n}_len; i++) sp_PtrArray_push(#{a}, spb__unwrap(c->#{n}[i], 0));
+  }
+C
       end
       ctor = { "int_array" => "sp_IntArray", "float_array" => "sp_FloatArray", "str_array" => "sp_StrArray",
                "str_int_hash" => "sp_StrIntHash", "str_str_hash" => "sp_StrStrHash",
@@ -675,6 +699,7 @@ C
              when "int_array" then "spb__out_int_array(r, c->spb_out);"
              when "float_array" then "spb__out_float_array(r, c->spb_out);"
              when "str_array" then "spb__out_str_array(r, c->spb_out);"
+             when "obj_array" then "spb__out_obj_array(r, c->spb_out, \"spinbind: nil element in #{t.rbs}\");"
              else hash_out(t.kind)
              end
       nil_branch = if t.nullable

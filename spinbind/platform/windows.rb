@@ -95,6 +95,9 @@ A
         lib = File.join(@spinel_dir, "lib")
         # -ftls-model=initial-exec は Linux の実行ファイル向けの指定なので外す
         cflags = info.cflags.reject { |f| f.start_with?("-ftls-model=") }
+        # clang は Spinel のランタイムのヘッダに多くの警告（コメント中の /* など）を出す。spinbind では
+        # 直せないものなので出さない（GCC は既定の警告が少なく、これまでも出ていない）
+        cflags = cflags + ["-w"] if @clang
         ["-O2", "-include", Util.shq(File.join(lib, SETJMP_HEADER))] + cflags + info.defines + DEFINES +
           ["-I" + Util.shq(File.join(lib, "win32")), "-I" + Util.shq(lib), "-I" + Util.shq(File.join(lib, "regexp"))]
       end

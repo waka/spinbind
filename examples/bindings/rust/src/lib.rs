@@ -124,6 +124,13 @@ unsafe fn take_string(b: ffi::SpbBytes) -> Result<String> {
 }
 
 #[allow(dead_code)]
+unsafe fn take_handles(l: ffi::SpbList) -> Vec<*mut std::ffi::c_void> {
+    let v = if l.len == 0 { Vec::new() } else { std::slice::from_raw_parts(l.ptr as *const *mut std::ffi::c_void, l.len).to_vec() };
+    ffi::spb_hoge_core_free(l.ptr);
+    v
+}
+
+#[allow(dead_code)]
 unsafe fn take_i64s(l: ffi::SpbList) -> Vec<i64> {
     let v = if l.len == 0 { Vec::new() } else { std::slice::from_raw_parts(l.ptr as *const i64, l.len).to_vec() };
     ffi::spb_hoge_core_free(l.ptr);

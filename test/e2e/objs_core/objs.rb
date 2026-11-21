@@ -79,4 +79,19 @@ module Shop
 
   #: (Item?) -> String
   def self.label(i) = i.nil? ? "(none)" : "#{i.name}: #{i.price}"
+
+  # オブジェクトの配列の受け渡し
+  #: (Integer) -> Array[Item]
+  def self.bundle(n)
+    a = []
+    n.times { |i| a << Item.new("b#{i}", (i + 1) * 10) }
+    a
+  end
+
+  #: (Array[Item]) -> Integer
+  def self.sum(items) = items.sum { |x| x.price }
+
+  # 受け取った配列から選んで返す（同じ Ruby オブジェクトが返る）
+  #: (Array[Item], Integer) -> Array[Item]
+  def self.cheaper(items, limit) = items.select { |x| x.price < limit }
 end

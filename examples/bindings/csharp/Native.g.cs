@@ -160,6 +160,17 @@ namespace HogeCore
             finally { Native.spb_hoge_core_free(l.Ptr); }
         }
 
+        internal static IntPtr[] TakeHandles(SpbList l)
+        {
+            try
+            {
+                var a = new IntPtr[checked((int)l.Len)];
+                for (int i = 0; i < a.Length; i++) a[i] = (IntPtr)((void**)l.Ptr)[i];
+                return a;
+            }
+            finally { Native.spb_hoge_core_free(l.Ptr); }
+        }
+
         internal static string[] TakeStrings(SpbList l)
         {
             try
@@ -202,6 +213,7 @@ namespace HogeCore
     internal sealed unsafe class ArgBuffer : IDisposable
     {
         private readonly List<IntPtr> _allocs = new List<IntPtr>();
+        private readonly List<SafeHandle> _refs = new List<SafeHandle>();
 
         // 不正な UTF-16（対になっていないサロゲート）は U+FFFD に置き換えず例外にする
         // （戻り値の側も、不正な UTF-8 は EncodingError にしている）
@@ -271,10 +283,24 @@ namespace HogeCore
             return ptrs;
         }
 
+        /// <summary>n 個のハンドルを置く領域</summary>
+        public void** Ptrs(int n) => (void**)Alloc((nuint)n * (nuint)sizeof(void*));
+
+        /// <summary>呼び出しの間 h が解放されないよう参照を増やし、ハンドルを返す（Dispose で戻す）</summary>
+        public void* Ref(SafeHandle h)
+        {
+            bool ok = false;
+            h.DangerousAddRef(ref ok);
+            if (ok) _refs.Add(h);
+            return (void*)h.DangerousGetHandle();
+        }
+
         public void Dispose()
         {
             foreach (var p in _allocs) NativeMemory.Free((void*)p);
             _allocs.Clear();
+            foreach (var h in _refs) h.DangerousRelease();
+            _refs.Clear();
         }
     }
 }

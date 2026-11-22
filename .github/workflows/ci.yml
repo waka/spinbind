@@ -11,9 +11,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # 動作を確かめた Spinel のコミット（matz/spinel の master。#12351 を含む）。
+  # 動作を確かめた Spinel のコミット（matz/spinel の master。#12351 と #12379 を含む）。
   # 上げるときは手元で e2e を流してから変える
-  SPINEL_COMMIT: e33d5ef4b6c8dcbe60763295bff651a5ee6e9fa7
+  SPINEL_COMMIT: a74a14fa24c37570f75d90002f44e88b65fc9aab
 
 jobs:
   # Spinel をビルドし、ユニットテストと、全部のコアの生成（Linux と Windows 向けのネイティブライブラリ、Rust / C# / Swift）を行う。

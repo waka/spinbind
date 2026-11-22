@@ -34,7 +34,7 @@ your-project/
 | 用途 | 必要なもの |
 |---|---|
 | 必須 | Spinel（`spinel` と `spin`）、C コンパイラ（`cc`）、`objcopy` / `ar`（binutils） |
-| 必須 | Spinel の版: `spinel 2026.10.25+7248`（コミット [e33d5ef4b](https://github.com/matz/spinel/commit/e33d5ef4b6c8dcbe60763295bff651a5ee6e9fa7)）以降。CI はこのコミットで確認しています（`.github/workflows/ci.yml` の `SPINEL_COMMIT`）。それより前の Spinel は確認していません |
+| 必須 | Spinel の版: `spinel 2026.10.25+7269`（コミット [a74a14fa2](https://github.com/matz/spinel/commit/a74a14fa24c37570f75d90002f44e88b65fc9aab)。#12379 の取り込み）以降。CI はこのコミットで確認しています（`.github/workflows/ci.yml` の `SPINEL_COMMIT`）。それより前の Spinel は確認していません |
 | 必須 | Spinel の PIC 版ランタイム（Spinel のソースで `make runtime-pic`）。Spinel を更新したら `make && make runtime-pic` をやり直してください（ランタイムのヘッダより古い `spinel` やランタイムがあると、spinbind が警告を出します） |
 | Windows 用 DLL | mingw-w64（`sudo apt install --no-install-recommends gcc-mingw-w64-x86-64-posix`）、`make`、`flock`（util-linux）、Spinel のソース（git リポジトリ）。clang と lld（`sudo apt install clang lld`）もあれば、それでビルドします（おすすめ。後述） |
 | macOS 用のライブラリ | macOS と Xcode のコマンドラインツール（`cc`、`ld`、`ar`）。Spinel も macOS の上でビルドしておく |
@@ -483,7 +483,7 @@ Console.WriteLine(add5.Invoke(10)); // 15。Dispose で手放す
 - **寿命**: ホストが手放すまで（Rust の drop、C# の Dispose か GC のファイナライザ）、コアの GC は Proc を回収しません。Proc が閉じ込めた値（インスタンスメソッドが返したなら `self`）も残ります。C# で Dispose した後に `Invoke` を呼ぶと `ObjectDisposedException` です。
 - **ホストが渡した Proc**: ホストが Proc 型の引数で渡したクロージャをコアがそのまま返すと、呼んだときにホストのクロージャが動きます。
 
-- **Spinel の版**: Proc 型を書いた inline RBS は、Spinel の [#12379](https://github.com/matz/spinel/pull/12379) 以降で使えます（それより前の Spinel は、Proc 型を含む注釈を丸ごと無視して警告を出します。ファサードを通すので、警告が出るだけで動作は変わりません）。
+- **Spinel の版**: Proc 型を書いた inline RBS は、Spinel の [#12379](https://github.com/matz/spinel/pull/12379)（コミット a74a14fa2）以降で使えます（それより前の Spinel は、Proc 型を含む注釈を丸ごと無視して警告を出します。ファサードを通すので、警告が出るだけで動作は変わりません）。
 
 ## スレッドを使うコア
 

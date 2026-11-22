@@ -191,13 +191,18 @@ A
           raise Error, "Windows 用ランタイムを作るための Spinel のソース（git リポジトリ）が見つかりません。" \
                        "クロスビルド済みの Spinel を SPINEL_WINDOWS_RUNTIME_DIR で指定してください"
         end
-        # 作業ツリーの未コミットの変更も含めたスナップショット（作業ツリーは変更しない）
-        commit = Util.capture("git -C " + Util.shq(src) + " stash create", @scratch).to_s
+        cache = ENV["XDG_CACHE_HOME"].to_s
+        cache = File.join(ENV["HOME"].to_s, ".cache") if cache == ""
+        # 作業ツリーの未コミットの変更も含めたスナップショット（作業ツリーは変更しない。変更が無ければ空を出力する）。
+        # git stash create は Spinel のリポジトリの index のロックを取るので、同時に走る spinbind（別のコア）と取り合わないよう
+        # flock で 1 つずつ実行する。失敗したら HEAD で代わりにしない（未コミットの変更を含まないランタイムになってしまう）
+        Util.mkdir_p(File.join(cache, "spinbind"))
+        lock = File.join(cache, "spinbind", "spinel-stash.lock")
+        commit = Util.capture("flock " + Util.shq(lock) + " git -C " + Util.shq(src) + " stash create", @scratch)
+        raise Error, "Spinel のソースのスナップショットを作れませんでした（git -C #{src} stash create）" if commit.nil?
         commit = "HEAD" if commit == ""
         tree = Util.capture("git -C " + Util.shq(src) + " rev-parse " + Util.shq(commit + "^{tree}"), @scratch)
         raise Error, "Spinel のソースのリビジョンを取得できませんでした" if tree.nil? || tree == ""
-        cache = ENV["XDG_CACHE_HOME"].to_s
-        cache = File.join(ENV["HOME"].to_s, ".cache") if cache == ""
         # 末尾の asj はランタイムを spinbind の setjmp（spb_setjmp）でビルドしたことを表す（ビルド方法を変えたらキーも変える）
         dir = File.join(cache, "spinbind", "spinel-windows", tree[0, 16] + "-" + File.basename(@cc) + "-asj")
         # 完了の印（.complete）の無いもの（ビルドの途中で止まったもの、mt 版の無い古いもの）は作り直す

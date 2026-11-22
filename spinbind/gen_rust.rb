@@ -43,8 +43,10 @@ module Spinbind
       name = GenShim.param_name(decl)
       ctype = decl[0, decl.length - name.length].strip
       # ブロック・Proc の関数の型（spb_<lib>_<func>_block / _proc）は、ffi モジュールに同じ名前の型を置く
-      rt = ctype.end_with?("_block") || ctype.end_with?("_proc") ? ctype : C2RUST[ctype]
-      rt = "SpbReleaseFn" if ctype == "spb_release_fn"
+      rt = ctype.end_with?("_block") ? ctype : C2RUST[ctype]
+      # Proc の関数と解放の関数は NULL を渡せる（nil 許容の Proc の nil）。Option<fn> は C の関数ポインタと同じ表現になる
+      rt = "Option<#{ctype}>" if ctype.end_with?("_proc")
+      rt = "Option<SpbReleaseFn>" if ctype == "spb_release_fn"
       raise Error, "内部エラー: Rust に変換できない C の型 `#{ctype}`" if rt.nil?
       ident(name) + ": " + rt
     end
@@ -307,6 +309,7 @@ RS
       out += nullable_traits
       out += subclass_trait if model.classes.any? { |c| model.parent(c) != "" }
       model.classes.each { |c| out += class_rs(lib, model, c) }
+      model.entries.each { |e| out += proc_struct_rs(lib, model, e) if e.ret.proc? }
       mods = []
       model.functions.each { |e| mods.push(e.mod) unless mods.include?(e.mod) }
       mods.each do |m|
@@ -668,10 +671,16 @@ RS
     # Proc 型の引数。クロージャを Box に入れて、中継の関数と、Box を解放する関数と一緒に渡す
     # （shim が、コアが Proc を手放した後か、Proc を渡せなかったときに解放の関数を 1 回呼ぶ）
     def self.proc_param(n, t, i, generics, sig_params, args)
-      g = "P#{i}"
       bound = proc_bound(t)
-      generics.push("#{g}: #{bound}")
-      sig_params.push("#{n}: #{g}")
+      if t.nullable
+        # None に型注釈が要らないよう、nil 許容のときは具体的な型（Box<dyn Fn>）にする
+        g = "Box<dyn #{bound}>"
+        sig_params.push("#{n}: Option<#{g}>")
+      else
+        g = "P#{i}"
+        generics.push("#{g}: #{bound}")
+        sig_params.push("#{n}: #{g}")
+      end
       cps, conv, cargs, put = tramp_parts(t.sig)
       pre = "    unsafe extern \"C\" fn spb_proc#{i}<P: #{bound}>(#{cps.join(", ")}) -> i32 {\n"
       pre += "        crate::run_proc::<P, _>(spb_ctx, spb_err, |f| { #{conv}f(#{cargs.join(", ")}) }, #{put})\n"
@@ -679,8 +688,16 @@ RS
       pre += "    unsafe extern \"C\" fn spb_drop#{i}<P>(spb_ctx: *mut std::ffi::c_void) {\n"
       pre += "        drop(Box::from_raw(spb_ctx as *mut P));\n"
       pre += "    }\n"
-      pre += "    let spb_p#{i} = Box::into_raw(Box::new(#{n})) as *mut std::ffi::c_void;\n"
-      args.push("spb_proc#{i}::<#{g}>", "spb_p#{i}", "spb_drop#{i}::<#{g}>")
+      if t.nullable
+        pre += "    let (spb_f#{i}, spb_p#{i}, spb_r#{i}): (Option<unsafe extern \"C\" fn(#{cps.map { |c| c.split(": ", 2)[1] }.join(", ")}) -> i32>, *mut std::ffi::c_void, Option<ffi::SpbReleaseFn>) = match #{n} {\n"
+        pre += "        Some(f) => (Some(spb_proc#{i}::<#{g}>), Box::into_raw(Box::new(f)) as *mut std::ffi::c_void, Some(spb_drop#{i}::<#{g}>)),\n"
+        pre += "        None => (None, std::ptr::null_mut(), None),\n"
+        pre += "    };\n"
+        args.push("spb_f#{i}", "spb_p#{i}", "spb_r#{i}")
+      else
+        pre += "    let spb_p#{i} = Box::into_raw(Box::new(#{n})) as *mut std::ffi::c_void;\n"
+        args.push("Some(spb_proc#{i}::<#{g}>)", "spb_p#{i}", "Some(spb_drop#{i}::<#{g}>)")
+      end
       pre
     end
 
@@ -798,6 +815,40 @@ unsafe fn block_done<F>(c: &mut BlockCtx<F>, rc: i32, err: &mut ffi::SpbError) -
 RS
     end
 
+    # メソッドが返した Proc を包む構造体（クレート直下に置く）。中身はファサードの Proc の表の番号
+    def self.proc_struct_rs(lib, model, e)
+      name = Names.proc_struct(e)
+      c = model.proc_fn(e, "proc_call")
+      d = model.proc_fn(e, "proc_drop")
+      t = e.ret
+      <<RS
+
+/// `#{e.ruby_name}` が返す Proc（`#{t.nullable ? t.rbs[1, t.rbs.length - 3] : t.rbs}`）。`call` で呼ぶ。Drop で手放す（コアの GC の対象に戻る）
+pub struct #{name} {
+    id: i64,
+}
+
+impl #{name} {#{wrapper(lib, c)}}
+
+impl Drop for #{name} {
+    fn drop(&mut self) {
+        let mut spb_err = ffi::SpbError::empty();
+        unsafe {
+            if ffi::#{Names.shim_func(lib, d)}(self.id, &mut spb_err) != 0 {
+                ffi::spb_#{lib}_error_free(&mut spb_err);
+            }
+        }
+    }
+}
+
+impl fmt::Debug for #{name} {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{name}({})", self.id)
+    }
+}
+RS
+    end
+
     # Proc 型の引数の実行（クレート直下に置く）
     def self.proc_helpers
       <<RS
@@ -849,6 +900,11 @@ RS
         # レシーバ（ファサードの self_）は &self
         sig_params.push("&self")
         args.push("self.spb_handle()")
+      end
+      if e.role == "proc_call"
+        # 返した Proc の番号は &self から
+        sig_params.push("&self")
+        args.push("self.id")
       end
       e.host_params.each_with_index do |p, i|
         n = ident(p.name)
@@ -962,7 +1018,7 @@ RS
       pre += block_param(lib, e, generics, sig_params, args) if e.block
 
       r = e.ret
-      ret_ty, out_decl, out_args, conv = ret_parts(r)
+      ret_ty, out_decl, out_args, conv = ret_parts(r, r.proc? ? Names.proc_struct(e) : "")
       args.concat(out_args)
       args.push("&mut spb_err")
       gen = generics.empty? ? "" : "<" + generics.join(", ") + ">"
@@ -984,6 +1040,7 @@ RS
       body += conv
       body += "    }\n"
       name = e.role == "fn" ? fn_name(e.meth) : (e.role == "ctor" ? "new" : fn_name(e.rmeth))
+      name = "call" if e.role == "proc_call"
       "\n" + doc + "    pub fn #{name}#{gen}(#{sig_params.join(", ")}) -> Result<#{ret_ty}> {\n" +
         body.split("\n").map { |l| l == "" ? l : "    " + l }.join("\n") + "\n    }\n"
     end
@@ -1040,7 +1097,7 @@ RS
     end
 
     # 戻り値の型、出力変数の宣言、FFI に渡す出力引数、変換コード
-    def self.ret_parts(r)
+    def self.ret_parts(r, proc_struct = "")
       decl = ""
       args = []
       conv = ""
@@ -1048,6 +1105,15 @@ RS
       case r.kind
       when "void"
         return ["()", "", [], "        Ok(())\n"]
+      when "proc"
+        # 返した Proc の番号（nil なら 0）を、Drop で手放す構造体に包む
+        decl = "    let mut spb_out: i64 = 0;\n"
+        args.push("&mut spb_out")
+        if r.nullable
+          return ["Option<crate::#{proc_struct}>", decl, args,
+                  "        if spb_out == 0 {\n            return Ok(None);\n        }\n        Ok(Some(crate::#{proc_struct} { id: spb_out }))\n"]
+        end
+        return ["crate::#{proc_struct}", decl, args, "        Ok(crate::#{proc_struct} { id: spb_out })\n"]
       when "int", "float"
         base = r.kind == "int" ? "i64" : "f64"
         decl = "    let mut spb_out: #{base} = Default::default();\n"

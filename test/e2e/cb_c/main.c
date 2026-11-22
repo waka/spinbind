@@ -72,6 +72,12 @@ static int32_t starts_with_a(void *ctx, void *item, uint8_t *out, spb_error *e) 
   return 0;
 }
 
+static int32_t on_hook(void *ctx, const uint8_t *s, size_t n, spb_error *e) {
+  (void)e;
+  printf("%s got %.*s\n", ((handler *)ctx)->name, (int)n, (const char *)s);
+  return 0;
+}
+
 static int32_t on_click(void *ctx, const uint8_t *label, size_t n, int64_t clicks, spb_error *e) {
   (void)e;
   printf("%s: %.*s clicked %lld\n", ((handler *)ctx)->name, (int)n, (const char *)label, (long long)clicks);
@@ -114,6 +120,56 @@ int main(void) {
   if (spb_cb_bus_set_filter(starts_with_a, &filter, on_release, &err)) show_err(&err);
   if (spb_cb_bus_count(names, lens, 3, &n, &err)) show_err(&err);
   printf("count %lld\n", (long long)n);
+
+  /* nil 許容の Proc: NULL を 3 つ渡すと nil */
+  handler hook = { "hook", 0 };
+  uint8_t fired;
+  if (spb_cb_bus_set_hook(on_hook, &hook, on_release, &err)) show_err(&err);
+  if (spb_cb_bus_fire_hook((const uint8_t *)"x", 1, &fired, &err)) show_err(&err);
+  printf("fired %d\n", fired);
+  if (spb_cb_bus_set_hook(NULL, NULL, NULL, &err)) show_err(&err);
+  if (spb_cb_bus_fire_hook((const uint8_t *)"y", 1, &fired, &err)) show_err(&err);
+  printf("fired %d\n", fired);
+
+  /* Proc を返すメソッド: 番号で受け取り、_proc_call で呼び、_proc_drop で手放す */
+  int64_t add5, lab, cnt, may, none, kept, greet;
+  if (spb_cb_maker_adder(5, &add5, &err)) show_err(&err);
+  if (spb_cb_maker_adder_proc_call(add5, 10, &n, &err)) show_err(&err);
+  printf("adder %lld\n", (long long)n);
+  void *apple = NULL;
+  if (spb_cb_item_new((const uint8_t *)"apple", 5, &apple, &err)) show_err(&err);
+  if (spb_cb_maker_labeler((const uint8_t *)"item:", 5, &lab, &err)) show_err(&err);
+  if (spb_cb_maker_labeler_proc_call(lab, apple, 3, &s, &err)) show_err(&err);
+  else { printf("labeler %.*s\n", (int)s.len, (const char *)s.ptr); spb_cb_free(s.ptr); }
+  if (spb_cb_maker_counter(&cnt, &err)) show_err(&err);
+  if (spb_cb_maker_counter_proc_call(cnt, (const uint8_t *)"abc", 3, &err)) show_err(&err);
+  if (spb_cb_maker_counter_proc_call(cnt, (const uint8_t *)"de", 2, &err)) show_err(&err);
+  if (spb_cb_maker_calls(&n, &err)) show_err(&err);
+  printf("counter %lld\n", (long long)n);
+  if (spb_cb_maker_maybe(1, &may, &err)) show_err(&err);
+  if (spb_cb_maker_maybe(0, &none, &err)) show_err(&err);
+  if (spb_cb_maker_maybe_proc_call(may, 4, &n, &err)) show_err(&err);
+  printf("maybe %lld, none is %s\n", (long long)n, none == 0 ? "nil" : "not nil");
+  /* インスタンスメソッドが返す Proc（self を閉じ込める） */
+  if (spb_cb_item_greeter(apple, &greet, &err)) show_err(&err);
+  spb_cb_release(apple);
+  if (spb_cb_item_greeter_proc_call(greet, (const uint8_t *)"hello", 5, &s, &err)) show_err(&err);
+  else { printf("greeter %.*s\n", (int)s.len, (const char *)s.ptr); spb_cb_free(s.ptr); }
+  /* ホストが渡した Proc がそのまま返ってくる（呼ぶとホストの関数が動く） */
+  handler keep = { "keep", 0 };
+  if (spb_cb_maker_keep(plus_one, &keep, on_release, &err)) show_err(&err);
+  if (spb_cb_maker_kept(&kept, &err)) show_err(&err);
+  if (spb_cb_maker_kept_proc_call(kept, 41, &n, &err)) show_err(&err);
+  printf("kept %lld\n", (long long)n);
+  /* 手放した番号を呼ぶと例外 */
+  int64_t ids[] = { add5, lab, cnt, may, greet, kept };
+  if (spb_cb_maker_adder_proc_drop(add5, &err)) show_err(&err);
+  if (spb_cb_maker_adder_proc_call(add5, 1, &n, &err)) show_err(&err);
+  if (spb_cb_maker_labeler_proc_drop(lab, &err)) show_err(&err);
+  if (spb_cb_maker_counter_proc_drop(cnt, &err)) show_err(&err);
+  if (spb_cb_maker_maybe_proc_drop(may, &err)) show_err(&err);
+  if (spb_cb_item_greeter_proc_drop(greet, &err)) show_err(&err);
+  (void)ids;
 
   /* new で渡した Proc と、インスタンスメソッドでの差し替え */
   void *btn = NULL;

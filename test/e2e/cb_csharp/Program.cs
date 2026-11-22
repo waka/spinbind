@@ -48,6 +48,14 @@ static class Program
         Bus.SetFilter(Track("filter", (Func<Item, bool>)(it => { using (it) return it.Name().StartsWith(c); })));
     }
 
+    // nil 許容のデリゲート（null を渡すと nil）
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void SetHook()
+    {
+        string n = "hook";
+        Bus.SetHook(Track("hook", (Action<string>)(s => Console.WriteLine($"{n} got {s}"))));
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     static Button MakeButton()
     {
@@ -75,6 +83,38 @@ static class Program
         Bus.Emit(5);
         Console.WriteLine($"format {Bus.Format("hi")}");
         Console.WriteLine($"count {Bus.Count(new[] { "apple", "bob", "avocado" })}");
+
+        SetHook();
+        Console.WriteLine($"fired {Bus.FireHook("x")}");
+        Bus.SetHook(null);
+        Console.WriteLine($"fired {Bus.FireHook("y")}");
+
+        // Proc を返すメソッド: Invoke で呼び、Dispose で手放す
+        using (var add5 = Maker.Adder(5)) Console.WriteLine($"adder {add5.Invoke(10)}");
+        var apple = new Item("apple");
+        using (var lab = Maker.Labeler("item:")) Console.WriteLine($"labeler {lab.Invoke(apple, 3)}");
+        using (var cnt = Maker.Counter())
+        {
+            cnt.Invoke("abc");
+            cnt.Invoke("de");
+        }
+        Console.WriteLine($"counter {Maker.Calls()}");
+        using (var may = Maker.Maybe(true))
+        {
+            var none = Maker.Maybe(false);
+            Console.WriteLine($"maybe {may!.Invoke(4)}, none is {(none is null ? "nil" : "not nil")}");
+        }
+        // インスタンスメソッドが返す Proc（self を閉じ込める）。Item を Dispose した後も呼べる
+        var greet = apple.Greeter();
+        apple.Dispose();
+        Console.WriteLine($"greeter {greet.Invoke("hello")}");
+        greet.Dispose();
+        // Dispose した後に呼ぶと ObjectDisposedException
+        try { greet.Invoke("again"); }
+        catch (ObjectDisposedException e) { Console.WriteLine($"disposed {e.ObjectName}"); }
+        // ホストが渡したデリゲートがそのまま返ってくる
+        Maker.Keep(x => x + 1);
+        using (var kept = Maker.Kept()) Console.WriteLine($"kept {kept.Invoke(41)}");
 
         var btn = MakeButton();
         ShowCollected();

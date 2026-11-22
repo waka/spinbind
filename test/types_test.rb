@@ -27,7 +27,12 @@ puts s.proc_indexes.join(",")
 ps = Spinbind::Rbs.proc_sig(s.params[1], "x.rb:3")
 puts ps.params.join(" | ") + " -> " + ps.ret
 
-["(^(Integer) -> void)?", "^(Integer) { (Integer) -> void } -> void"].each do |p|
+# nil 許容の Proc 型の引数（名前付き）
+s = Spinbind::Rbs.parse_sig("((^(String) -> void)? hook) -> (^(Integer) -> Integer)?", "x.rb:5")
+puts s.params.join(" | ") + " / " + s.ret
+puts Spinbind::Rbs.proc_sig(s.params[0], "x.rb:5").params.join(",") + " " + Spinbind::Rbs.nullable_proc?(s.params[0]).to_s
+
+["(^(Integer) -> void) hook", "^(Integer) { (Integer) -> void } -> void"].each do |p|
   begin
     Spinbind::Rbs.parse_sig("(#{p}) -> void", "x.rb:4")
   rescue Spinbind::Error => e

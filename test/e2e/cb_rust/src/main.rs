@@ -3,7 +3,7 @@
 // - クロージャが返した Err は、クロージャを呼んだ呼び出しの Err になる。panic は RuntimeError になる
 // - 再入（クロージャの中からコアを呼ぶ）、文字列・オブジェクトの受け渡し
 // - コアが手放すと（GC で回収されると）クロージャが drop される。終了時に残っているものは drop されない
-use cb::{bus, Button, Error};
+use cb::{bus, Button, Error, Item};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
@@ -77,6 +77,42 @@ fn main() -> cb::Result<()> {
     bus::set_fn(|x| if x < 0 { panic!("negative: {}", x) } else { Ok(x) })?;
     println!("{:?}", bus::apply(-1).err().map(|e| e.to_string()));
     println!("apply {}", bus::apply(2)?);
+
+    // nil 許容のクロージャ: Option<Box<dyn Fn>>（None に型注釈は要らない）
+    let g = Guard("hook");
+    bus::set_hook(Some(Box::new(move |s| {
+        let g = &g;
+        println!("{} got {}", g.0, s);
+        Ok(())
+    })))?;
+    println!("fired {}", bus::fire_hook("x")?);
+    bus::set_hook(None)?;
+    println!("fired {}", bus::fire_hook("y")?);
+
+    // Proc を返すメソッド: call で呼び、Drop で手放す
+    let add5 = cb::maker::adder(5)?;
+    println!("adder {}", add5.call(10)?);
+    let apple = Item::new("apple")?;
+    println!("labeler {}", cb::maker::labeler("item:")?.call(&apple, 3)?);
+    let cnt = cb::maker::counter()?;
+    cnt.call("abc")?;
+    cnt.call("de")?;
+    println!("counter {}", cb::maker::calls()?);
+    let may = cb::maker::maybe(true)?;
+    let none = cb::maker::maybe(false)?;
+    println!("maybe {}, none is {}", may.map_or(Ok(-1), |p| p.call(4))?, if none.is_none() { "nil" } else { "not nil" });
+    // インスタンスメソッドが返す Proc（self を閉じ込める）。Item を手放した後も呼べる
+    let greet = apple.greeter()?;
+    drop(apple);
+    println!("greeter {}", greet.call("hello")?);
+    // ホストが渡したクロージャがそのまま返ってくる。別のスレッドへ送っても呼べる
+    let g = Guard("keep");
+    cb::maker::keep(move |x| {
+        let _g = &g;
+        Ok(x + 1)
+    })?;
+    let kept = cb::maker::kept()?;
+    println!("kept {}", std::thread::spawn(move || kept.call(41)).join().unwrap()?);
 
     // new で渡したクロージャと、インスタンスメソッドでの差し替え
     let g = Guard("click1");

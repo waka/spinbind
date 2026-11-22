@@ -68,10 +68,10 @@ module Spinbind
         if p.start_with?("?") || p.start_with?("*") || p.include?(":")
           raise Error, "#{location}: 省略可能引数・可変長引数・キーワード引数はエクスポートできません: #{p}"
         end
-        if p.start_with?("(^") || (p.start_with?("^") && p.end_with?("?"))
-          raise Error, "#{location}: nil 許容の Proc 型の引数はまだ公開できません: #{p}"
-        end
-        if p.start_with?("^")
+        if p.start_with?("(^")
+          raise Error, "#{location}: ブロックの型の中に Proc 型は書けません: #{p}" if in_block
+          params.push(nullable_proc_param(p, location))
+        elsif p.start_with?("^")
           raise Error, "#{location}: ブロックの型の中に Proc 型は書けません: #{p}" if in_block
           params.push(proc_param(p, location))
         else
@@ -81,8 +81,23 @@ module Spinbind
       Sig.new(params, ret, location, block)
     end
 
+    # Proc 型（`^(Integer) -> void`）か、nil 許容の Proc 型（`(^(Integer) -> void)?`）か
     def self.proc_type?(t)
-      t.start_with?("^")
+      t.start_with?("^") || t.start_with?("(^")
+    end
+
+    def self.nullable_proc?(t)
+      t.start_with?("(^")
+    end
+
+    # nil 許容の Proc 型の引数（`(^(Integer) -> void)?`、名前付きなら `(^(Integer) -> void)? handler`）を、名前を除いた型にする
+    def self.nullable_proc_param(p, location)
+      close = matching_paren(p, 0)
+      rest = close < 0 ? "" : p[close + 1, p.length - close - 1].strip
+      unless rest.start_with?("?")
+        raise Error, "#{location}: nil 許容の Proc 型は `(^(引数) -> 戻り値)?` の形で書いてください: #{p}"
+      end
+      "(" + proc_param(p[1, close - 1].strip, location) + ")?"
     end
 
     # Proc 型の引数（`^(Integer) -> void` や、名前付きの `^(Integer) -> void handler`）を、名前を除いた型にする
@@ -97,8 +112,9 @@ module Spinbind
       p[0, close + 1] + " -> " + ret[0]
     end
 
-    # Proc 型（`^(Integer) -> void`）を、引数と戻り値の Sig にする
+    # Proc 型（`^(Integer) -> void` か `(^(Integer) -> void)?`）を、引数と戻り値の Sig にする
     def self.proc_sig(t, location)
+      t = t[1, t.length - 3].strip if nullable_proc?(t)
       parse_sig(t[1, t.length - 1].strip, location, true)
     end
 

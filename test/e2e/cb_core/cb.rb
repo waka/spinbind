@@ -39,6 +39,7 @@ module Bus
   @fn = ->(x) { x }
   @fmt = ->(s) { s }
   @filter = ->(it) { true }
+  @hook = nil
 
   # 値を返さない Proc を保存する
   #: (^(Integer) -> void) -> Integer
@@ -94,4 +95,58 @@ module Bus
 
   #: (Array[String]) -> Integer
   def self.count(names) = names.count { |n| @filter.call(Item.new(n)) }
+
+  # nil 許容の Proc（nil を渡すと外す）
+  #: ((^(String) -> void)?) -> void
+  def self.set_hook(hook)
+    @hook = hook
+    nil
+  end
+
+  #: (String) -> bool
+  def self.fire_hook(s)
+    h = @hook
+    return false if h.nil?
+    h.call(s)
+    true
+  end
+end
+
+# Proc を返すメソッド
+module Maker
+  #: (Integer) -> ^(Integer) -> Integer
+  def self.adder(n) = ->(x) { x + n }
+
+  # 文字列とオブジェクトを受け取る Proc
+  #: (String) -> ^(Item, Integer) -> String
+  def self.labeler(prefix) = ->(it, k) { prefix + it.name + "#" + k.to_s }
+
+  # 値を返さない Proc（呼ばれた回数をコアが数える）
+  @calls = 0
+  #: () -> ^(String) -> void
+  def self.counter = ->(s) { @calls += s.length; nil }
+
+  #: () -> Integer
+  def self.calls = @calls || 0
+
+  # nil 許容
+  #: (bool) -> (^(Integer) -> Integer)?
+  def self.maybe(yes) = yes ? ->(x) { x * 2 } : nil
+
+  # ホストから渡された Proc をそのまま返す（ホストのクロージャに戻ってくる）
+  @saved = ->(x) { x }
+  #: (^(Integer) -> Integer) -> void
+  def self.keep(f)
+    @saved = f
+    nil
+  end
+
+  #: () -> ^(Integer) -> Integer
+  def self.kept = @saved
+end
+
+class Item
+  # インスタンスメソッドが返す Proc（self を閉じ込める）
+  #: () -> ^(String) -> String
+  def greeter = ->(s) { s + ", " + @name }
 end

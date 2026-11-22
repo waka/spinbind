@@ -171,6 +171,7 @@ module Spinbind
           label = fn.cls + ".new" if fn.role == "ctor"
           label = fn.cls + "#" + fn.rmeth if fn.role == "method"
           label = fn.cls + "." + fn.rmeth if fn.role == "cmethod"
+          label = "#{fn.cls}#{fn.proc_of == "method" ? "#" : "."}#{fn.rmeth} が返す Proc" if fn.role == "proc_call" || fn.role == "proc_drop"
         end
         dot = name.index(".")
         mod = name[0, dot]
@@ -210,8 +211,10 @@ module Spinbind
             # Proc 型の引数: ファサードの spb_<名前>_fp / _ctx / _rel の 3 つを 1 つの引数にする
             pn = pname.start_with?("spb_") && pname.end_with?("_fp") ? pname[4, pname.length - 7] : ""
             if pn != "" && procs.key?(pn)
-              psig = procs[pn]
-              params.push(Param.new(pn, Ty.new("proc", false, "^(#{psig.params.join(", ")}) -> #{psig.ret}", "", "",
+              psig, nullable = procs[pn]
+              rbs = "^(#{psig.params.join(", ")}) -> #{psig.ret}"
+              rbs = "(#{rbs})?" if nullable
+              params.push(Param.new(pn, Ty.new("proc", nullable, rbs, "", "",
                                                block_tys(psig, "#{label} の引数 #{pn}", config.classes))))
               i += 3
               next
@@ -229,12 +232,24 @@ module Spinbind
             end
           end
           ret = make_ty(sig.ret, f.ret, "#{label} の戻り値", config.classes)
+          # Proc を返すメソッド: ファサードは Proc の表の番号（Integer。nil なら 0）を返す
+          if !fn.nil? && !fn.ret_proc.nil?
+            psig, nullable = fn.ret_proc
+            rbs = "^(#{psig.params.join(", ")}) -> #{psig.ret}"
+            rbs = "(#{rbs})?" if nullable
+            ret = Ty.new("proc", nullable, rbs, ret.ctype, "", block_tys(psig, "#{label} の戻り値", config.classes))
+          end
           params.each do |p|
             raise Error, "#{label} の引数 #{p.name}: void は引数にできません" if p.ty.void?
           end
           block = has_block ? block_tys(fn.block, label, config.classes) : nil
           if fn.nil?
             entries.push(Entry.new(mod, meth, cname, params, ret, sig.location))
+          elsif fn.role == "proc_call" || fn.role == "proc_drop"
+            # 返した Proc を呼ぶ / 手放す関数。cls と rmeth は Proc を返したメソッドのもの
+            e = Entry.new(fn.cls, fn.rmeth, cname, params, ret, fn.location, fn.role, fn.cls, fn.rmeth)
+            e.proc_of = fn.proc_of
+            entries.push(e)
           elsif fn.role == "fn"
             # ブロックを取るモジュール関数。名前は元のモジュールと関数（cls がモジュール名）
             entries.push(Entry.new(fn.cls, fn.rmeth, cname, params, ret, fn.location, "fn", "", fn.rmeth, block))

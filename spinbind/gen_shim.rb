@@ -42,7 +42,7 @@ module Spinbind
     def self.out_params(t)
       out = case t.kind
             when "void" then []
-            when "int" then ["int64_t *spb_out"]
+            when "int", "proc" then ["int64_t *spb_out"]
             when "float" then ["double *spb_out"]
             when "bool" then ["uint8_t *spb_out"]
             when "str" then ["spb_bytes *spb_out"]
@@ -50,7 +50,7 @@ module Spinbind
             when "obj" then ["void **spb_out"]
             else ["spb_list *spb_out_keys", "spb_list *spb_out_vals"]
             end
-      out.push("uint8_t *spb_out_nil") if t.nullable && !t.obj?
+      out.push("uint8_t *spb_out_nil") if t.nullable && !t.obj? && !t.proc?
       out
     end
 
@@ -134,12 +134,21 @@ C
         end
         e.own_params.each do |p|
           next unless p.ty.proc?
+          nil_note = p.ty.nullable ? "。nil を渡すときは #{p.name}・#{p.name}_ctx・#{p.name}_release をすべて NULL にする" : ""
           out += "\n/* #{e.ruby_name} の引数 #{p.name} #{p.ty.rbs}（コアが保存して後で呼ぶ）。0 = 成功、1 = 例外" \
-                 "（err の cls / msg は spb_#{lib}_alloc で確保する） */\n"
+                 "（err の cls / msg は spb_#{lib}_alloc で確保する）#{nil_note} */\n"
           out += "typedef int32_t (*#{proc_type(lib, e, p)})(#{sig_c_params(p.ty.sig).join(", ")});\n"
         end
         sig = "(#{e.own_params.map { |p| p.ty.rbs }.join(", ")})#{e.block ? " { ... }" : ""} -> #{e.ret.rbs}"
-        out += "\n/* #{e.ruby_name}: #{sig} */\n"
+        note = ""
+        if e.ret.proc?
+          note = "\n   戻り値は返した Proc の番号（#{e.ret.nullable ? "nil なら 0。" : ""}#{Names.shim_func(lib, model.proc_fn(e, "proc_call"))} で呼び、" \
+                 "使い終わったら #{Names.shim_func(lib, model.proc_fn(e, "proc_drop"))} で手放す）"
+        end
+        if e.proc_fn?
+          sig = e.role == "proc_call" ? "(番号, #{e.params[1, e.params.length - 1].map { |p| p.ty.rbs }.join(", ")}) -> #{e.ret.rbs}" : "(番号) -> void"
+        end
+        out += "\n/* #{e.ruby_name}: #{sig}#{note} */\n"
         out += prototype(lib, e) + ";\n"
       end
       out += class_header(lib, model)
@@ -830,7 +839,8 @@ C
         fields += "\n  int spb_procs_passed;"
         init += ", 0"
       end
-      after = procs.map { |p| "    if (c.#{p.name}_release) c.#{p.name}_release(c.#{p.name}_ctx);\n" }.join
+      # nil 許容の Proc で nil（関数ポインタが NULL）を渡したときは、解放するものが無い
+      after = procs.map { |p| "    if (c.#{p.name} && c.#{p.name}_release) c.#{p.name}_release(c.#{p.name}_ctx);\n" }.join
       call_stmt = if procs.empty?
                     "  return spb__call(spb__#{id}_body, &c, spb_err);\n"
                   else
@@ -971,6 +981,9 @@ C
       case t.kind
       when "void"
         return ""
+      when "proc"
+        # メソッドが返した Proc の番号（nil なら 0）
+        return "  *c->spb_out = r;\n"
       when "int", "float"
         return "  *c->spb_out_nil = r.nil;\n  *c->spb_out = r.nil ? 0 : r.v;\n" if t.nullable
         return "  *c->spb_out = r;\n"

@@ -73,6 +73,9 @@ module Spinbind
     # block: ブロックを取るなら BlockSig（params の末尾 2 つはファサードが足したホストの関数ポインタと状態）
     attr_reader :mod, :meth, :c_func, :params, :ret, :location, :role, :cls, :rmeth, :block
 
+    # role が "proc_call" / "proc_drop"（メソッドが返した Proc を呼ぶ / 手放す関数）のとき、Proc を返したメソッドの role
+    attr_accessor :proc_of
+
     def initialize(mod, meth, c_func, params, ret, location, role = "fn", cls = "", rmeth = "", block = nil)
       @mod = mod
       @meth = meth
@@ -91,12 +94,20 @@ module Spinbind
       return @cls + ".new" if @role == "ctor"
       return @cls + "#" + @rmeth if @role == "method"
       return @cls + "." + @rmeth if @role == "cmethod"
+      if @role == "proc_call" || @role == "proc_drop"
+        return @cls + (@proc_of == "method" ? "#" : ".") + @rmeth + (@role == "proc_call" ? " が返す Proc の呼び出し" : " が返す Proc の解放")
+      end
       @mod + "." + @meth
+    end
+
+    def proc_fn?
+      @role == "proc_call" || @role == "proc_drop"
     end
 
     # ホスト側から見える引数（インスタンスメソッドのレシーバと、ブロックの関数ポインタ・状態を除く）
     def host_params
-      ps = @role == "method" ? @params[1, @params.length - 1] : @params
+      # 返した Proc を呼ぶ関数（proc_call）の先頭は Proc の番号
+      ps = @role == "method" || @role == "proc_call" ? @params[1, @params.length - 1] : @params
       ps = ps[0, ps.length - 2] if @block
       ps
     end
@@ -180,7 +191,12 @@ module Spinbind
 
     # クラス cls の new とインスタンスメソッド
     def members(cls)
-      @entries.select { |e| e.role != "fn" && e.cls == cls }
+      @entries.select { |e| e.role != "fn" && !e.proc_fn? && e.cls == cls }
+    end
+
+    # Proc を返すメソッド e の、返した Proc を呼ぶ関数（role: "proc_call"）と手放す関数（"proc_drop"）
+    def proc_fn(e, role)
+      @entries.find { |x| x.role == role && x.cls == (e.role == "fn" ? e.mod : e.cls) && x.rmeth == e.rmeth && x.proc_of == e.role }
     end
 
     # 人が読むための IR ダンプ

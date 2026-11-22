@@ -13,6 +13,15 @@ format [<hi>]
 count 2
 Some("RuntimeError: spinbind: the closure panicked: negative: -1")
 apply 20
+hook got x
+fired true
+fired false
+adder 15
+labeler item:apple#3
+counter 5
+maybe 8, none is nil
+greeter hello, apple
+kept 42
 click1: ok clicked 1
 click2: ok clicked 2
 released a
@@ -21,6 +30,7 @@ released fn
 released reenter
 released fmt
 released filter
+released hook
 released click1
 cleared 3
 released click2

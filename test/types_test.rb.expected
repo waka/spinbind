@@ -18,7 +18,9 @@ error: x.rb:2: 省略可能引数・可変長引数・キーワード引数は�
 String | ^(Integer, String) -> bool | ^() -> void
 1,2
 Integer | String -> bool
-error: x.rb:4: nil 許容の Proc 型の引数はまだ公開できません: (^(Integer) -> void)?
+(^(String) -> void)? / (^(Integer) -> Integer)?
+String true
+error: x.rb:4: nil 許容の Proc 型は `(^(引数) -> 戻り値)?` の形で書いてください: (^(Integer) -> void) hook
 error: x.rb:4: ブロックを取る Proc 型はまだ公開できません: ^(Integer) { (Integer) -> void } -> void
 sp_Hoge_s_valid_p
 sp_Hoge_s_greet,sp_Hoge_s_nothing

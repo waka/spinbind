@@ -441,7 +441,8 @@ Bus.Emit(3);
 var btn = new Button("ok", (label, n) => Console.WriteLine($"{label} clicked {n}"));
 ```
 
-- **型**: Proc の引数と戻り値に使える型は、ブロックと同じです。Proc 型の引数は、モジュール関数・クラスメソッド・インスタンスメソッド・`new`（`initialize`）のどこにでも、いくつでも書けます。nil 許容の Proc（`(^(T) -> U)?`）と、Proc を返すメソッドは、まだ公開できません。
+- **型**: Proc の引数と戻り値に使える型は、ブロックと同じです。Proc 型の引数は、モジュール関数・クラスメソッド・インスタンスメソッド・`new`（`initialize`）のどこにでも、いくつでも書けます。ブロックを取る Proc（`^(T) { ... } -> U`）は使えません。
+- **nil 許容**: `(^(T) -> U)?` と書くと、ホストから nil を渡せます。Rust では `Option<Box<dyn Fn(...) -> Result<...> + Send + Sync>>`（`None` に型注釈は要りません。渡すときは `Some(Box::new(|x| ...))`）、C# では `Action<...>?` / `Func<...>?` です。
 - **Rust**: 型は `Fn(<引数>) -> Result<<戻り値>> + Send + Sync + 'static` です。後でどのスレッドから呼ばれるか分からず、同時に呼ばれることもあるためです。状態を変えるなら、`Mutex` や `Atomic*` を使ってください。クロージャの中の panic は、Ruby の `RuntimeError` になります（呼び出しの後で再開する場所が無いため）。
 - **C#**: 型は `Action<...>` か `Func<..., R>` です。デリゲートが投げた例外は、Ruby の例外になります（クラス名は、`SpinelException` ならその `ClassName`、それ以外は `RuntimeError` で、メッセージは「型名: メッセージ」）。
 - **例外**: Proc を呼んだところで Ruby の例外になります。Ruby 側で rescue されなければ、そのとき実行中の呼び出し（`emit` など）が失敗します。
@@ -449,6 +450,31 @@ var btn = new Button("ok", (label, n) => Console.WriteLine($"{label} clicked {n}
 - **スレッド**: ホストの呼び出しの中で呼ばれた Proc は、ブロックと同じく、呼び出したスレッドで実行されます。スレッドを使うコアの `Thread` から呼ばれた Proc は、その Thread（ホストのどのスレッドでもない OS スレッド）で実行されます。その間は GC を止めません。
   - Proc の中からコアを呼ぶと、ふつうの呼び出しとして実行されます。ただし、その Thread の終わりを待っているホストの呼び出しがあると、デッドロックします（外側の呼び出しが終わっていないため）。
 - **寿命**: コアが Proc を手放して GC で回収されると、ホストのクロージャは drop され（Rust）、デリゲートへの参照は外れます（C#）。回収のタイミングは Spinel の GC 次第です。プロセスの終了時にまだ保存されているものは、解放しません（ホストはもう終了の処理に入っているため）。
+### Proc を返すメソッド
+
+戻り値の型を Proc 型にすると（`#: (Integer) -> ^(Integer) -> Integer`）、コアが作った Proc をホストから呼べます。
+
+```ruby
+module Maker
+  #: (Integer) -> ^(Integer) -> Integer
+  def self.adder(n) = ->(x) { x + n }
+end
+```
+
+```rust
+let add5 = maker::adder(5)?;        // crate::MakerAdderProc
+println!("{}", add5.call(10)?);     // 15。drop で手放す
+```
+
+```csharp
+using var add5 = Maker.Adder(5);    // MakerAdderProc
+Console.WriteLine(add5.Invoke(10)); // 15。Dispose で手放す
+```
+
+- **型**: 返した Proc は、`<モジュールかクラス><メソッド名>Proc`（クラスメソッドなら `<クラス>S<メソッド名>Proc`）という型で包まれます。Rust では `call`（`&self`。`Send` / `Sync` なので別のスレッドへ送れます）、C# では `Invoke` で呼びます。Proc の引数と戻り値には、ふつうのメソッドの引数と戻り値と同じ型（配列やオブジェクトも）を使えます。`(^(T) -> U)?` なら、nil は Rust で `None`、C# で `null` になります。
+- **寿命**: ホストが手放すまで（Rust の drop、C# の Dispose か GC のファイナライザ）、コアの GC は Proc を回収しません。Proc が閉じ込めた値（インスタンスメソッドが返したなら `self`）も残ります。C# で Dispose した後に `Invoke` を呼ぶと `ObjectDisposedException` です。
+- **ホストが渡した Proc**: ホストが Proc 型の引数で渡したクロージャをコアがそのまま返すと、呼んだときにホストのクロージャが動きます。
+
 - **Spinel の版**: Proc 型を書いた inline RBS は、Spinel の [#XXXXX](https://github.com/matz/spinel/pulls) 以降で使えます（それより前の Spinel は、Proc 型を含む注釈を丸ごと無視して警告を出します。ファサードを通すので、警告が出るだけで動作は変わりません）。
 
 ## スレッドを使うコア
@@ -575,7 +601,8 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - **オブジェクト**: `void *` のハンドルで受け渡します（nil は `NULL`）。関数名は `spb_<lib>_<class>_new`、`spb_<lib>_<class>_<method>` で、インスタンスメソッドの第1引数はレシーバです。戻り値で受け取ったハンドルは参照を1つ持っているので、使い終わったら `spb_<lib>_release` で手放します。複製するときは `spb_<lib>_retain` で参照を増やします。オブジェクトの配列は、引数ならハンドルの配列と要素数（`void *const *`, `size_t`）で渡し、戻り値なら `spb_list`（`void *` の配列）で受け取ります。受け取った各ハンドルは 1 つずつ `spb_<lib>_release` し、配列自体は `spb_<lib>_free` で解放します。オブジェクトを値にする Hash も同じで、値はハンドルの配列になります。手放したハンドルを渡すと `ArgumentError` になります。ハンドルのクラスも確かめるので、別のクラスのハンドルを渡すと `TypeError`（`Item expected but got TodoList` など）になります。子クラスのハンドルは、親クラスの型の引数に渡せます。ハンドルの実際のクラスは `spb_<lib>_class_of`（一番近い公開クラスの番号。番号はヘッダの `spb_<lib>_class_<Cls>`）で、親子関係は `spb_<lib>_is_a(handle, cls)` で調べられます。ただし、手放した後に GC で回収されたオブジェクトのアドレスが別のオブジェクトに再利用されると、古いハンドルがその別のオブジェクトを指してしまいます。手放したハンドルは使わないでください（Rust と C# のバインディングでは、型の仕組みでこれが起きないようにしています）。
 - **スレッド**: 呼び出しはライブラリ内部で直列化されるので、どのスレッドから呼んでも構いません。初期化（コアのトップレベルの実行）は、最初の呼び出しのときに自動で行われます。
 - **スレッドを使うコア**: コアが `Thread` / `Mutex` / `Queue` などを使う場合も、ホストからの呼び方は同じです（上の「スレッドを使うコア」）。
-- **Proc（保存して後で呼ぶもの）**: Proc 型の引数は、関数ポインタ（`spb_<lib>_<module>_<method>_<name>_proc`。形はブロックの関数と同じ）、`void *<name>_ctx`、`spb_release_fn <name>_release`（`void (*)(void *ctx)`）の 3 つで渡します。コアが Proc を手放した後（GC で回収されたとき）か、呼び出しが Proc を渡す前に失敗したとき、`<name>_release(<name>_ctx)` が 1 回だけ呼ばれます。どのスレッドで呼ばれるかは決まっていません。プロセスの終了中は呼ばれません。
+- **Proc（保存して後で呼ぶもの）**: Proc 型の引数は、関数ポインタ（`spb_<lib>_<module>_<method>_<name>_proc`。形はブロックの関数と同じ）、`void *<name>_ctx`、`spb_release_fn <name>_release`（`void (*)(void *ctx)`）の 3 つで渡します。コアが Proc を手放した後（GC で回収されたとき）か、呼び出しが Proc を渡す前に失敗したとき、`<name>_release(<name>_ctx)` が 1 回だけ呼ばれます。どのスレッドで呼ばれるかは決まっていません。プロセスの終了中は呼ばれません。nil 許容の Proc に nil を渡すときは、3 つとも `NULL` にします。
+- **Proc を返す関数**: 戻り値は返した Proc の番号（`int64_t`。nil なら 0）です。`spb_<lib>_<module>_<method>_proc_call(番号, <引数...>, <出力...>, spb_err)` で呼び、使い終わったら `spb_<lib>_<module>_<method>_proc_drop(番号, spb_err)` で手放します。手放した番号を呼ぶと `NoMethodError` になります。
 - **ブロック**: ブロックを取る関数は、出力の前に `spb_<lib>_<module>_<method>_block spb_blk, void *spb_blk_ctx` を取ります。ブロックの関数は `int32_t (*)(void *ctx, <引数...>, <出力>, spb_error *err)` の形で、0 を返すと成功、1 を返すと例外です。引数の型は `int64_t` / `double` / `uint8_t` / `(const uint8_t *, size_t)` / `void *`（オブジェクト。呼び出しの間だけ借りたハンドルなので、残すなら `spb_<lib>_retain` する）です。出力（ブロックの戻り値）は `int64_t *` / `double *` / `uint8_t *` / `spb_bytes *` です。文字列の戻り値と、例外の `cls` / `msg` は `spb_<lib>_alloc` で確保して書きます（shim がコピーして解放します）。例外は Ruby の例外として raise され、Ruby 側で rescue されなければ、呼び出し全体が同じクラスとメッセージの例外で失敗します。
 
 ## Windows 用 DLL について
@@ -592,7 +619,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 
 - 公開できるのは、トップレベルのモジュールの `def self.xxx` と、トップレベルのクラスだけです（`A::B.m` は spinel の `--ext-entry` が対応していません）。
 - 省略可能引数、可変長引数、キーワード引数のあるメソッドは公開できません。
-- 保存して後で呼ぶ Proc は、引数として渡すことだけができます（nil 許容の Proc、Proc を返すメソッドは未対応です）。
+- ブロックを取る Proc（`^(T) { ... } -> U`）は、引数にも戻り値にもできません。
 - 引数を破壊的に変更するメソッドは、spinel がコンパイルを拒否します（値はコピーで渡るので、変更しても呼び出し側には届きません）。
 - C を同梱する spin パッケージ（`[package] sources`）には、まだ対応していません。
 - macOS は未対応です。

@@ -16,6 +16,7 @@ module Spinbind
     def self.check(config, model)
       errors = []
       shim_names(config, model, errors)
+      proc_types(model, errors)
       rust(model, errors) if config.targets.include?("rust")
       csharp(model, errors) if config.targets.include?("csharp")
       raise Error, "生成する名前が衝突します:\n  " + errors.join("\n  ") unless errors.empty?
@@ -38,6 +39,18 @@ module Spinbind
         else
           seen[n] = pair[1]
         end
+      end
+    end
+
+    # メソッドが返す Proc を包む型（Rust はクレート直下、C# は名前空間。どちらも同じ名前）。
+    # 公開クラス・モジュール・生成物の型と、ほかの Proc の型とぶつからないか
+    def self.proc_types(model, errors)
+      ps = model.entries.select { |e| e.ret.proc? }
+      dups(ps.map { |e| [Names.proc_struct(e), label(e)] }, "返す Proc の型名", errors)
+      taken = model.classes + model.functions.map { |e| e.mod }.uniq + RUST_ROOT_TYPES + CS_TYPES
+      ps.each do |e|
+        n = Names.proc_struct(e)
+        errors.push("#{label(e)}: 返す Proc の型名 `#{n}` が、クラス・モジュール・生成物の型の名前とぶつかります") if taken.include?(n)
       end
     end
 

@@ -11,6 +11,16 @@ b got 5
 reenter got 5, apply gave 60
 format [<hi>]
 count 2
+hook got x
+fired 1
+fired 0
+adder 15
+labeler item:apple#3
+counter 5
+maybe 8, none is nil
+greeter hello, apple
+kept 42
+raised NoMethodError: undefined method 'call' for nil
 click1: ok clicked 1
 click2: ok clicked 2
 released a
@@ -19,8 +29,9 @@ released fn
 released reenter
 released fmt
 released filter
+released hook
 released click1
-cleared 3, released 7
+cleared 3, released 8
 released click2
-released 8
+released 9
 exit with 1 handler

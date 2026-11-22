@@ -10,7 +10,7 @@ entries = ["Bus.on", "Bus.emit", "Bus.clear", "Bus.set_fn", "Bus.apply", "Bus.se
 classes = ["Item", "Button"]
 out = "bindings"
 targets = ["rust", "csharp", "swift"]
-platforms = ["linux", "windows"]
+platforms = ["linux", "windows", "macos"]
 
 [spinbind.csharp]
 namespace = "CbCore"

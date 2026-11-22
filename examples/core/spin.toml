@@ -19,7 +19,7 @@ entries = [
 ]
 out = "../bindings"
 targets = ["rust", "csharp", "swift"]
-platforms = ["linux", "windows"]
+platforms = ["linux", "windows", "macos"]
 
 [spinbind.rust]
 crate = "hoge_core"

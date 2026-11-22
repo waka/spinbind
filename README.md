@@ -4,10 +4,10 @@
 
 `spin.toml` に公開したいメソッドを書いて `spin run spinbind` を実行すると、次のものがまとめて生成されます。
 
-- ネイティブライブラリ（Linux: `.so` / `.a`、Windows: `.dll`）
+- ネイティブライブラリ（Linux: `.so` / `.a`、Windows: `.dll`、macOS: `.dylib` / `.a`）
 - Rust のクレート
 - C# のプロジェクト
-- Swift のパッケージ（SwiftPM。今は Linux のみ。macOS は対応予定）
+- Swift のパッケージ（SwiftPM。Linux と macOS）
 
 CRuby は使いません。spinbind 自身も Spinel でコンパイルされて動きます。
 
@@ -37,6 +37,7 @@ your-project/
 | 必須 | Spinel の版: `spinel 2026.10.25+7248`（コミット [e33d5ef4b](https://github.com/matz/spinel/commit/e33d5ef4b6c8dcbe60763295bff651a5ee6e9fa7)）以降。CI はこのコミットで確認しています（`.github/workflows/ci.yml` の `SPINEL_COMMIT`）。それより前の Spinel は確認していません |
 | 必須 | Spinel の PIC 版ランタイム（Spinel のソースで `make runtime-pic`）。Spinel を更新したら `make && make runtime-pic` をやり直してください（ランタイムのヘッダより古い `spinel` やランタイムがあると、spinbind が警告を出します） |
 | Windows 用 DLL | mingw-w64（`sudo apt install --no-install-recommends gcc-mingw-w64-x86-64-posix`）、`make`、`flock`（util-linux）、Spinel のソース（git リポジトリ）。clang と lld（`sudo apt install clang lld`）もあれば、それでビルドします（おすすめ。後述） |
+| macOS 用のライブラリ | macOS と Xcode のコマンドラインツール（`cc`、`ld`、`ar`）。Spinel も macOS の上でビルドしておく |
 | Rust から使う | Rust（cargo） |
 | C# から使う | .NET 10 SDK |
 | Swift から使う | Swift 5.9 以降（6.4.3 で確認。Linux なら [swiftly](https://www.swift.org/install/linux/) で入れられます） |
@@ -137,7 +138,7 @@ spin run spinbind [-- OPTIONS]
 | `entry` | `"<package name>.rb"` | spinel に渡す入口ファイル。公開するメソッドがすべて `require` で届く必要がある |
 | `out` | `"bindings"` | 出力先ディレクトリ（`spin.toml` からの相対パス） |
 | `targets` | `["rust", "csharp"]` | 生成するバインディング（`"rust"` / `"csharp"` / `"swift"`） |
-| `platforms` | `["linux"]` | ネイティブライブラリを作るプラットフォーム（`"linux"` / `"windows"`） |
+| `platforms` | `["linux"]` | ネイティブライブラリを作るプラットフォーム（`"linux"` / `"windows"` / `"macos"`）。`windows` は Linux から mingw-w64 でクロスビルドし、`macos` は macOS の上でビルドする。そのホストでビルドできないものは、警告を出して飛ばす（同じ `spin.toml` を Linux と macOS の両方で使える） |
 | `lib` | package name | ネイティブライブラリ名（`lib<lib>.so`、`<lib>.dll`）と、C の関数名の接頭辞（`spb_<lib>_`） |
 
 | キー | 既定値 | 意味 |
@@ -514,6 +515,10 @@ bindings/
     win-x64/
       <lib>.dll               Windows 用 DLL
       lib<lib>.dll.a          DLL のインポートライブラリ（mingw でリンクするとき用）
+    osx-arm64/
+      lib<lib>.dylib          共有ライブラリ（install_name は @rpath/lib<lib>.dylib）
+      lib<lib>.a              静的ライブラリ（Rust / Swift 用。ランタイム込み）
+      <lib>.libs
   rust/
     Cargo.toml  build.rs  src/lib.rs
   csharp/
@@ -594,7 +599,7 @@ catch (SpinelException e) { Console.WriteLine($"{e.ClassName}: {e.RubyMessage}")
 - Ruby のモジュールごとに `public static class` ができ、メソッド名は PascalCase になります（`find_index` は `FindIndex`、`positive?` は `IsPositive`）。
 - `raise` は `SpinelException`（`ClassName`、`RubyMessage`）として投げられます。
 - null 非許容の引数に null を渡すと、`ArgumentNullException` になります。
-- ネイティブライブラリ（`<lib>.dll` / `lib<lib>.so`）は、参照しているアプリの出力ディレクトリへ自動でコピーされます。
+- ネイティブライブラリ（`<lib>.dll` / `lib<lib>.so` / `lib<lib>.dylib`）は、実行する OS と CPU のものが、参照しているアプリの出力ディレクトリへ自動でコピーされます。
 - 名前空間にモジュール名と同じ部分があると（`Hoge.Core` と `Hoge` など）、利用側で `Hoge.Add` が名前空間として解釈されてしまいます。spinbind はこの場合に警告を出します。
 
 ### Swift
@@ -622,7 +627,7 @@ catch let e as SpinelError { print("\(e.className): \(e.message)") }
 - ブロックはエスケープしないクロージャ（`(Int) throws -> Void` など）です。クロージャが投げたエラーは Ruby の例外になり、呼び出しが失敗したときは元のエラーが投げ直されます。保存して後で呼ぶ Proc は `@escaping @Sendable` のクロージャ、Proc を返すメソッドは関数のように呼べる（`callAsFunction`）クラスを返します。
 - オブジェクトと、返した Proc を包むクラスは `Sendable` です（呼び出しはライブラリの中で直列化されます）。
 - ネイティブライブラリは静的リンクします（`Package.swift` が `bindings/native/<rid>/lib<lib>.a` を `unsafeFlags` でリンクします）。SwiftPM は `unsafeFlags` を使うパッケージを、パスでの依存（`.package(path:)`）からしか使わせないので、git の URL では依存できません。
-- 今は Linux（x64 / arm64）だけです。macOS（と Xcode からの利用）は対応予定です。
+- Linux（x64 / arm64）と macOS（arm64 / x64）で使えます。macOS 向けは `platforms` に `"macos"` を足し、macOS の上で生成してください。Xcode のプロジェクトからの利用（.xcframework）は対応予定です。
 - Swift のモジュール名とモジュール・クラスの名前が同じだと（既定の `Kinds` と `Kinds` モジュールなど）、利用側で `Kinds.Xxx` がモジュールを指せなくなります。spinbind はこの場合に警告を出します。
 
 ### C（ほかの言語から使う場合）
@@ -661,7 +666,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - ブロックを取る Proc（`^(T) { ... } -> U`）は、引数にも戻り値にもできません。
 - 引数を破壊的に変更するメソッドは、spinel がコンパイルを拒否します（値はコピーで渡るので、変更しても呼び出し側には届きません）。
 - C を同梱する spin パッケージ（`[package] sources`）に依存するコアは、ビルドできません（パッケージ名とファイル名を出して止まります）。spin はパッケージの C を実行ファイル向けにしかコンパイルしないので、共有ライブラリ用の位置独立コード（`-fPIC`）や Windows 向けのオブジェクトが無いためです。C を同梱しないパッケージに替えるか、その C のライブラリ（SDL など）はホスト（Rust / C#）から直接使ってください。Spinel に同梱のパッケージ（json など）は、Linux 向けなら使えます（`make runtime-pic` が位置独立版を作ります）。
-- macOS は未対応です（Swift のバインディングも、今は Linux でだけ使えます）。
+- macOS 向けのネイティブライブラリは、macOS の上でしかビルドできません（Linux からのクロスビルドはしません）。確認は GitHub Actions の macos-latest（Apple Silicon）だけで行っていて、Intel Mac では確かめていません。
 
 ## 開発
 
@@ -681,6 +686,7 @@ scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 
 - **Windows DLL**: mingw-w64 と WSL 相互運用が必要です。
 - **C#**: .NET 10 SDK が必要です。WSL に無ければ、Windows 側の `dotnet.exe` を使います。
+- **macOS**: `scripts/e2e-macos.sh` が同じことを macOS で確かめます（C の静的ライブラリ / dylib / dlopen、Rust、Swift、C#）。CI の `.github/workflows/macos.yml` で実行しています。
 - **Swift**: `swift` が PATH にあるか、swiftly で `~/.local/share/swiftly` に入れてあれば、Linux で `swift run` して確かめます。
 
 | ディレクトリ | 内容 |

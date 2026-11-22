@@ -131,11 +131,13 @@ module Spinbind
       config.platforms.each do |pf|
         if pf == "windows"
           f = "win-x64/#{lib}.dll"
-          items += "    <None Include=\"../native/#{f}\" Link=\"#{lib}.dll\" Condition=\"Exists('../native/#{f}')\" CopyToOutputDirectory=\"PreserveNewest\" Visible=\"false\" />\n"
+          items += "    <None Include=\"../native/#{f}\" Link=\"#{lib}.dll\" Condition=\"Exists('../native/#{f}') And $([MSBuild]::IsOSPlatform('Windows'))\" CopyToOutputDirectory=\"PreserveNewest\" Visible=\"false\" />\n"
         else
+          # 実行する OS と CPU のものだけをコピーする（.NET は lib<lib>.so / lib<lib>.dylib を名前で探す）
+          os, dir, file = pf == "macos" ? ["OSX", "osx", "lib#{lib}.dylib"] : ["Linux", "linux", "lib#{lib}.so"]
           ["x64", "arm64"].each do |a|
-            f = "linux-#{a}/lib#{lib}.so"
-            items += "    <None Include=\"../native/#{f}\" Link=\"lib#{lib}.so\" Condition=\"Exists('../native/#{f}') And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == '#{a == "x64" ? "X64" : "Arm64"}'\" CopyToOutputDirectory=\"PreserveNewest\" Visible=\"false\" />\n"
+            f = "#{dir}-#{a}/#{file}"
+            items += "    <None Include=\"../native/#{f}\" Link=\"#{file}\" Condition=\"Exists('../native/#{f}') And $([MSBuild]::IsOSPlatform('#{os}')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == '#{a == "x64" ? "X64" : "Arm64"}'\" CopyToOutputDirectory=\"PreserveNewest\" Visible=\"false\" />\n"
           end
         end
       end

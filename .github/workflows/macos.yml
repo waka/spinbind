@@ -1,0 +1,96 @@
+name: macOS
+
+# macOS（Apple Silicon）で、ネイティブライブラリ（dylib / .a）の生成と、C・Rust・Swift・C# のアプリを確かめる。
+# 手元に Mac が無いので、macOS の確認はここで行う。失敗しても止めずに最後まで流し（scripts/e2e-macos.sh）、
+# 生成したライブラリの診断と、ビルドの中間生成物を成果物として残す。
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # ci.yml と同じ Spinel のコミット
+  SPINEL_COMMIT: e33d5ef4b6c8dcbe60763295bff651a5ee6e9fa7
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: spinbind
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: spinbind
+
+      # timeout（GNU coreutils）を使う
+      - name: Install GNU coreutils
+        run: |
+          brew install coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Show the toolchain
+        run: |
+          uname -a
+          cc --version
+          swift --version || true
+          cargo --version || true
+          dotnet --list-sdks || true
+
+      - name: Restore Spinel
+        id: spinel-cache
+        uses: actions/cache@v6
+        with:
+          path: spinel
+          key: spinel-${{ runner.os }}-${{ runner.arch }}-${{ env.SPINEL_COMMIT }}
+
+      - name: Check out Spinel
+        if: steps.spinel-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v6
+        with:
+          repository: matz/spinel
+          ref: ${{ env.SPINEL_COMMIT }}
+          path: spinel
+
+      - name: Build Spinel
+        if: steps.spinel-cache.outputs.cache-hit != 'true'
+        working-directory: spinel
+        run: |
+          make deps
+          make -j"$(sysctl -n hw.ncpu)" all
+          make -j"$(sysctl -n hw.ncpu)" runtime-pic
+
+      - name: Add Spinel to PATH
+        run: echo "$GITHUB_WORKSPACE/spinel/bin" >> "$GITHUB_PATH"
+
+      - name: Unit tests
+        run: spin test
+
+      - name: End-to-end tests
+        timeout-minutes: 60
+        run: scripts/e2e-macos.sh
+
+      # 失敗したときに調べるため、生成物と中間生成物（shim の C、リンクに使ったファイル）を残す
+      - name: Upload the generated files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-bindings
+          path: |
+            spinbind/examples/bindings/native
+            spinbind/examples/core/build/spinbind
+            spinbind/test/e2e/*_core/bindings/native
+            spinbind/test/e2e/*_core/build/spinbind/*.c
+            spinbind/test/e2e/*_core/build/spinbind/*.txt
+          if-no-files-found: ignore

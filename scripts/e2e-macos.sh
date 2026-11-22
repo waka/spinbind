@@ -1,0 +1,142 @@
+#!/bin/sh
+# macOS で、examples/core と test/e2e/*_core からバインディングを生成し、C のホスト（静的ライブラリ / dylib / dlopen）・
+# Rust・Swift・C# のアプリで期待出力と比べる（Linux の scripts/e2e.sh の macOS 版）。
+#
+# CI で 1 回の実行からなるべく多くのことが分かるよう、失敗しても止めずに最後まで続け、失敗した項目を最後に並べる
+# （終了コードは 1）。生成したライブラリの診断（otool -L、公開シンボル）も出す。
+# C# は dotnet があれば、Swift は swift があれば実行する。
+#
+# spinel / spin が PATH に無い場合は SPINEL_PATH で場所を指定する。
+set -u
+cd "$(dirname "$0")/.."
+ROOT=$(pwd)
+if [ -n "${SPINEL_PATH:-}" ]; then
+  d=$SPINEL_PATH; [ -d "$d" ] || d=$(dirname "$d")
+  [ -x "$d/bin/spin" ] && d="$d/bin"
+  PATH="$d:$PATH"; export PATH
+fi
+. scripts/apps.sh
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+FAILED=""
+fail() {
+  echo "e2e: 失敗: $1" >&2
+  FAILED="$FAILED
+  $1"
+}
+
+case "$(uname -m)" in
+  arm64) RID=osx-arm64 ;;
+  x86_64) RID=osx-x64 ;;
+  *) echo "e2e: 未対応の CPU: $(uname -m)" >&2; exit 1 ;;
+esac
+
+# 生成したネイティブライブラリの診断
+diag() {
+  n=$1; lib=$2
+  echo "---- $lib ($n/$RID)"
+  ls -l "$n/$RID" || true
+  otool -L "$n/$RID/lib$lib.dylib" || true
+  echo "dylib の公開シンボル:"; nm -gU "$n/$RID/lib$lib.dylib" | head -40 || true
+  echo "静的ライブラリの公開シンボル（spb_ 以外があれば隠し忘れ）:"; nm -gU "$n/$RID/lib$lib.a" | grep -v ' _spb_' | head -20 || true
+  echo "$lib.libs: $(cat "$n/$RID/$lib.libs" 2>/dev/null | tr '\n' ' ')"
+}
+
+# DIR でコマンドを実行し、標準出力を OUT に書いて EXPECTED と比べる（NAME は失敗の表示用）
+check() {
+  name=$1; dir=$2; expected=$3; shift 3
+  out="$TMP/out.txt"
+  if (cd "$dir" && "$@") > "$out.raw" 2> "$TMP/err.txt"; then
+    tr '\000' ' ' < "$out.raw" > "$out"
+    if diff -u "$expected" "$out"; then
+      echo "e2e: $name ok"
+    else
+      fail "$name（出力が期待と違う）"
+    fi
+  else
+    echo "---- $name の標準エラー" >&2; tail -40 "$TMP/err.txt" >&2
+    echo "---- $name の標準出力" >&2; tail -20 "$out.raw" >&2
+    fail "$name（終了コードが 0 でない）"
+  fi
+}
+
+# コアを生成する（失敗したら以後のそのコアの確認は飛ばす）
+gen() {
+  if (cd "$1" && spin run spinbind); then
+    return 0
+  fi
+  fail "$1 の生成"
+  return 1
+}
+
+# C のホスト: 静的ライブラリと dylib の両方でリンクして実行する
+c_host() {
+  name=$1; src=$2; n=$3; lib=$4; expected=$5
+  if cc -O1 -Wall -I"$n" "$src" "$n/$RID/lib$lib.a" $(cat "$n/$RID/$lib.libs") -lpthread -o "$TMP/${name}_a"; then
+    check "C $name (a)" . "$expected" timeout 120 "$TMP/${name}_a"
+  else
+    fail "C $name (a) のリンク"
+  fi
+  if cc -O1 -Wall -I"$n" "$src" -L"$n/$RID" -l"$lib" -Wl,-rpath,"$n/$RID" -lpthread -o "$TMP/${name}_dylib"; then
+    check "C $name (dylib)" . "$expected" timeout 120 "$TMP/${name}_dylib"
+  else
+    fail "C $name (dylib) のリンク"
+  fi
+}
+
+N="$ROOT/examples/bindings/native"
+if gen examples/core; then
+  diag "$N" hoge_core
+  c_host example examples/app/c/main.c "$N" hoge_core examples/app/c/expected.txt
+fi
+
+for c in kinds objs inh blk blkt cb cbt thr; do
+  gen test/e2e/${c}_core || continue
+  CN="$ROOT/test/e2e/${c}_core/bindings/native"
+  diag "$CN" "$c"
+  [ -f test/e2e/${c}_c/main.c ] && c_host "$c" test/e2e/${c}_c/main.c "$CN" "$c" test/e2e/${c}_c/expected.txt
+done
+
+# スレッドを使うコアを、C# と同じく実行時に dlopen で読み込む（dlclose で外れないこと、fork した子での呼び出しも）
+TN="$ROOT/test/e2e/thr_core/bindings/native"
+if [ -f "$TN/$RID/libthr.dylib" ]; then
+  if cc -O1 -Wall -I"$TN" test/e2e/thr_c/dlopen.c -o "$TMP/thr_dl"; then
+    check "C threads (dlopen)" . test/e2e/thr_c/expected_dlopen.txt timeout 120 "$TMP/thr_dl" "$TN/$RID/libthr.dylib"
+  else
+    fail "C threads (dlopen) のビルド"
+  fi
+fi
+
+# Rust（静的ライブラリをリンクする）
+if command -v cargo > /dev/null 2>&1; then
+  for app in examples/app/rust test/e2e/kinds_rust test/e2e/objs_rust test/e2e/inh_rust test/e2e/thr_rust \
+             test/e2e/blk_rust test/e2e/blkt_rust test/e2e/cb_rust test/e2e/cbt_rust; do
+    check "Rust $app" "$app" "$app/expected.txt" timeout 600 cargo run -q
+  done
+else
+  echo "e2e: Rust の確認をスキップ（cargo が無い）"
+fi
+
+# Swift（静的ライブラリをリンクする）
+if command -v swift > /dev/null 2>&1; then
+  for app in $SWIFT_APPS; do
+    check "Swift $app" "$app" "$app/expected.txt" timeout 900 swift run -q
+  done
+else
+  echo "e2e: Swift の確認をスキップ（swift が無い）"
+fi
+
+# C#（dylib を出力ディレクトリにコピーして DllImport で読み込む）
+if command -v dotnet > /dev/null 2>&1 && dotnet --list-sdks 2>/dev/null | grep -q '^10\.'; then
+  for app in $CSHARP_APPS; do
+    check "C# $app" "$app" "$app/expected.txt" timeout 600 dotnet run
+  done
+else
+  echo "e2e: C# の確認をスキップ（.NET 10 SDK が無い）"
+fi
+
+if [ -n "$FAILED" ]; then
+  echo "e2e: 失敗した項目:$FAILED" >&2
+  exit 1
+fi
+echo "e2e: all ok"

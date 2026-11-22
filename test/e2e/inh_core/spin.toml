@@ -10,7 +10,7 @@ entries = ["Zoo.dog", "Zoo.cat", "Zoo.hear", "Zoo.walk", "Zoo.any", "Zoo.voices"
 classes = ["Animal", "Dog", "Cat", "Puppy"]
 out = "bindings"
 targets = ["rust", "csharp", "swift"]
-platforms = ["linux", "windows"]
+platforms = ["linux", "windows", "macos"]
 
 [spinbind.csharp]
 namespace = "InhCore"

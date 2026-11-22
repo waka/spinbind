@@ -11,9 +11,11 @@
 
   <!-- ネイティブライブラリ。参照するアプリの出力ディレクトリにコピーされる -->
   <ItemGroup>
-    <None Include="../native/linux-x64/libhoge_core.so" Link="libhoge_core.so" Condition="Exists('../native/linux-x64/libhoge_core.so') And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64'" CopyToOutputDirectory="PreserveNewest" Visible="false" />
-    <None Include="../native/linux-arm64/libhoge_core.so" Link="libhoge_core.so" Condition="Exists('../native/linux-arm64/libhoge_core.so') And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'" CopyToOutputDirectory="PreserveNewest" Visible="false" />
-    <None Include="../native/win-x64/hoge_core.dll" Link="hoge_core.dll" Condition="Exists('../native/win-x64/hoge_core.dll')" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="../native/linux-x64/libhoge_core.so" Link="libhoge_core.so" Condition="Exists('../native/linux-x64/libhoge_core.so') And $([MSBuild]::IsOSPlatform('Linux')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64'" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="../native/linux-arm64/libhoge_core.so" Link="libhoge_core.so" Condition="Exists('../native/linux-arm64/libhoge_core.so') And $([MSBuild]::IsOSPlatform('Linux')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="../native/win-x64/hoge_core.dll" Link="hoge_core.dll" Condition="Exists('../native/win-x64/hoge_core.dll') And $([MSBuild]::IsOSPlatform('Windows'))" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="../native/osx-x64/libhoge_core.dylib" Link="libhoge_core.dylib" Condition="Exists('../native/osx-x64/libhoge_core.dylib') And $([MSBuild]::IsOSPlatform('OSX')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64'" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="../native/osx-arm64/libhoge_core.dylib" Link="libhoge_core.dylib" Condition="Exists('../native/osx-arm64/libhoge_core.dylib') And $([MSBuild]::IsOSPlatform('OSX')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 
 </Project>

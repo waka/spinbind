@@ -39,7 +39,9 @@ module Spinbind
   end
 
   module Native
-    PLATFORMS = ["linux", "windows"]
+    PLATFORMS = ["linux", "windows", "macos"]
+    # 各プラットフォームをビルドできるホストの OS（windows は Linux から mingw-w64 でクロスビルドする。macos は macOS の上だけ）
+    BUILD_HOSTS = { "linux" => ["linux"], "windows" => ["linux"], "macos" => ["macos"] }
 
     # 非 PIC のアーカイブ / オブジェクトのパスを PIC 版に変える（foo.a -> foo_pic.a）
     def self.pic_path(path)
@@ -87,6 +89,7 @@ module Spinbind
     def self.platform(name, tc, scratch)
       return Platform::Linux.new(scratch) if name == "linux"
       return Platform::Windows.new(tc, scratch) if name == "windows"
+      return Platform::Macos.new(scratch) if name == "macos"
       raise Error, "[spinbind] platforms の未知の値です: #{name}（#{PLATFORMS.join(" / ")}）"
     end
 
@@ -106,7 +109,14 @@ module Spinbind
       exports += ["spb_#{lib}_class_of", "spb_#{lib}_is_a"] unless model.classes.empty?
 
       outs = [header]
-      config.platforms.each do |name|
+      # このホストでビルドできないプラットフォームは、警告を出して飛ばす（同じ spin.toml を Linux と macOS の両方で使えるように）
+      host = Util.host_os(config.build_dir)
+      buildable = config.platforms.select { |p| BUILD_HOSTS[p].include?(host) }
+      (config.platforms - buildable).each do |p|
+        $stderr.puts "spinbind: 警告: #{p} 向けのネイティブライブラリは、このホスト（#{host}）ではビルドできないので飛ばします"
+      end
+      raise Error, "[spinbind] platforms に、このホスト（#{host}）でビルドできるものがありません（#{config.platforms.join(" / ")}）" if buildable.empty?
+      buildable.each do |name|
         scratch = File.join(config.build_dir, name)
         Util.mkdir_p(scratch)
         pf = platform(name, tc, scratch)

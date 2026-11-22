@@ -3,15 +3,22 @@
 import PackageDescription
 import Foundation
 
-// bindings/native/<rid>/libhoge_core.a を静的リンクする（このファイルからの相対位置）
+// bindings/native/<rid>/libhoge_core.a を静的リンクする（このファイルからの相対位置）。
+// 静的ライブラリが必要とするシステムライブラリは、同じ場所の hoge_core.libs から読む
 let native = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../native").standardized.path
 #if os(Linux) && arch(x86_64)
 let rid = "linux-x64"
 #elseif os(Linux) && arch(arm64)
 let rid = "linux-arm64"
+#elseif os(macOS) && arch(arm64)
+let rid = "osx-arm64"
+#elseif os(macOS) && arch(x86_64)
+let rid = "osx-x64"
 #else
 let rid = "unsupported"
 #endif
+let libs = ((try? String(contentsOfFile: native + "/" + rid + "/hoge_core.libs", encoding: .utf8)) ?? "")
+    .split(whereSeparator: { $0.isWhitespace }).map(String.init)
 
 let package = Package(
     name: "HogeCore",
@@ -21,7 +28,7 @@ let package = Package(
         .target(
             name: "HogeCore",
             dependencies: ["CHogeCore"],
-            linkerSettings: [.unsafeFlags([native + "/" + rid + "/libhoge_core.a", "-lm"])]
+            linkerSettings: [.unsafeFlags([native + "/" + rid + "/libhoge_core.a"] + libs)]
         ),
     ]
 )

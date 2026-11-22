@@ -50,6 +50,14 @@ module Spinbind
       "x64"
     end
 
+    # このプログラムが動いている OS（"linux" / "macos" / それ以外は uname -s の小文字）
+    def self.host_os(scratch)
+      s = capture("uname -s", scratch).to_s
+      return "macos" if s == "Darwin"
+      return "linux" if s == "Linux"
+      s.downcase
+    end
+
     # PATH 上の実行ファイルを探す。見つからなければ ""
     def self.which(name)
       ENV["PATH"].to_s.split(":", -1).each do |dir|

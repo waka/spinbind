@@ -400,6 +400,9 @@ static int32_t spb__run(void (*body)(void *), void *ctx, spb_error *err) {
 #ifdef _WIN32
 #include <windows.h>
 #endif
+#ifdef __APPLE__
+#include <dlfcn.h>
+#endif
 /* ---- スレッドを使うコア: ディスパッチスレッド ----
    Spinel の worker 0 は init を実行した OS スレッドに縛られ、GC の stop-the-world は
    その worker が safepoint に来るか world の外に出るのを待つ。そこで shim 専用の
@@ -573,6 +576,12 @@ static void spb__start(void) {
   GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                      (LPCWSTR)(void *)spb__start, &self);
 #else
+#ifdef __APPLE__
+  /* macOS のリンカには -z nodelete が無いので、自分自身を RTLD_NODELETE で開き直して dlclose で外させない
+     （ディスパッチスレッドとコアの Thread は止められないので、外すと解放されたコードの上で動き続けてしまう） */
+  Dl_info di;
+  if (dladdr((const void *)spb__start, &di) && di.dli_fname) dlopen(di.dli_fname, RTLD_NOW | RTLD_NODELETE);
+#endif
   pthread_atfork(NULL, NULL, spb__atfork_child);
 #endif
   pthread_attr_t a;

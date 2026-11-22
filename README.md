@@ -31,6 +31,7 @@ your-project/
 | 用途 | 必要なもの |
 |---|---|
 | 必須 | Spinel（`spinel` と `spin`）、C コンパイラ（`cc`）、`objcopy` / `ar`（binutils） |
+| 必須 | Spinel の版: `spinel 2026.10.25+7248`（コミット [e33d5ef4b](https://github.com/matz/spinel/commit/e33d5ef4b6c8dcbe60763295bff651a5ee6e9fa7)）以降。CI はこのコミットで確認しています（`.github/workflows/ci.yml` の `SPINEL_COMMIT`）。それより前の Spinel は確認していません |
 | 必須 | Spinel の PIC 版ランタイム（Spinel のソースで `make runtime-pic`）。Spinel を更新したら `make && make runtime-pic` をやり直してください（ランタイムのヘッダより古い `spinel` やランタイムがあると、spinbind が警告を出します） |
 | Windows 用 DLL | mingw-w64（`sudo apt install --no-install-recommends gcc-mingw-w64-x86-64-posix`）、`make`、`flock`（util-linux）、Spinel のソース（git リポジトリ）。clang と lld（`sudo apt install clang lld`）もあれば、それでビルドします（おすすめ。後述） |
 | Rust から使う | Rust（cargo） |
@@ -45,6 +46,8 @@ your-project/
 [dependencies]
 spinbind = { git = "https://github.com/waka/spinbind" }   # または { path = "../spinbind" }
 ```
+
+版を固定するときは、タグを `ref` で指定します（例: `{ git = "https://github.com/waka/spinbind", ref = "v0.1.0" }`）。
 
 ### 2. `bin/spinbind.rb` を置く
 
@@ -383,7 +386,7 @@ long n = bag.CountIf(2, (name, k) => name.Length + k > 6);
 - **スレッド**: ブロックは、呼び出したスレッドで実行されます。スレッドを使うコアでも同じです。ディスパッチスレッドは、ブロックの実行を呼び出したスレッドに依頼し、終わるのを GC の外で待ちます。
   - ブロックの中で別のスレッドを起こしてコアを呼ばせ、それが終わるのを待つと、デッドロックします（外側の呼び出しが終わっていないため）。
 - **ブロックを保存しない**: コアがブロックを Proc としてインスタンス変数などに保存し、メソッドから戻った後に呼ぶことはできません（ホストのクロージャは、呼び出しが終わると無くなります）。
-- **Spinel の版**: ブロックの型を書いた inline RBS は、Spinel の [#12351](https://github.com/matz/spinel/pull/12351) 以降で使えます（それより前の Spinel は、ブロックの型を含む注釈を丸ごと無視します）。
+- **Spinel の版**: ブロックの型を書いた inline RBS は、Spinel の [#12351](https://github.com/matz/spinel/pull/12351) 以降で使えます（コミット 530fc983f。それより前の Spinel は、ブロックの型を含む注釈を丸ごと無視します）。
 
 ## スレッドを使うコア
 
@@ -553,6 +556,10 @@ scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 |---|---|
 | `spinbind/` | 本体（設定、解析、shim / Rust / C# の生成、ネイティブビルド） |
 | `test/` | ユニットテスト |
-| `test/e2e/` | 結合テスト用のコアとアプリ（`kinds_*`: 全種類の型、`objs_*`: クラスとオブジェクト、`thr_*`: スレッドを使うコア） |
+| `test/e2e/` | 結合テスト用のコアとアプリ（`kinds_*`: 全種類の型、`objs_*`: クラスとオブジェクト、`thr_*`: スレッドを使うコア、`inh_*`: 継承、`blk_*` / `blkt_*`: ブロック） |
 | `examples/` | 使用例（コア、生成物、C / Rust / C# のアプリ） |
 | `scripts/` | 結合テストと補助スクリプト |
+
+## ライセンス
+
+MIT（[LICENSE](LICENSE)）

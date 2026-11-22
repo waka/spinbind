@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 動作を確かめた Spinel のコミット（matz/spinel の master。#12351 を含む）。
+  # 上げるときは手元で e2e を流してから変える
+  SPINEL_COMMIT: e33d5ef4b6c8dcbe60763295bff651a5ee6e9fa7
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # spinbind と Spinel を隣り合わせに置く（Spinel を spinbind の作業ツリーに入れない）
+    defaults:
+      run:
+        working-directory: spinbind
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: spinbind
+
+      # Windows DLL のクロスビルド用。clang と ld.lld があれば clang を使う（spinbind/platform/windows.rb）
+      - name: Install mingw-w64 and lld
+        timeout-minutes: 15
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends gcc-mingw-w64-x86-64-posix lld
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      # ビルド済みの Spinel（ソースの git リポジトリごと。Windows 用ランタイムのビルドにソースが要る）
+      - name: Restore Spinel
+        id: spinel-cache
+        uses: actions/cache@v6
+        with:
+          path: spinel
+          key: spinel-${{ runner.os }}-${{ env.SPINEL_COMMIT }}
+
+      - name: Check out Spinel
+        if: steps.spinel-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v6
+        with:
+          repository: matz/spinel
+          ref: ${{ env.SPINEL_COMMIT }}
+          path: spinel
+
+      - name: Build Spinel
+        if: steps.spinel-cache.outputs.cache-hit != 'true'
+        working-directory: spinel
+        run: |
+          make deps
+          make -j"$(getconf _NPROCESSORS_ONLN)" all
+          make -j"$(getconf _NPROCESSORS_ONLN)" runtime-pic
+
+      # spinbind がクロスビルドした Windows 用の Spinel ランタイム（~/.cache/spinbind/spinel-windows）
+      - name: Restore the Windows runtime
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/spinbind
+          key: spinbind-windows-rt-${{ env.SPINEL_COMMIT }}-${{ hashFiles('spinbind/spinbind/platform/windows.rb') }}
+
+      - name: Add Spinel to PATH
+        run: echo "$GITHUB_WORKSPACE/spinel/bin" >> "$GITHUB_PATH"
+
+      - name: Unit tests
+        run: spin test
+
+      # Windows の実行（WSL 相互運用が要る）は自動でスキップされ、DLL のビルドまでを確かめる
+      - name: End-to-end tests
+        timeout-minutes: 40
+        run: scripts/e2e.sh
+
+      # コミットした生成物（examples/bindings など）が今の spinbind の出力と一致するか
+      - name: Generated files are up to date
+        run: |
+          git status --porcelain
+          git diff --exit-code

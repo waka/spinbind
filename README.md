@@ -525,7 +525,9 @@ bindings/
     <namespace>.csproj  Native.g.cs  <Module>.g.cs  <Class>.g.cs
   swift/<module>/
     Package.swift
-    Sources/C<module>/        module.modulemap と <lib>.h（C のヘッダを Swift に読み込む）
+    Sources/C<module>/        module.modulemap と <lib>.h（C のヘッダを Swift に読み込む。Linux 用）
+    C<module>.xcframework/    macOS 用の静的ライブラリ・ヘッダ・module map（macOS の上で生成したときだけ）
+    C<module>.libs            xcframework の静的ライブラリが必要とするシステムライブラリ
     Sources/<module>/         Runtime.swift  <Module>.swift  <Class>.swift  Procs.swift
 ```
 
@@ -626,8 +628,11 @@ catch let e as SpinelError { print("\(e.className): \(e.message)") }
 - クラスは Swift のクラスで、最後の参照が無くなると（`deinit`）Ruby 側で GC の対象になります。`sameObject(_:)` で同じ Ruby オブジェクトかを調べられます。Ruby の継承は Swift のクラスの継承になり、親の型で返ったものも実際のクラスのオブジェクトなので、`as?` / `is` で調べられます。クラスメソッドは `class func` です。
 - ブロックはエスケープしないクロージャ（`(Int) throws -> Void` など）です。クロージャが投げたエラーは Ruby の例外になり、呼び出しが失敗したときは元のエラーが投げ直されます。保存して後で呼ぶ Proc は `@escaping @Sendable` のクロージャ、Proc を返すメソッドは関数のように呼べる（`callAsFunction`）クラスを返します。
 - オブジェクトと、返した Proc を包むクラスは `Sendable` です（呼び出しはライブラリの中で直列化されます）。
-- ネイティブライブラリは静的リンクします（`Package.swift` が `bindings/native/<rid>/lib<lib>.a` を `unsafeFlags` でリンクします）。SwiftPM は `unsafeFlags` を使うパッケージを、パスでの依存（`.package(path:)`）からしか使わせないので、git の URL では依存できません。
-- Linux（x64 / arm64）と macOS（arm64 / x64）で使えます。macOS 向けは `platforms` に `"macos"` を足し、macOS の上で生成してください。Xcode のプロジェクトからの利用（.xcframework）は対応予定です。
+- ネイティブライブラリは静的リンクします。
+  - macOS: spinbind が macOS の上で `bindings/swift/<module>/C<module>.xcframework`（静的ライブラリ・ヘッダ・module map）を作り、`Package.swift` はそれを `binaryTarget` として使います。`unsafeFlags` を使わないので、git の URL での依存や、Xcode のプロジェクトへの追加（File > Add Package Dependencies）でも使えます。xcframework を作るには Xcode（`xcodebuild`）が必要です。
+  - Linux（と xcframework の無い macOS）: `Package.swift` が `bindings/native/<rid>/lib<lib>.a` を `unsafeFlags` でリンクします。SwiftPM は `unsafeFlags` を使うパッケージを、パスでの依存（`.package(path:)`）からしか使わせないので、git の URL では依存できません。
+- git の URL で配るときは、`bindings/swift/<module>/`（xcframework を含む）をリポジトリの直下に置いてください（SwiftPM は `Package.swift` がリポジトリの直下にあることを求めます）。xcframework を zip にしてリリースに置く形（`url:` と `checksum:`）は対応予定です。
+- Linux（x64 / arm64）と macOS（arm64 / x64）で使えます。macOS 向けは `platforms` に `"macos"` を足し、macOS の上で生成してください。
 - Swift のモジュール名とモジュール・クラスの名前が同じだと（既定の `Kinds` と `Kinds` モジュールなど）、利用側で `Kinds.Xxx` がモジュールを指せなくなります。spinbind はこの場合に警告を出します。
 
 ### C（ほかの言語から使う場合）
@@ -678,9 +683,14 @@ spin test
 # C（.so / .a / dlopen / Windows DLL）・Rust・C#・Swift のアプリで期待出力と比較する
 SPINEL_PATH=~/src/github.com/waka/spinel scripts/e2e.sh
 
+# 段階を指定して、その段階だけを流す（gen 以外は生成済みのバインディングを使う）
+scripts/e2e.sh gen swift
+
 # Windows 側で手動確認するために、C# のアプリと DLL をコピーする
 scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 ```
+
+`scripts/e2e.sh` は、段階を指定しなければ全部を流します。`gen`（全部のコアの生成。spinbind を 1 回だけビルドして、各コアのディレクトリで動かす）と `c` を順に実行し、残りの `rust` / `rust-win`（Windows の cargo）/ `rust-xgnu`（Linux から Windows 向けのクロスビルド）/ `csharp` / `swift` を並列に走らせます。CI（`.github/workflows/ci.yml`）は、`gen` のジョブの生成物を、言語ごとのジョブ（`c` / `rust` / `csharp` / `swift`）で並列に確かめます。
 
 `scripts/e2e.sh` の Windows と C# の確認は、それぞれの環境があるときだけ実行されます。Windows で動かす Rust / C# のアプリの一覧は `scripts/apps.sh` にあり、`e2e.sh` と `export-windows-check.sh` の両方がこれを使います。
 

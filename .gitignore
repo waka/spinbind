@@ -2,3 +2,5 @@
 /build/
 /examples/bindings/native/lib*
 /examples/bindings/native/*/
+/examples/bindings/swift/*/C*.xcframework/
+/examples/bindings/swift/*/C*.libs

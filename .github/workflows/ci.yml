@@ -16,7 +16,9 @@ env:
   SPINEL_COMMIT: e33d5ef4b6c8dcbe60763295bff651a5ee6e9fa7
 
 jobs:
-  linux:
+  # Spinel をビルドし、ユニットテストと、全部のコアの生成（Linux と Windows 向けのネイティブライブラリ、Rust / C# / Swift）を行う。
+  # 生成物は成果物にして、下の言語ごとのジョブに渡す（各ジョブでは Spinel のビルドも生成も要らない）
+  generate:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # spinbind と Spinel を隣り合わせに置く（Spinel を spinbind の作業ツリーに入れない）
@@ -34,10 +36,6 @@ jobs:
         run: |
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends gcc-mingw-w64-x86-64-posix lld
-
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: 10.0.x
 
       # ビルド済みの Spinel（ソースの git リポジトリごと。Windows 用ランタイムのビルドにソースが要る）
       - name: Restore Spinel
@@ -76,13 +74,61 @@ jobs:
       - name: Unit tests
         run: spin test
 
-      # Windows の実行（WSL 相互運用が要る）は自動でスキップされ、DLL のビルドまでを確かめる
-      - name: End-to-end tests
-        timeout-minutes: 40
-        run: scripts/e2e.sh
+      - name: Generate the bindings
+        timeout-minutes: 30
+        run: scripts/e2e.sh gen
 
       # コミットした生成物（examples/bindings など）が今の spinbind の出力と一致するか
       - name: Generated files are up to date
         run: |
           git status --porcelain
           git diff --exit-code
+
+      - name: Upload the bindings
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-bindings
+          path: |
+            spinbind/examples/bindings
+            spinbind/test/e2e/*_core/bindings
+          if-no-files-found: error
+          retention-days: 3
+
+  # 言語ごとに同時に走らせる。Windows の実行（WSL 相互運用が要る）は自動でスキップされる
+  e2e:
+    needs: generate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [c, rust, csharp, swift]
+    defaults:
+      run:
+        working-directory: spinbind
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: spinbind
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-bindings
+          path: spinbind
+
+      - if: matrix.stage == 'csharp'
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Show the toolchain
+        run: |
+          cc --version | head -1
+          case "${{ matrix.stage }}" in
+            rust) cargo --version ;;
+            csharp) dotnet --list-sdks ;;
+            swift) swift --version ;;
+          esac
+
+      - name: End-to-end tests (${{ matrix.stage }})
+        run: scripts/e2e.sh ${{ matrix.stage }}

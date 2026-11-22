@@ -4,6 +4,7 @@
 #
 # CI で 1 回の実行からなるべく多くのことが分かるよう、失敗しても止めずに最後まで続け、失敗した項目を最後に並べる
 # （終了コードは 1）。生成したライブラリの診断（otool -L、公開シンボル）も出す。
+# コアの生成は並列に、C の後の Rust・Swift・C# も並列に走らせる（出力は段階ごとのログに受けて、終わってから順に表示する）。
 # C# は dotnet があれば、Swift は swift があれば実行する。
 #
 # spinel / spin が PATH に無い場合は SPINEL_PATH で場所を指定する。
@@ -18,11 +19,11 @@ fi
 . scripts/apps.sh
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-FAILED=""
+# 失敗した項目はファイルに書く（並列の段階からも集められるように）
+: > "$TMP/failed"
 fail() {
   echo "e2e: 失敗: $1" >&2
-  FAILED="$FAILED
-  $1"
+  echo "  $1" >> "$TMP/failed"
 }
 
 case "$(uname -m)" in
@@ -33,7 +34,7 @@ esac
 
 # 生成したネイティブライブラリの診断
 diag() {
-  n=$1; lib=$2
+  local n=$1 lib=$2
   echo "---- $lib ($n/$RID)"
   ls -l "$n/$RID" || true
   otool -L "$n/$RID/lib$lib.dylib" || true
@@ -44,9 +45,9 @@ diag() {
 
 # DIR でコマンドを実行し、標準出力を OUT に書いて EXPECTED と比べる（NAME は失敗の表示用）
 check() {
-  name=$1; dir=$2; expected=$3; shift 3
-  out="$TMP/out.txt"
-  if (cd "$dir" && "$@") > "$out.raw" 2> "$TMP/err.txt"; then
+  local name=$1 dir=$2 expected=$3 out; shift 3
+  out="$TMP/out_$(echo "$name" | tr -c 'A-Za-z0-9' '_').txt"
+  if (cd "$dir" && "$@") > "$out.raw" 2> "$out.err"; then
     tr '\000' ' ' < "$out.raw" > "$out"
     if diff -u "$expected" "$out"; then
       echo "e2e: $name ok"
@@ -54,24 +55,48 @@ check() {
       fail "$name（出力が期待と違う）"
     fi
   else
-    echo "---- $name の標準エラー" >&2; tail -40 "$TMP/err.txt" >&2
+    echo "---- $name の標準エラー" >&2; tail -40 "$out.err" >&2
     echo "---- $name の標準出力" >&2; tail -20 "$out.raw" >&2
     fail "$name（終了コードが 0 でない）"
   fi
 }
 
-# コアを生成する（失敗したら以後のそのコアの確認は飛ばす）
-gen() {
-  if (cd "$1" && spin run spinbind); then
-    return 0
+# 全部のコアを並列に生成する。生成できたコアを GENERATED に並べる（できなかったコアの確認は飛ばす）
+GENERATED=""
+# spinbind の実行ファイルはどのコアでも同じなので、examples/core で 1 回だけビルドし、各コアのディレクトリで直接動かす
+gen_all() {
+  if ! (cd examples/core && spin build); then
+    fail "spinbind のビルド"
+    return
   fi
-  fail "$1 の生成"
+  bin="$ROOT/examples/core/build/bin/spinbind"
+  pids=""
+  for c in examples/core test/e2e/kinds_core test/e2e/objs_core test/e2e/inh_core test/e2e/blk_core test/e2e/blkt_core \
+           test/e2e/cb_core test/e2e/cbt_core test/e2e/thr_core; do
+    (cd "$c" && "$bin") > "$TMP/gen_$(echo "$c" | tr '/' '_').log" 2>&1 &
+    pids="$pids $!:$c"
+  done
+  for p in $pids; do
+    pid=${p%%:*}; c=${p#*:}
+    echo "---- gen $c"
+    if wait "$pid"; then
+      cat "$TMP/gen_$(echo "$c" | tr '/' '_').log"
+      GENERATED="$GENERATED $c"
+    else
+      cat "$TMP/gen_$(echo "$c" | tr '/' '_').log"
+      fail "$c の生成"
+    fi
+  done
+}
+
+generated() {
+  case " $GENERATED " in *" $1 "*) return 0 ;; esac
   return 1
 }
 
 # C のホスト: 静的ライブラリと dylib の両方でリンクして実行する
 c_host() {
-  name=$1; src=$2; n=$3; lib=$4; expected=$5
+  local name=$1 src=$2 n=$3 lib=$4 expected=$5
   if cc -O1 -Wall -I"$n" "$src" "$n/$RID/lib$lib.a" $(cat "$n/$RID/$lib.libs") -lpthread -o "$TMP/${name}_a"; then
     check "C $name (a)" . "$expected" timeout 120 "$TMP/${name}_a"
   else
@@ -84,14 +109,17 @@ c_host() {
   fi
 }
 
+start=$(date +%s)
+gen_all
+
 N="$ROOT/examples/bindings/native"
-if gen examples/core; then
+if generated examples/core; then
   diag "$N" hoge_core
   c_host example examples/app/c/main.c "$N" hoge_core examples/app/c/expected.txt
 fi
 
 for c in kinds objs inh blk blkt cb cbt thr; do
-  gen test/e2e/${c}_core || continue
+  generated test/e2e/${c}_core || continue
   CN="$ROOT/test/e2e/${c}_core/bindings/native"
   diag "$CN" "$c"
   [ -f test/e2e/${c}_c/main.c ] && c_host "$c" test/e2e/${c}_c/main.c "$CN" "$c" test/e2e/${c}_c/expected.txt
@@ -108,6 +136,7 @@ if [ -f "$TN/$RID/libthr.dylib" ]; then
 fi
 
 # Rust（静的ライブラリをリンクする）
+stage_rust() {
 if command -v cargo > /dev/null 2>&1; then
   for app in examples/app/rust test/e2e/kinds_rust test/e2e/objs_rust test/e2e/inh_rust test/e2e/thr_rust \
              test/e2e/blk_rust test/e2e/blkt_rust test/e2e/cb_rust test/e2e/cbt_rust; do
@@ -116,6 +145,9 @@ if command -v cargo > /dev/null 2>&1; then
 else
   echo "e2e: Rust の確認をスキップ（cargo が無い）"
 fi
+}
+
+stage_swift() {
 
 # Swift（静的ライブラリをリンクする）
 if command -v swift > /dev/null 2>&1; then
@@ -126,7 +158,58 @@ else
   echo "e2e: Swift の確認をスキップ（swift が無い）"
 fi
 
+# Swift の .xcframework（binaryTarget）: spinbind が macOS の上で作り、Package.swift は macOS ではそれを使う
+XCF="examples/bindings/swift/HogeCore/CHogeCore.xcframework"
+if [ -d "$XCF" ]; then
+  echo "---- $XCF"; find "$XCF" -maxdepth 3 | sort
+  cat "$XCF/Info.plist" || true
+  echo "e2e: xcframework ok"
+else
+  fail "xcframework（$XCF が作られていない）"
+fi
+
+if command -v swift > /dev/null 2>&1 && [ -d "$XCF" ]; then
+  # git の URL で依存する（unsafeFlags を使うパッケージは URL では依存できないので、macOS で使っていないことの確認になる）。
+  # パッケージだけを git リポジトリにして、bindings/native が無い状態にする
+  REPO="$TMP/HogeCore"
+  cp -R examples/bindings/swift/HogeCore "$REPO"
+  if (cd "$REPO" && git init -q -b main && git add -A && git -c user.name=e2e -c user.email=e2e@example.invalid commit -q -m bindings); then
+    URLAPP="$TMP/urlapp"
+    mkdir -p "$URLAPP/Sources/HogeApp"
+    cp examples/app/swift/Sources/HogeApp/main.swift "$URLAPP/Sources/HogeApp/"
+    cat > "$URLAPP/Package.swift" <<EOF
+// swift-tools-version:5.9
+import PackageDescription
+
+let package = Package(
+    name: "HogeApp",
+    dependencies: [.package(url: "file://$REPO", branch: "main")],
+    targets: [.executableTarget(name: "HogeApp", dependencies: [.product(name: "HogeCore", package: "HogeCore")])]
+)
+EOF
+    check "Swift (git の URL で依存)" "$URLAPP" examples/app/swift/expected.txt timeout 900 swift run -q
+  else
+    fail "Swift (git の URL で依存) のリポジトリの準備"
+  fi
+fi
+
+if command -v xcodebuild > /dev/null 2>&1 && [ -d "$XCF" ]; then
+  # Xcode のビルドシステムでビルドする（Xcode のプロジェクトから使うときと同じ経路）
+  DD="$TMP/dd"
+  if (cd examples/app/swift && xcodebuild build -scheme HogeApp -destination 'platform=macOS' -derivedDataPath "$DD" -quiet > "$TMP/xcodebuild.log" 2>&1); then
+    check "Swift (xcodebuild)" . examples/app/swift/expected.txt timeout 120 "$DD/Build/Products/Debug/HogeApp"
+  else
+    echo "---- xcodebuild のログ" >&2; tail -60 "$TMP/xcodebuild.log" >&2
+    fail "Swift (xcodebuild) のビルド"
+  fi
+else
+  echo "e2e: xcodebuild の確認をスキップ（xcodebuild か xcframework が無い）"
+fi
+
+}
+
 # C#（dylib を出力ディレクトリにコピーして DllImport で読み込む）
+stage_csharp() {
 if command -v dotnet > /dev/null 2>&1 && dotnet --list-sdks 2>/dev/null | grep -q '^10\.'; then
   for app in $CSHARP_APPS; do
     check "C# $app" "$app" "$app/expected.txt" timeout 600 dotnet run
@@ -134,9 +217,24 @@ if command -v dotnet > /dev/null 2>&1 && dotnet --list-sdks 2>/dev/null | grep -
 else
   echo "e2e: C# の確認をスキップ（.NET 10 SDK が無い）"
 fi
+}
 
-if [ -n "$FAILED" ]; then
-  echo "e2e: 失敗した項目:$FAILED" >&2
+pids=""
+for s in rust swift csharp; do
+  (stage_$s) > "$TMP/stage_$s.log" 2>&1 &
+  pids="$pids $!:$s"
+done
+for p in $pids; do
+  pid=${p%%:*}; s=${p#*:}
+  wait "$pid" || fail "$s の段階が異常終了した"
+  echo "---- $s"
+  cat "$TMP/stage_$s.log"
+done
+echo "e2e: $(( $(date +%s) - start )) 秒"
+
+if [ -s "$TMP/failed" ]; then
+  echo "e2e: 失敗した項目:" >&2
+  cat "$TMP/failed" >&2
   exit 1
 fi
 echo "e2e: all ok"

@@ -3,9 +3,20 @@
 import PackageDescription
 import Foundation
 
-// bindings/native/<rid>/libhoge_core.a を静的リンクする（このファイルからの相対位置）。
-// 静的ライブラリが必要とするシステムライブラリは、同じ場所の hoge_core.libs から読む
-let native = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../native").standardized.path
+let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+
+// macOS では、このディレクトリの CHogeCore.xcframework（spinbind が macOS の上で作る）があればそれを使う。
+// binaryTarget なので unsafeFlags が要らず、git の URL で依存しても、Xcode のプロジェクトからでも使える。
+// 静的ライブラリが必要とするシステムライブラリは、隣の CHogeCore.libs から読む
+#if os(macOS)
+let useXCFramework = FileManager.default.fileExists(atPath: here.appendingPathComponent("CHogeCore.xcframework").path)
+#else
+let useXCFramework = false
+#endif
+
+// それ以外（Linux と、xcframework の無い macOS）は、bindings/native/<rid>/libhoge_core.a を静的リンクする
+// （このファイルからの相対位置）。システムライブラリは同じ場所の hoge_core.libs から読む
+let native = here.appendingPathComponent("../../native").standardized.path
 #if os(Linux) && arch(x86_64)
 let rid = "linux-x64"
 #elseif os(Linux) && arch(arm64)
@@ -17,18 +28,23 @@ let rid = "osx-x64"
 #else
 let rid = "unsupported"
 #endif
-let libs = ((try? String(contentsOfFile: native + "/" + rid + "/hoge_core.libs", encoding: .utf8)) ?? "")
-    .split(whereSeparator: { $0.isWhitespace }).map(String.init)
+
+func readLibs(_ path: String) -> [String] {
+    ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").split(whereSeparator: { $0.isWhitespace }).map(String.init)
+}
+
+let cTarget: Target = useXCFramework
+    ? .binaryTarget(name: "CHogeCore", path: "CHogeCore.xcframework")
+    : .systemLibrary(name: "CHogeCore", path: "Sources/CHogeCore")
+let linker: [LinkerSetting] = useXCFramework
+    ? readLibs(here.appendingPathComponent("CHogeCore.libs").path).filter { $0.hasPrefix("-l") }.map { .linkedLibrary(String($0.dropFirst(2))) }
+    : [.unsafeFlags([native + "/" + rid + "/libhoge_core.a"] + readLibs(native + "/" + rid + "/hoge_core.libs"))]
 
 let package = Package(
     name: "HogeCore",
     products: [.library(name: "HogeCore", targets: ["HogeCore"])],
     targets: [
-        .systemLibrary(name: "CHogeCore", path: "Sources/CHogeCore"),
-        .target(
-            name: "HogeCore",
-            dependencies: ["CHogeCore"],
-            linkerSettings: [.unsafeFlags([native + "/" + rid + "/libhoge_core.a"] + libs)]
-        ),
+        cTarget,
+        .target(name: "HogeCore", dependencies: ["CHogeCore"], linkerSettings: linker),
     ]
 )

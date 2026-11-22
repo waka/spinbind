@@ -36,10 +36,12 @@ module Spinbind
         unless File.exist?(runtime)
           raise Error, "#{runtime} がありません。Spinel のソースで `make runtime-pic` を実行してください"
         end
+        err = Native.carried_c_error(info.links, @rid)
+        raise err unless err.nil?
         links = info.links.map do |l|
           pl = Native.pic_path(l)
           unless File.exist?(pl)
-            raise Error, "#{l} の位置独立版 #{pl} がありません（Spinel 同梱パッケージなら `make runtime-pic` で作られます。spin パッケージが同梱する C にはまだ対応していません）"
+            raise Error, "#{l} の位置独立版 #{pl} がありません（Spinel 同梱のパッケージなら、Spinel のソースで `make runtime-pic` を実行すると作られます）"
           end
           pl
         end

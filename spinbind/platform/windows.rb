@@ -104,7 +104,10 @@ A
 
       def runtime_inputs(info)
         unless info.links.empty?
-          raise Error, "Windows 向けビルドは、C を同梱するパッケージ（#{info.links.map { |l| File.basename(l) }.join(", ")}）にまだ対応していません"
+          err = Native.carried_c_error(info.links, rid)
+          raise err unless err.nil?
+          raise Error, "Windows 向けビルドは、Spinel 同梱のパッケージの C（#{info.links.map { |l| File.basename(l) }.join(", ")}）にまだ対応していません" \
+                       "（[spinbind] platforms から windows を外せば、Linux 向けはビルドできます）"
         end
         name = info.defines.include?("-DSP_THREADS") ? "libspinel_rt_mt_pic.a" : "libspinel_rt_pic.a"
         [File.join(@spinel_dir, "lib", name)]

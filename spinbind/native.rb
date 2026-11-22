@@ -48,6 +48,42 @@ module Spinbind
       path[0, dot] + "_pic" + path[dot, path.length - dot]
     end
 
+    # spin がパッケージの C をコンパイルして置くキャッシュ（spin と同じ規則）
+    def self.spin_native_cache
+      d = ENV["SPIN_NATIVE_CACHE"].to_s
+      return File.expand_path(d) if d != ""
+      base = ENV["XDG_CACHE_HOME"].to_s
+      base = File.join(ENV["HOME"].to_s, ".cache") if base == ""
+      File.join(base, "spin", "native")
+    end
+
+    # spin パッケージが同梱する C のオブジェクト（spin のキャッシュの中）を、
+    # "<パッケージ>-<版> の <パス>.c" の形で読める名前にする。キャッシュの外のものは nil
+    def self.carried_c_name(obj)
+      cache = spin_native_cache + "/"
+      return nil unless obj.start_with?(cache)
+      rest = obj[cache.length, obj.length - cache.length]
+      slash = rest.index("/")
+      return nil if slash.nil?
+      # ディレクトリ名は <パッケージ>-<版>-<コンパイラ>。最後の - から後ろ（コンパイラ）を落とす
+      dir = rest[0, slash]
+      dash = dir.rindex("-")
+      pkg = dash.nil? ? dir : dir[0, dash]
+      rel = rest[slash + 1, rest.length - slash - 1]
+      rel = rel[0, rel.length - 2] + ".c" if rel.end_with?(".o")
+      pkg + " の " + rel
+    end
+
+    # spin パッケージが同梱する C にはつながないことを、どのパッケージが原因かと、どうすればよいかを添えて伝える
+    def self.carried_c_error(objs, rid)
+      names = objs.map { |o| carried_c_name(o) }.compact.uniq
+      return nil if names.empty?
+      Error.new("spin パッケージが同梱する C（#{names.join("、")}）は、spinbind では使えません（#{rid}）。\n" \
+                "  spin はパッケージの C を実行ファイル向けにしかコンパイルしないため、共有ライブラリ用の位置独立コード（-fPIC）や\n" \
+                "  Windows 向けのオブジェクトがありません。そのパッケージを使わないようにする（C を同梱しないパッケージに替える）か、\n" \
+                "  その C のライブラリをホスト（Rust / C#）から直接使ってください")
+    end
+
     def self.platform(name, tc, scratch)
       return Platform::Linux.new(scratch) if name == "linux"
       return Platform::Windows.new(tc, scratch) if name == "windows"

@@ -20,6 +20,21 @@ rescue Spinbind::Error => e
   puts "error: " + e.message
 end
 
+# Proc 型の引数（名前付きでもよい）。保存して後で呼ぶもの
+s = Spinbind::Rbs.parse_sig("(String, ^(Integer, String) -> bool handler, ^() -> void) -> Integer", "x.rb:3")
+puts s.params.join(" | ")
+puts s.proc_indexes.join(",")
+ps = Spinbind::Rbs.proc_sig(s.params[1], "x.rb:3")
+puts ps.params.join(" | ") + " -> " + ps.ret
+
+["(^(Integer) -> void)?", "^(Integer) { (Integer) -> void } -> void"].each do |p|
+  begin
+    Spinbind::Rbs.parse_sig("(#{p}) -> void", "x.rb:4")
+  rescue Spinbind::Error => e
+    puts "error: " + e.message
+  end
+end
+
 puts Spinbind::Contract.c_func_name("Hoge", "valid?")
 f = Spinbind::Contract.parse("sp_String * sp_Hoge_s_greet(sp_String * lv_name);\nvoid sp_Hoge_s_nothing(void);\nint Init_x_try(void (*fn)(void *), void *ctx, const char **cls, const char **msg);\n")
 puts f.keys.sort.join(",")

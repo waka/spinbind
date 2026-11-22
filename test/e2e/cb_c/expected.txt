@@ -1,0 +1,26 @@
+handlers 2
+a got 3
+b got 3
+a got 4
+b got 4
+sums 7 7
+raised ArgumentError: rejected by the host
+apply 50
+a got 5
+b got 5
+reenter got 5, apply gave 60
+format [<hi>]
+count 2
+click1: ok clicked 1
+click2: ok clicked 2
+released a
+released b
+released fn
+released reenter
+released fmt
+released filter
+released click1
+cleared 3, released 7
+released click2
+released 8
+exit with 1 handler

@@ -15,6 +15,11 @@ TodoList? => obj? TodoList
 Integer | Hash[String, Integer] | String?
 Array[Integer]?
 error: x.rb:2: 省略可能引数・可変長引数・キーワード引数はエクスポートできません: ?Integer
+String | ^(Integer, String) -> bool | ^() -> void
+1,2
+Integer | String -> bool
+error: x.rb:4: nil 許容の Proc 型の引数はまだ公開できません: (^(Integer) -> void)?
+error: x.rb:4: ブロックを取る Proc 型はまだ公開できません: ^(Integer) { (Integer) -> void } -> void
 sp_Hoge_s_valid_p
 sp_Hoge_s_greet,sp_Hoge_s_nothing
 sp_String* sp_String*:lv_name

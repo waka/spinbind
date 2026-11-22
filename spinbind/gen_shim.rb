@@ -56,7 +56,14 @@ module Spinbind
 
     def self.all_params(lib, e)
       ps = []
-      e.own_params.each { |p| ps.concat(in_params(p)) }
+      e.own_params.each do |p|
+        if p.ty.proc?
+          # Proc: ホストの関数、その関数に渡す状態、状態を解放する関数（コアが Proc を手放したときに 1 回呼ぶ）
+          ps.push("#{proc_type(lib, e, p)} #{p.name}", "void *#{p.name}_ctx", "spb_release_fn #{p.name}_release")
+        else
+          ps.concat(in_params(p))
+        end
+      end
       # ブロック: ホストの関数と、その関数に渡す状態
       ps.push("#{block_type(lib, e)} spb_blk", "void *spb_blk_ctx") if e.block
       ps.concat(out_params(e.ret))
@@ -109,6 +116,12 @@ typedef struct { void *ptr; size_t len; } spb_list;
 /* Ruby の例外。cls はクラス名、msg はメッセージ */
 typedef struct { spb_bytes cls; spb_bytes msg; } spb_error;
 #endif
+#ifndef SPB_RELEASE_FN_DEFINED
+#define SPB_RELEASE_FN_DEFINED
+/* Proc 型の引数の状態を解放する関数。コアが Proc を手放した後（GC で回収されたとき）に、どこかのスレッドで 1 回呼ばれる。
+   プロセスの終了中は呼ばれない */
+typedef void (*spb_release_fn)(void *ctx);
+#endif
 
 /* 戻り値: 0 = 成功、1 = 例外（spb_err に内容。spb_#{lib}_error_free で解放）
    オブジェクトは void * のハンドルで受け渡す（nil は NULL） */
@@ -118,6 +131,12 @@ C
           bsig = "(#{e.block.params.map { |t| t.rbs }.join(", ")}) -> #{e.block.ret.rbs}"
           out += "\n/* #{e.ruby_name} のブロック #{bsig}。0 = 成功、1 = 例外（err の cls / msg は spb_#{lib}_alloc で確保する） */\n"
           out += "typedef int32_t (*#{block_type(lib, e)})(#{block_c_params(e).join(", ")});\n"
+        end
+        e.own_params.each do |p|
+          next unless p.ty.proc?
+          out += "\n/* #{e.ruby_name} の引数 #{p.name} #{p.ty.rbs}（コアが保存して後で呼ぶ）。0 = 成功、1 = 例外" \
+                 "（err の cls / msg は spb_#{lib}_alloc で確保する） */\n"
+          out += "typedef int32_t (*#{proc_type(lib, e, p)})(#{sig_c_params(p.ty.sig).join(", ")});\n"
         end
         sig = "(#{e.own_params.map { |p| p.ty.rbs }.join(", ")})#{e.block ? " { ... }" : ""} -> #{e.ret.rbs}"
         out += "\n/* #{e.ruby_name}: #{sig} */\n"
@@ -609,7 +628,7 @@ static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
 /* ブロックのホストの関数は、呼び出したこのスレッドでそのまま実行する */
 static void spb__host_run(void (*run)(void *), void *arg) { run(arg); }
 #endif
-
+#{proc_runtime(lib, model)}
 static void *spb__alloc(size_t n) {
   void *p = malloc(n ? n : 1);
   if (!p) sp_raise_cls("NoMemoryError", "spinbind: failed to allocate memory");
@@ -785,10 +804,19 @@ C
       fields = decls.map { |d| "  " + d.sub("SPB_API ", "") + ";" }.join("\n")
       body = ""
       args = []
+      procs = e.own_params.select { |p| p.ty.proc? }
       e.own_params.each do |p|
+        if p.ty.proc?
+          # ファサードの関数には、ホストの関数・状態・解放の関数を整数として渡す（ファサードがラムダに閉じ込める）
+          args.push("(sp_int)(intptr_t)c->#{p.name}", "(sp_int)(intptr_t)c->#{p.name}_ctx", "(sp_int)(intptr_t)c->#{p.name}_release")
+          next
+        end
         body += in_convert(p)
         args.push("a_" + p.name)
       end
+      # Proc を渡したら、以後の解放はファイナライザに任せる（ここまでに raise したり、本体が実行されなかったり
+      # したら、呼び出しの後で shim が解放する）
+      body += "  c->spb_procs_passed = 1;\n  spb__cb_arm_exit();\n" unless procs.empty?
       # ブロック: ファサードの関数には、ホストの関数ポインタと状態を整数として渡す（ブロックの中の FFI が受け取る）
       args.push("(sp_int)(intptr_t)c->spb_blk", "(sp_int)(intptr_t)c->spb_blk_ctx") if e.block
       call = "#{e.c_func}(#{args.join(", ")})"
@@ -797,6 +825,18 @@ C
       names = decls.map { |d| param_name(d) }
       init = names.map { |n| "#{n}" }.join(", ")
       tramp = e.block ? trampoline(lib, e) : ""
+      procs.each { |p| tramp += proc_trampoline(lib, e, p) }
+      unless procs.empty?
+        fields += "\n  int spb_procs_passed;"
+        init += ", 0"
+      end
+      after = procs.map { |p| "    if (c.#{p.name}_release) c.#{p.name}_release(c.#{p.name}_ctx);\n" }.join
+      call_stmt = if procs.empty?
+                    "  return spb__call(spb__#{id}_body, &c, spb_err);\n"
+                  else
+                    "  int32_t spb_rc = spb__call(spb__#{id}_body, &c, spb_err);\n" \
+                      "  if (!c.spb_procs_passed) {\n#{after}  }\n  return spb_rc;\n"
+                  end
       <<C
 #{tramp}
 /* ---- #{e.ruby_name} ---- */
@@ -811,8 +851,7 @@ static void spb__#{id}_body(void *ctx) {
 
 #{prototype(lib, e)} {
   spb__#{id}_ctx c = { #{init} };
-  return spb__call(spb__#{id}_body, &c, spb_err);
-}
+#{call_stmt}}
 C
     end
 
@@ -984,8 +1023,18 @@ C
 
     # ホストのブロックの関数の引数（ctx、ブロックの引数、戻り値の出力、err）
     def self.block_c_params(e)
+      sig_c_params(e.block)
+    end
+
+    # Proc 型の引数の、ホストの関数の型名
+    def self.proc_type(lib, e, p)
+      Names.shim_func(lib, e) + "_" + p.name + "_proc"
+    end
+
+    # ブロック・Proc のホストの関数の引数（BlockSig から）
+    def self.sig_c_params(bsig)
       ps = ["void *ctx"]
-      e.block.params.each_with_index do |t, i|
+      bsig.params.each_with_index do |t, i|
         case t.kind
         when "int" then ps.push("int64_t a#{i}")
         when "float" then ps.push("double a#{i}")
@@ -994,7 +1043,7 @@ C
         else ps.push("void *a#{i}")
         end
       end
-      r = { "int" => "int64_t *out", "float" => "double *out", "bool" => "uint8_t *out", "str" => "spb_bytes *out" }[e.block.ret.kind]
+      r = { "int" => "int64_t *out", "float" => "double *out", "bool" => "uint8_t *out", "str" => "spb_bytes *out" }[bsig.ret.kind]
       ps.push(r) unless r.nil?
       ps.push("spb_error *err")
       ps
@@ -1005,14 +1054,24 @@ C
     # 引数の型はファサードの ffi_func の宣言（整数とポインタは size_t）と合わせる
     def self.trampoline(lib, e)
       id = facade_name(e)
-      bt = block_type(lib, e)
+      sig_trampoline(lib, "#{e.ruby_name} のブロック", id, e.block, block_type(lib, e), "spb__blk_#{lib}_#{id}", "spb__host_run")
+    end
+
+    # Proc 型の引数の中継の関数。ブロックと同じだが、呼ばれるのはコアが保存した Proc を呼んだとき
+    # （ホストの呼び出しの中とは限らない）なので spb__cb_run で実行する
+    def self.proc_trampoline(lib, e, p)
+      id = facade_name(e) + "_" + p.name
+      sig_trampoline(lib, "#{e.ruby_name} の引数 #{p.name}（Proc）", id, p.ty.sig, proc_type(lib, e, p), "spb__cb_#{lib}_#{id}", "spb__cb_run")
+    end
+
+    def self.sig_trampoline(lib, label, id, bsig, bt, ffn, runner)
       cps = ["size_t spb_fp", "size_t spb_ctx"]
       fields = ["  #{bt} f;", "  void *ctx;"]
       hargs = ["c->ctx"]
       fill = ""
       pre = ""
       post = ""
-      e.block.params.each_with_index do |t, i|
+      bsig.params.each_with_index do |t, i|
         case t.kind
         when "int"
           cps.push("size_t a#{i}")
@@ -1044,7 +1103,7 @@ C
           hargs.push("c->a#{i}")
         end
       end
-      rk = e.block.ret.kind
+      rk = bsig.ret.kind
       cret = { "void" => "void", "int" => "size_t", "float" => "double", "bool" => "int", "str" => "const char *" }[rk]
       ofield = { "int" => "int64_t", "float" => "double", "bool" => "uint8_t", "str" => "spb_bytes" }[rk]
       unless ofield.nil?
@@ -1062,7 +1121,7 @@ C
              end
       <<C
 
-/* #{e.ruby_name} のブロック: ホストの関数の呼び出し */
+/* #{label}: ホストの関数の呼び出し */
 typedef struct {
 #{fields.join("\n")}
 } spb__blkcall_#{id};
@@ -1072,15 +1131,64 @@ static void spb__blkrun_#{id}(void *p) {
   c->rc = c->f(#{hargs.join(", ")});
 }
 
-/* #{e.ruby_name} のブロックの中から FFI で呼ばれる */
-#{cret} spb__blk_#{lib}_#{id}(#{cps.join(", ")}) {
+/* #{label}: ファサードの中から FFI で呼ばれる */
+#{cret} #{ffn}(#{cps.join(", ")}) {
   spb__blkcall_#{id} c;
   memset(&c, 0, sizeof c);
   c.f = (#{bt})(uintptr_t)spb_fp;
   c.ctx = (void *)(uintptr_t)spb_ctx;
-#{fill}#{pre}  spb__host_run(spb__blkrun_#{id}, &c);
+#{fill}#{pre}  #{runner}(spb__blkrun_#{id}, &c);
 #{post}  if (c.rc) spb__raise_host(&c.e);
 #{conv}}
+C
+    end
+
+    # Proc 型の引数（コアが保存して後で呼ぶ）のための実行と解放。Proc 型の引数が無ければ空
+    def self.proc_runtime(lib, model)
+      return "" unless model.entries.any? { |e| e.own_params.any? { |p| p.ty.proc? } }
+      <<C
+
+/* ---- Proc 型の引数（コアが保存して後で呼ぶ） ---- */
+#ifdef SP_THREADS
+/* ホストの呼び出しの中（ディスパッチスレッドが依頼を実行している間）なら、ブロックと同じく呼び出したホストの
+   スレッドで実行する。コアの Thread から呼ばれたら、その OS スレッドでそのまま実行する（その間は world の外にいて、
+   GC を止めない。ホストの関数の中からコアを呼ぶと、ふつうの呼び出しとしてディスパッチスレッドに依頼する） */
+static void spb__cb_run(void (*run)(void *), void *arg) {
+  if (pthread_equal(pthread_self(), spb__thread) && spb__cur) {
+    spb__host_run(run, arg);
+    return;
+  }
+  sp_native_enter();
+  run(arg);
+  sp_native_leave();
+}
+#else
+static void spb__cb_run(void (*run)(void *), void *arg) { run(arg); }
+#endif
+
+/* プロセスの終了中か。Spinel は終了時に残ったファイナライザを atexit で実行するが、そのときホスト
+   （.NET など）はもう終了の処理に入っているので、解放の関数は呼ばない。Spinel の atexit は init の中で
+   登録されるので、Proc を初めて渡すとき（init の後）に登録するこちらが先に実行される */
+static int spb__exiting;
+static int spb__exit_armed;
+static void spb__on_exit(void) { __atomic_store_n(&spb__exiting, 1, __ATOMIC_SEQ_CST); }
+static void spb__cb_arm_exit(void) {
+  if (spb__exit_armed) return;
+  spb__exit_armed = 1;
+  atexit(spb__on_exit);
+}
+
+/* コアが Proc を手放した後に、ファイナライザから FFI で呼ばれる（どのスレッドかは決まっていない） */
+void spb__cbrel_#{lib}(size_t rel, size_t ctx) {
+  if (!rel || __atomic_load_n(&spb__exiting, __ATOMIC_SEQ_CST)) return;
+#ifdef SP_THREADS
+  sp_native_enter();
+#endif
+  ((spb_release_fn)(uintptr_t)rel)((void *)(uintptr_t)ctx);
+#ifdef SP_THREADS
+  sp_native_leave();
+#endif
+}
 C
     end
 

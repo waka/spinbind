@@ -202,9 +202,22 @@ module Spinbind
             next
           end
           params = []
-          f.params.each_with_index do |cp, i|
+          procs = fn.nil? ? {} : fn.procs
+          i = 0
+          while i < f.params.length
+            cp = f.params[i]
             pname = cp[1].start_with?("lv_") ? cp[1][3, cp[1].length - 3] : cp[1]
+            # Proc 型の引数: ファサードの spb_<名前>_fp / _ctx / _rel の 3 つを 1 つの引数にする
+            pn = pname.start_with?("spb_") && pname.end_with?("_fp") ? pname[4, pname.length - 7] : ""
+            if pn != "" && procs.key?(pn)
+              psig = procs[pn]
+              params.push(Param.new(pn, Ty.new("proc", false, "^(#{psig.params.join(", ")}) -> #{psig.ret}", "", "",
+                                               block_tys(psig, "#{label} の引数 #{pn}", config.classes))))
+              i += 3
+              next
+            end
             params.push(Param.new(pname, make_ty(sig.params[i], cp[0], "#{label} の引数 #{pname}", config.classes)))
+            i += 1
           end
           # 生成コード（C の shim、Rust、C#）は spb で始まる名前を内部で使う（spb_out、spbOut など）。
           # ブロックを取る関数の末尾の spb_blk_fp / spb_blk_ctx はファサードが足したもの

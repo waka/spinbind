@@ -9,7 +9,7 @@ module Spinbind
     # Rust: クラスの構造体に生成物が置くメソッド
     RUST_CLASS_MEMBERS = ["new", "same_object", "spb_from_handle", "spb_handle", "is", "downcast"]
     # C#: 名前空間に生成物が置く型
-    CS_TYPES = ["Native", "Interop", "SpbHandle", "ArgBuffer", "SpinelException", "SpbBytes", "SpbList", "SpbError", "BlockState"]
+    CS_TYPES = ["Native", "Interop", "SpbHandle", "ArgBuffer", "SpinelException", "SpbBytes", "SpbList", "SpbError", "BlockState", "ProcState"]
     # C#: クラスに生成物が置くメンバー
     CS_CLASS_MEMBERS = ["Dispose", "SameObject", "Spb", "SpbNew", "SpbWrap"]
 

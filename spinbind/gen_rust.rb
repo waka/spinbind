@@ -42,8 +42,9 @@ module Spinbind
     def self.ffi_param(decl)
       name = GenShim.param_name(decl)
       ctype = decl[0, decl.length - name.length].strip
-      # ブロックの関数の型（spb_<lib>_<func>_block）は、ffi モジュールに同じ名前の型を置く
-      rt = ctype.end_with?("_block") ? ctype : C2RUST[ctype]
+      # ブロック・Proc の関数の型（spb_<lib>_<func>_block / _proc）は、ffi モジュールに同じ名前の型を置く
+      rt = ctype.end_with?("_block") || ctype.end_with?("_proc") ? ctype : C2RUST[ctype]
+      rt = "SpbReleaseFn" if ctype == "spb_release_fn"
       raise Error, "内部エラー: Rust に変換できない C の型 `#{ctype}`" if rt.nil?
       ident(name) + ": " + rt
     end
@@ -192,6 +193,9 @@ pub mod ffi {
         pub msg: SpbBytes,
     }
 
+    /// Proc の状態を解放する関数（C の spb_release_fn）
+    pub type SpbReleaseFn = unsafe extern "C" fn(*mut std::ffi::c_void);
+
     impl SpbBytes {
         pub const fn empty() -> Self {
             SpbBytes { ptr: std::ptr::null_mut(), len: 0 }
@@ -297,7 +301,9 @@ unsafe fn take_strings(l: ffi::SpbList) -> Result<Vec<String>> {
     raw.into_iter().map(utf8).collect()
 }
 RS
-      out += block_helpers(lib) if model.entries.any? { |e| e.block }
+      has_proc = model.entries.any? { |e| e.own_params.any? { |p| p.ty.proc? } }
+      out += block_helpers(lib) if has_proc || model.entries.any? { |e| e.block }
+      out += proc_helpers if has_proc
       out += nullable_traits
       out += subclass_trait if model.classes.any? { |c| model.parent(c) != "" }
       model.classes.each { |c| out += class_rs(lib, model, c) }
@@ -601,6 +607,11 @@ RS
     def self.block_fn_types(lib, model)
       out = ""
       model.entries.each do |e|
+        e.own_params.each do |p|
+          next unless p.ty.proc?
+          ps = GenShim.sig_c_params(p.ty.sig).map { |d| ffi_param(d).split(": ", 2)[1] }
+          out += "\n    #[allow(non_camel_case_types)]\n    pub type #{GenShim.proc_type(lib, e, p)} = unsafe extern \"C\" fn(#{ps.join(", ")}) -> i32;\n"
+        end
         next if e.block.nil?
         ps = GenShim.block_c_params(e).map { |d| ffi_param(d).split(": ", 2)[1] }
         out += "\n    #[allow(non_camel_case_types)]\n    pub type #{GenShim.block_type(lib, e)} = unsafe extern \"C\" fn(#{ps.join(", ")}) -> i32;\n"
@@ -608,16 +619,12 @@ RS
       out
     end
 
-    # ブロックを受け取る引数。クロージャを BlockCtx に入れて、クロージャの型ごとに作られる中継の関数と一緒に渡す
-    def self.block_param(lib, e, generics, sig_params, args)
-      n = e.host_params.any? { |p| p.name == "block" } ? "spb_block" : "block"
-      bound = block_bound(e)
-      generics.push("F: #{bound}")
-      sig_params.push("#{n}: F")
+    # 中継の関数の材料: [C の引数, 引数の変換, クロージャに渡す引数, 戻り値を書く式]
+    def self.tramp_parts(bsig)
       cps = ["spb_ctx: *mut std::ffi::c_void"]
       conv = ""
       cargs = []
-      e.block.params.each_with_index do |t, i|
+      bsig.params.each_with_index do |t, i|
         case t.kind
         when "int"
           cps.push("a#{i}: i64")
@@ -634,13 +641,13 @@ RS
           cargs.push("a#{i}")
         else
           # 借りたハンドル（呼び出しの間はハンドル表が参照を持つ）。Drop で release しないよう ManuallyDrop に包む。
-          # clone すれば参照が増えて、ブロックの外へ持ち出せる
+          # clone すれば参照が増えて、外へ持ち出せる
           cps.push("a#{i}: *mut std::ffi::c_void")
           conv += "let a#{i} = std::mem::ManuallyDrop::new(crate::#{t.cls}::spb_from_handle(a#{i})); "
           cargs.push("&*a#{i}")
         end
       end
-      rk = e.block.ret.kind
+      rk = bsig.ret.kind
       put = case rk
             when "void" then "|_| {}"
             when "int", "float" then "|v| *spb_out = v"
@@ -650,6 +657,40 @@ RS
       oty = { "int" => "*mut i64", "float" => "*mut f64", "bool" => "*mut u8", "str" => "*mut ffi::SpbBytes" }[rk]
       cps.push("spb_out: #{oty}") unless oty.nil?
       cps.push("spb_err: *mut ffi::SpbError")
+      [cps, conv, cargs, put]
+    end
+
+    # Proc 型の引数の Rust の制約。後でどのスレッドから呼ばれるか分からず、同時に呼ばれることもある
+    def self.proc_bound(t)
+      "Fn(#{t.sig.params.map { |x| block_arg_ty(x) }.join(", ")}) -> crate::Result<#{block_ret_ty(t.sig.ret)}> + Send + Sync + 'static"
+    end
+
+    # Proc 型の引数。クロージャを Box に入れて、中継の関数と、Box を解放する関数と一緒に渡す
+    # （shim が、コアが Proc を手放した後か、Proc を渡せなかったときに解放の関数を 1 回呼ぶ）
+    def self.proc_param(n, t, i, generics, sig_params, args)
+      g = "P#{i}"
+      bound = proc_bound(t)
+      generics.push("#{g}: #{bound}")
+      sig_params.push("#{n}: #{g}")
+      cps, conv, cargs, put = tramp_parts(t.sig)
+      pre = "    unsafe extern \"C\" fn spb_proc#{i}<P: #{bound}>(#{cps.join(", ")}) -> i32 {\n"
+      pre += "        crate::run_proc::<P, _>(spb_ctx, spb_err, |f| { #{conv}f(#{cargs.join(", ")}) }, #{put})\n"
+      pre += "    }\n"
+      pre += "    unsafe extern \"C\" fn spb_drop#{i}<P>(spb_ctx: *mut std::ffi::c_void) {\n"
+      pre += "        drop(Box::from_raw(spb_ctx as *mut P));\n"
+      pre += "    }\n"
+      pre += "    let spb_p#{i} = Box::into_raw(Box::new(#{n})) as *mut std::ffi::c_void;\n"
+      args.push("spb_proc#{i}::<#{g}>", "spb_p#{i}", "spb_drop#{i}::<#{g}>")
+      pre
+    end
+
+    # ブロックを受け取る引数。クロージャを BlockCtx に入れて、クロージャの型ごとに作られる中継の関数と一緒に渡す
+    def self.block_param(lib, e, generics, sig_params, args)
+      n = e.host_params.any? { |p| p.name == "block" } ? "spb_block" : "block"
+      bound = block_bound(e)
+      generics.push("F: #{bound}")
+      sig_params.push("#{n}: F")
+      cps, conv, cargs, put = tramp_parts(e.block)
       pre = "    unsafe extern \"C\" fn spb_tramp<F: #{bound}>(#{cps.join(", ")}) -> i32 {\n"
       pre += "        crate::run_block::<F, _>(spb_ctx, spb_err, |f| { #{conv}f(#{cargs.join(", ")}) }, #{put})\n"
       pre += "    }\n"
@@ -706,6 +747,7 @@ unsafe fn block_str<'a>(p: *const u8, n: usize) -> Result<&'a str> {
 
 /// 中継の関数から呼ぶ。クロージャを実行して、結果を put で書くか、Err / panic を例外にする（0 = 成功、1 = 例外）。
 /// panic は C の境界を越えないようここで止め、呼び出しから戻った後に block_done が再開する
+#[allow(dead_code)]
 unsafe fn run_block<F, T>(
     ctx: *mut std::ffi::c_void,
     err: *mut ffi::SpbError,
@@ -743,6 +785,7 @@ unsafe fn run_block<F, T>(
 }
 
 /// ブロックを渡した呼び出しの後始末。ブロックが panic していれば、その panic を再開する
+#[allow(dead_code)]
 unsafe fn block_done<F>(c: &mut BlockCtx<F>, rc: i32, err: &mut ffi::SpbError) -> Result<()> {
     if let Some(p) = c.panic.take() {
         if rc != 0 {
@@ -751,6 +794,46 @@ unsafe fn block_done<F>(c: &mut BlockCtx<F>, rc: i32, err: &mut ffi::SpbError) -
         std::panic::resume_unwind(p);
     }
     check(rc, err)
+}
+RS
+    end
+
+    # Proc 型の引数の実行（クレート直下に置く）
+    def self.proc_helpers
+      <<RS
+
+// ---- Proc（コアが保存して後で呼ぶクロージャ） ----
+
+/// Proc の中継の関数から呼ぶ。クロージャを実行して、結果を put で書くか、Err を例外にする（0 = 成功、1 = 例外）。
+/// panic は C の境界を越えないようここで止め、RuntimeError にする（呼び出しの後で再開する場所が無いため）
+unsafe fn run_proc<F, T>(
+    ctx: *mut std::ffi::c_void,
+    err: *mut ffi::SpbError,
+    call: impl FnOnce(&F) -> Result<T>,
+    put: impl FnOnce(T),
+) -> i32 {
+    let f = &*(ctx as *const F);
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(f))) {
+        Ok(Ok(v)) => {
+            put(v);
+            0
+        }
+        Ok(Err(e)) => {
+            set_block_err(err, &e.class, &e.message);
+            1
+        }
+        Err(p) => {
+            let m = if let Some(s) = p.downcast_ref::<&str>() {
+                s.to_string()
+            } else if let Some(s) = p.downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "(no message)".to_string()
+            };
+            set_block_err(err, "RuntimeError", &format!("spinbind: the closure panicked: {}", m));
+            1
+        }
+    }
 }
 RS
     end
@@ -785,6 +868,8 @@ RS
         when "bool"
           sig_params.push("#{n}: bool")
           args.push("#{n} as u8")
+        when "proc"
+          pre += proc_param(n, t, i, generics, sig_params, args)
         when "obj"
           if t.nullable
             sig_params.push("#{n}: Option<&crate::#{t.cls}>")
@@ -886,6 +971,11 @@ RS
       if e.block
         doc += "    ///\n    /// ブロックはこの呼び出しの中で、呼び出したスレッドで実行される。ブロックが `Err` を返すと Ruby の例外になり、\n"
         doc += "    /// 呼び出しはその例外で失敗する。ブロックの中の panic は、呼び出しから戻った後に再開される\n"
+      end
+      if e.host_params.any? { |p| p.ty.proc? }
+        doc += "    ///\n    /// Proc 型の引数のクロージャはコアが保存し、後で呼ぶ。ホストの呼び出しの中で呼ばれたら呼び出したスレッドで、\n"
+        doc += "    /// コアの Thread から呼ばれたらその Thread で実行される。`Err` は Ruby の例外に、panic は RuntimeError になる。\n"
+        doc += "    /// コアが手放すと（GC で回収されると）クロージャは drop される\n"
       end
       body = pre + out_decl + "    let mut spb_err = ffi::SpbError::empty();\n"
       body += "    unsafe {\n"

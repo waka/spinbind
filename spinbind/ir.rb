@@ -9,15 +9,21 @@ module Spinbind
   #   rbs:      元の RBS 表記
   #   ctype:    契約ヘッダ上の C の型
   #   cls:      kind が "obj"（公開クラスのインスタンス）、"obj_array"（その配列）、"str_obj_hash" / "int_obj_hash"（それを値にする Hash）のときのクラス名
+  #   sig:      kind が "proc"（コアが保存して後で呼ぶ Proc。`^(Integer) -> void`）のときの引数と戻り値（BlockSig）
   class Ty
-    attr_reader :kind, :nullable, :rbs, :ctype, :cls
+    attr_reader :kind, :nullable, :rbs, :ctype, :cls, :sig
 
-    def initialize(kind, nullable, rbs, ctype, cls = "")
+    def initialize(kind, nullable, rbs, ctype, cls = "", sig = nil)
       @kind = kind
       @nullable = nullable
       @rbs = rbs
       @ctype = ctype
       @cls = cls
+      @sig = sig
+    end
+
+    def proc?
+      @kind == "proc"
     end
 
     def obj?

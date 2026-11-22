@@ -87,8 +87,13 @@ module Spinbind
     def self.ffi_param(decl, e = nil)
       name = GenShim.param_name(decl)
       ctype = decl[0, decl.length - name.length].strip
-      # ブロックの関数（spb_<lib>_<func>_block）は、C の関数ポインタ型にする
+      # ブロック・Proc の関数（spb_<lib>_<func>_block / _proc）は、C の関数ポインタ型にする
       ct = ctype.end_with?("_block") && !e.nil? ? block_fp_type(e) : C2CS[ctype]
+      if ctype.end_with?("_proc") && !e.nil?
+        pp = e.own_params.find { |x| x.ty.proc? && x.name == name }
+        ct = sig_fp_type(pp.ty.sig) unless pp.nil?
+      end
+      ct = "delegate* unmanaged[Cdecl]<void*, void>" if ctype == "spb_release_fn"
       raise Error, "内部エラー: C# に変換できない C の型 `#{ctype}`" if ct.nil?
       ct + " " + ident(name)
     end
@@ -381,7 +386,7 @@ namespace #{ns}
         }
     }
 
-#{model.entries.any? { |e| e.block } ? block_state_cs(lib) : ""}    /// <summary>1 回の呼び出しの引数を置くアンマネージドメモリ。Dispose でまとめて解放する</summary>
+#{model.entries.any? { |e| e.block } ? block_state_cs(lib) : ""}#{model.entries.any? { |e| e.own_params.any? { |p| p.ty.proc? } } ? proc_state_cs : ""}    /// <summary>1 回の呼び出しの引数を置くアンマネージドメモリ。Dispose でまとめて解放する</summary>
     internal sealed unsafe class ArgBuffer : IDisposable
     {
         private readonly List<IntPtr> _allocs = new List<IntPtr>();
@@ -582,6 +587,8 @@ CS
       args = []
       refs = []   # 呼び出し中に解放されないよう DangerousAddRef する SafeHandle（[式, nil 許容か]）
       needs_buf = false
+      procs_cs = ""   # Proc 型の引数の中継のメソッド
+      late = []       # ネイティブの呼び出しの直前に置く文（Proc の GCHandle。ほかの引数の検査で例外になっても漏らさない）
       if e.role == "method"
         refs.push(["Spb", false])
         args.push("(void*)Spb.DangerousGetHandle()")
@@ -590,6 +597,10 @@ CS
         n = ident(camel(p.name))
         x = camel(p.name)
         t = p.ty
+        if t.proc?
+          procs_cs += proc_param(e, p, n, ns, sig, pre, late, args)
+          next
+        end
         sig.push(cs_param_type(t) + " " + n)
         nil_flag = "(byte)(#{n} is null ? 1 : 0)"
         # null 非許容の参照型に null が来たら、Ruby に渡す前に止める
@@ -749,7 +760,7 @@ CS
       lines.push("using var spbArgs = new ArgBuffer();") if needs_buf
       lines.concat(pre)
       lines.concat(outs)
-      call = ["int spbRc = Native.#{Names.shim_func(lib, e)}(#{args.join(", ")});"]
+      call = late + ["int spbRc = Native.#{Names.shim_func(lib, e)}(#{args.join(", ")});"]
       call.push("spbBlk.Done(spbRc, &spbErr);") if e.block
       call += ["Interop.Check(spbRc, &spbErr);"] + ret
       if refs.empty?
@@ -779,17 +790,22 @@ CS
         doc += "        /// <remarks>ブロックはこの呼び出しの中で、呼び出したスレッドで実行される。ブロックが投げた例外は Ruby の例外になり、\n" \
                "        /// 呼び出しが失敗したときは、ブロックが投げた元の例外が投げ直される</remarks>\n"
       end
+      if e.host_params.any? { |x| x.ty.proc? }
+        doc += "        /// <remarks>Proc 型の引数のデリゲートはコアが保存し、後で呼ぶ。ホストの呼び出しの中で呼ばれたら呼び出したスレッドで、\n" \
+               "        /// コアの Thread から呼ばれたらその Thread で実行される。投げた例外は Ruby の例外になる。\n" \
+               "        /// コアが手放すと（GC で回収されると）デリゲートへの参照が外れる</remarks>\n"
+      end
       doc += "        /// <exception cref=\"SpinelException\">Ruby 側で例外が raise されたとき</exception>\n"
       body = lines.map { |l| "            " + l }.join("\n")
       if e.role == "ctor"
         # コンストラクタ: ハンドルを作る静的メソッドと、それを包む public コンストラクタ
         names = e.host_params.map { |p| ident(camel(p.name)) }
         return doc + "        public #{e.cls}(#{sig.join(", ")}) : this(new SpbHandle(SpbNew(#{names.join(", ")}))) { }\n\n" \
-               "        private static IntPtr SpbNew(#{sig.join(", ")})\n        {\n#{body}\n        }\n\n"
+               "        private static IntPtr SpbNew(#{sig.join(", ")})\n        {\n#{body}\n        }\n\n" + procs_cs
       end
       mod = e.role == "method" ? "public" : (hide ? "public static new" : "public static")
       name = method_name(e.role == "fn" ? e.meth : e.rmeth)
-      doc + "        #{mod} #{rtype} #{name}(#{sig.join(", ")})\n        {\n#{body}\n        }\n\n" + (bl.nil? ? "" : bl)
+      doc + "        #{mod} #{rtype} #{name}(#{sig.join(", ")})\n        {\n#{body}\n        }\n\n" + (bl.nil? ? "" : bl) + procs_cs
     end
 
     # ---- ブロック ----
@@ -800,32 +816,23 @@ CS
 
     # ブロックのデリゲートの型（Action<...> / Func<..., R>）
     def self.block_delegate(e)
-      ps = e.block.params.map { |t| block_arg_type(t) }
-      if e.block.ret.kind == "void"
+      sig_delegate(e.block)
+    end
+
+    def self.sig_delegate(bsig)
+      ps = bsig.params.map { |t| block_arg_type(t) }
+      if bsig.ret.kind == "void"
         ps.empty? ? "Action" : "Action<#{ps.join(", ")}>"
       else
-        "Func<#{(ps + [block_arg_type(e.block.ret)]).join(", ")}>"
+        "Func<#{(ps + [block_arg_type(bsig.ret)]).join(", ")}>"
       end
     end
 
-    # ネイティブに渡す関数ポインタの型（C の spb_<lib>_<func>_block と同じ形）
-    def self.block_fp_type(e)
-      ps = GenShim.block_c_params(e).map { |d| ffi_param(d).split(" ")[0] }
-      "delegate* unmanaged[Cdecl]<#{(ps + ["int"]).join(", ")}>"
-    end
-
-    # ブロックの引数。デリゲートを BlockState に入れ（GCHandle で ctx にする）、中継のメソッドの関数ポインタと渡す。
-    # 中継のメソッド（private static）のコードを返す
-    def self.block_param(lib, e, ns, sig, pre, args)
-      n = e.host_params.any? { |p| camel(p.name) == "block" } ? "spbBlock" : "block"
-      del = block_delegate(e)
-      sig.push("#{del} #{n}")
-      pre.push("ArgumentNullException.ThrowIfNull(#{n});", "using var spbBlk = new BlockState(#{n});")
-      tname = "SpbBlk" + method_name(e.role == "fn" ? e.meth : e.rmeth)
-      args.push("&#{tname}", "spbBlk.Ctx")
+    # 中継のメソッドの材料: [C の引数, デリゲートに渡す引数, 呼び出しの式から本体の文を作る Proc]
+    def self.tramp_parts(bsig, ns)
       cps = ["void* spbCtx"]
       cargs = []
-      e.block.params.each_with_index do |t, i|
+      bsig.params.each_with_index do |t, i|
         case t.kind
         when "int"
           cps.push("long a#{i}")
@@ -840,22 +847,79 @@ CS
           cps.push("byte* a#{i}", "nuint a#{i}Len")
           cargs.push("Interop.BlockStr(a#{i}, a#{i}Len)")
         else
-          # 借りたハンドルに参照を 1 つ足して包む（ブロックの外へ持ち出してよい。Dispose で手放す）
+          # 借りたハンドルに参照を 1 つ足して包む（外へ持ち出してよい。Dispose で手放す）
           cps.push("void* a#{i}")
           cargs.push("global::#{ns}.#{t.cls}.SpbWrap(Interop.Retained(a#{i}))")
         end
       end
-      rk = e.block.ret.kind
+      rk = bsig.ret.kind
       oty = { "int" => "long*", "float" => "double*", "bool" => "byte*", "str" => "SpbBytes*" }[rk]
       cps.push("#{oty} spbOut") unless oty.nil?
       cps.push("SpbError* spbErr")
-      callx = "((#{del})spbSt.F)(#{cargs.join(", ")})"
-      stmt = case rk
-             when "void" then "#{callx};"
-             when "int", "float" then "*spbOut = #{callx};"
-             when "bool" then "*spbOut = #{callx} ? (byte)1 : (byte)0;"
-             else "*spbOut = Interop.AllocUtf8(#{callx});"
-             end
+      [cps, cargs, rk]
+    end
+
+    def self.tramp_stmt(rk, callx)
+      case rk
+      when "void" then "#{callx};"
+      when "int", "float" then "*spbOut = #{callx};"
+      when "bool" then "*spbOut = #{callx} ? (byte)1 : (byte)0;"
+      else "*spbOut = Interop.AllocUtf8(#{callx});"
+      end
+    end
+
+    # Proc 型の引数。デリゲートを GCHandle に入れて ctx にし、中継のメソッドと、GCHandle を解放するメソッドと一緒に渡す
+    # （ネイティブ側が、コアが Proc を手放した後か、Proc を渡せなかったときに解放のメソッドを 1 回呼ぶ）。
+    # 中継のメソッド（private static）のコードを返す
+    def self.proc_param(e, p, n, ns, sig, pre, late, args)
+      del = sig_delegate(p.ty.sig)
+      sig.push("#{del} #{n}")
+      pre.push("ArgumentNullException.ThrowIfNull(#{n});")
+      kind = e.role == "cmethod" ? "S" : ""
+      tname = "SpbProc" + kind + method_name(e.role == "fn" ? e.meth : e.rmeth) + "_" + camel(p.name)
+      late.push("void* spbP_#{camel(p.name)} = ProcState.Alloc(#{n});")
+      args.push("&#{tname}", "spbP_#{camel(p.name)}", "&ProcState.Release")
+      cps, cargs, rk = tramp_parts(p.ty.sig, ns)
+      stmt = tramp_stmt(rk, "((#{del})ProcState.Get(spbCtx))(#{cargs.join(", ")})")
+      <<CS
+        [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+        private static int #{tname}(#{cps.join(", ")})
+        {
+            try
+            {
+                #{stmt}
+                return 0;
+            }
+            catch (Exception spbEx)
+            {
+                return ProcState.Fail(spbEx, spbErr);
+            }
+        }
+
+CS
+    end
+
+    # ネイティブに渡す関数ポインタの型（C の spb_<lib>_<func>_block と同じ形）
+    def self.block_fp_type(e)
+      sig_fp_type(e.block)
+    end
+
+    def self.sig_fp_type(bsig)
+      ps = GenShim.sig_c_params(bsig).map { |d| ffi_param(d).split(" ")[0] }
+      "delegate* unmanaged[Cdecl]<#{(ps + ["int"]).join(", ")}>"
+    end
+
+    # ブロックの引数。デリゲートを BlockState に入れ（GCHandle で ctx にする）、中継のメソッドの関数ポインタと渡す。
+    # 中継のメソッド（private static）のコードを返す
+    def self.block_param(lib, e, ns, sig, pre, args)
+      n = e.host_params.any? { |p| camel(p.name) == "block" } ? "spbBlock" : "block"
+      del = block_delegate(e)
+      sig.push("#{del} #{n}")
+      pre.push("ArgumentNullException.ThrowIfNull(#{n});", "using var spbBlk = new BlockState(#{n});")
+      tname = "SpbBlk" + method_name(e.role == "fn" ? e.meth : e.rmeth)
+      args.push("&#{tname}", "spbBlk.Ctx")
+      cps, cargs, rk = tramp_parts(e.block, ns)
+      stmt = tramp_stmt(rk, "((#{del})spbSt.F)(#{cargs.join(", ")})")
       <<CS
         [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
         private static int #{tname}(#{cps.join(", ")})
@@ -876,6 +940,37 @@ CS
                 spbSt.Busy = false;
             }
         }
+
+CS
+    end
+
+    def self.proc_state_cs
+      <<CS
+    /// <summary>Proc 型の引数として渡したデリゲート（コアが保存して後で呼ぶ）。GCHandle で ctx にする</summary>
+    internal static unsafe class ProcState
+    {
+        internal static void* Alloc(Delegate f) => (void*)GCHandle.ToIntPtr(GCHandle.Alloc(f));
+
+        internal static Delegate Get(void* ctx) => (Delegate)GCHandle.FromIntPtr((IntPtr)ctx).Target!;
+
+        /// <summary>コアが Proc を手放した後に、ネイティブ側から 1 回呼ばれる（どのスレッドかは決まっていない）</summary>
+        [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+        internal static void Release(void* ctx) => GCHandle.FromIntPtr((IntPtr)ctx).Free();
+
+        /// <summary>デリゲートが投げた例外を Ruby の例外にする（SpinelException はそのクラス、それ以外は RuntimeError）</summary>
+        internal static int Fail(Exception ex, SpbError* err)
+        {
+            if (ex is SpinelException se) SetErr(err, se.ClassName, se.RubyMessage);
+            else SetErr(err, "RuntimeError", ex.GetType().FullName + ": " + ex.Message);
+            return 1;
+        }
+
+        private static void SetErr(SpbError* err, string cls, string msg)
+        {
+            err->Cls = Interop.AllocLossy(cls);
+            err->Msg = Interop.AllocLossy(msg);
+        }
+    }
 
 CS
     end

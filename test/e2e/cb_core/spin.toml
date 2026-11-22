@@ -1,0 +1,16 @@
+[package]
+name = "cb"
+version = "0.1.0"
+
+[dependencies]
+spinbind = { path = "../../.." }
+
+[spinbind]
+entries = ["Bus.on", "Bus.emit", "Bus.clear", "Bus.set_fn", "Bus.apply", "Bus.set_fmt", "Bus.format", "Bus.set_filter", "Bus.count"]
+classes = ["Item", "Button"]
+out = "bindings"
+targets = ["rust", "csharp"]
+platforms = ["linux", "windows"]
+
+[spinbind.csharp]
+namespace = "CbCore"

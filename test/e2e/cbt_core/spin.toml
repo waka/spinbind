@@ -1,0 +1,15 @@
+[package]
+name = "cbt"
+version = "0.1.0"
+
+[dependencies]
+spinbind = { path = "../../.." }
+
+[spinbind]
+entries = ["Cbt.on", "Cbt.emit", "Cbt.emit_async", "Cbt.finished", "Cbt.add", "Cbt.clear"]
+out = "bindings"
+targets = ["rust", "csharp"]
+platforms = ["linux", "windows"]
+
+[spinbind.csharp]
+namespace = "CbtCore"

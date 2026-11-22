@@ -49,6 +49,9 @@ pub mod ffi {
         pub msg: SpbBytes,
     }
 
+    /// Proc の状態を解放する関数（C の spb_release_fn）
+    pub type SpbReleaseFn = unsafe extern "C" fn(*mut std::ffi::c_void);
+
     impl SpbBytes {
         pub const fn empty() -> Self {
             SpbBytes { ptr: std::ptr::null_mut(), len: 0 }

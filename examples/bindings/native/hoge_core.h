@@ -27,6 +27,12 @@ typedef struct { void *ptr; size_t len; } spb_list;
 /* Ruby の例外。cls はクラス名、msg はメッセージ */
 typedef struct { spb_bytes cls; spb_bytes msg; } spb_error;
 #endif
+#ifndef SPB_RELEASE_FN_DEFINED
+#define SPB_RELEASE_FN_DEFINED
+/* Proc 型の引数の状態を解放する関数。コアが Proc を手放した後（GC で回収されたとき）に、どこかのスレッドで 1 回呼ばれる。
+   プロセスの終了中は呼ばれない */
+typedef void (*spb_release_fn)(void *ctx);
+#endif
 
 /* 戻り値: 0 = 成功、1 = 例外（spb_err に内容。spb_hoge_core_error_free で解放）
    オブジェクトは void * のハンドルで受け渡す（nil は NULL） */

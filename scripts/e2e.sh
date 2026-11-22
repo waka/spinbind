@@ -108,6 +108,25 @@ for c in blk blkt; do
   echo "e2e: Rust blocks ($c) ok"
 done
 
+# 保存して後で呼ぶ Proc: test/e2e/cb_core を C（静的 / 共有ライブラリ）と Rust で確認する。保存した Proc を後の呼び出しから呼ぶ、
+# 戻り値・文字列・オブジェクト、Proc が返した例外、Proc の中からの再入、コアが手放したときの解放、終了時には解放しないこと。
+# cbt_core はスレッドを使うコアで、ホストの呼び出しの中とコアの Thread からの呼び出しを確かめる
+for c in cb cbt; do
+  (cd test/e2e/${c}_core && spin run spinbind)
+  CN="$ROOT/test/e2e/${c}_core/bindings/native"
+  CL="$CN/$(basename "$L")"
+  cc -O1 -Wall -I"$CN" test/e2e/${c}_c/main.c "$CL/lib$c.a" $(cat "$CL/$c.libs") -lpthread -o "$TMP/${c}_a"
+  cc -O1 -Wall -I"$CN" test/e2e/${c}_c/main.c -L"$CL" -l$c -Wl,-rpath,"$CL" -lpthread -o "$TMP/${c}_so"
+  for v in a so; do
+    run_in . "$TMP/out_${c}_$v.txt" timeout 120 "$TMP/${c}_$v"
+    diff -u test/e2e/${c}_c/expected.txt "$TMP/out_${c}_$v.txt"
+    echo "e2e: C stored procs ($c, $v) ok"
+  done
+  run_in test/e2e/${c}_rust "$TMP/out_${c}_rust.txt" timeout 300 cargo run -q
+  diff -u test/e2e/${c}_rust/expected.txt "$TMP/out_${c}_rust.txt"
+  echo "e2e: Rust stored procs ($c) ok"
+done
+
 # スレッドを使うコア: test/e2e/thr_core を C（静的 / 共有ライブラリ / dlopen / Windows DLL / LoadLibrary）と Rust で確認する（C# は下）。
 # 複数のホストスレッドからの呼び出し、裏の Thread が GC を起こしている間の呼び出し、
 # 呼び出しから戻った後も動き続ける Thread（init で起こしたものを含む）

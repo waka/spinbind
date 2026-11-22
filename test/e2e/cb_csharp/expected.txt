@@ -1,0 +1,22 @@
+handlers 2
+a got 3
+b got 3
+reenter got 3, apply gave 40
+a got 4
+b got 4
+reenter got 4, apply gave 50
+emit 3
+sums 7 7
+raised RuntimeError: System.ArgumentException: rejected by the host
+apply 50
+a got 5
+b got 5
+reenter got 5, apply gave 60
+format [<hi>]
+count 2
+click1: ok clicked 1
+click2: ok clicked 2
+collected: 
+cleared 3
+collected: a,b,fn,reenter,fmt,filter,click1
+collected: a,b,fn,reenter,fmt,filter,click1,click2

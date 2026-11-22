@@ -6,7 +6,8 @@
 # nil 許容かどうかはこの注釈を正とする。
 module Spinbind
   class Sig
-    # params: RBS の型表記の配列。block: ブロックの型（`{ (String) -> bool }`）の Sig、無ければ nil
+    # params: RBS の型表記の配列（Proc 型の引数は `^(Integer) -> void` のまま）。
+    # block: ブロックの型（`{ (String) -> bool }`）の Sig、無ければ nil
     attr_reader :params, :ret, :location, :block
 
     def initialize(params, ret, location, block = nil)
@@ -14,6 +15,13 @@ module Spinbind
       @ret = ret
       @location = location
       @block = block
+    end
+
+    # Proc 型の引数の位置
+    def proc_indexes
+      out = []
+      @params.each_with_index { |p, i| out.push(i) if Rbs.proc_type?(p) }
+      out
     end
   end
 
@@ -60,9 +68,38 @@ module Spinbind
         if p.start_with?("?") || p.start_with?("*") || p.include?(":")
           raise Error, "#{location}: 省略可能引数・可変長引数・キーワード引数はエクスポートできません: #{p}"
         end
-        params.push(drop_param_name(p))
+        if p.start_with?("(^") || (p.start_with?("^") && p.end_with?("?"))
+          raise Error, "#{location}: nil 許容の Proc 型の引数はまだ公開できません: #{p}"
+        end
+        if p.start_with?("^")
+          raise Error, "#{location}: ブロックの型の中に Proc 型は書けません: #{p}" if in_block
+          params.push(proc_param(p, location))
+        else
+          params.push(drop_param_name(p))
+        end
       end
       Sig.new(params, ret, location, block)
+    end
+
+    def self.proc_type?(t)
+      t.start_with?("^")
+    end
+
+    # Proc 型の引数（`^(Integer) -> void` や、名前付きの `^(Integer) -> void handler`）を、名前を除いた型にする
+    def self.proc_param(p, location)
+      close = matching_paren(p, 1)
+      raise Error, "#{location}: Proc 型は `^(引数) -> 戻り値` の形で書いてください: #{p}" if p[1] != "(" || close < 0
+      rest = p[close + 1, p.length - close - 1].strip
+      raise Error, "#{location}: ブロックを取る Proc 型はまだ公開できません: #{p}" if rest.start_with?("{")
+      raise Error, "#{location}: Proc 型に `-> 戻り値` がありません: #{p}" unless rest.start_with?("->")
+      ret = split_top_space(rest[2, rest.length - 2].strip)
+      raise Error, "#{location}: Proc 型の戻り値がありません: #{p}" if ret.empty?
+      p[0, close + 1] + " -> " + ret[0]
+    end
+
+    # Proc 型（`^(Integer) -> void`）を、引数と戻り値の Sig にする
+    def self.proc_sig(t, location)
+      parse_sig(t[1, t.length - 1].strip, location, true)
     end
 
     def self.matching_brace(s, pos)

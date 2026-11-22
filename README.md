@@ -475,7 +475,7 @@ Console.WriteLine(add5.Invoke(10)); // 15。Dispose で手放す
 - **寿命**: ホストが手放すまで（Rust の drop、C# の Dispose か GC のファイナライザ）、コアの GC は Proc を回収しません。Proc が閉じ込めた値（インスタンスメソッドが返したなら `self`）も残ります。C# で Dispose した後に `Invoke` を呼ぶと `ObjectDisposedException` です。
 - **ホストが渡した Proc**: ホストが Proc 型の引数で渡したクロージャをコアがそのまま返すと、呼んだときにホストのクロージャが動きます。
 
-- **Spinel の版**: Proc 型を書いた inline RBS は、Spinel の [#XXXXX](https://github.com/matz/spinel/pulls) 以降で使えます（それより前の Spinel は、Proc 型を含む注釈を丸ごと無視して警告を出します。ファサードを通すので、警告が出るだけで動作は変わりません）。
+- **Spinel の版**: Proc 型を書いた inline RBS は、Spinel の [#12379](https://github.com/matz/spinel/pull/12379) 以降で使えます（それより前の Spinel は、Proc 型を含む注釈を丸ごと無視して警告を出します。ファサードを通すので、警告が出るだけで動作は変わりません）。
 
 ## スレッドを使うコア
 

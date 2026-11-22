@@ -1,0 +1,25 @@
+dog: rex Woof rex fetches
+puppy: chibi Yip chibi fetches
+cat: tama Meow
+hear: rex: Woof / tama: Meow / chibi: Yip
+walk(puppy): chibi fetches
+is: a0 is Dog=true a1 is Dog=false a1 is Cat=true
+downcast: d0 fetches
+not a Dog: c1
+upcast same object: true
+round trip: Yip
+voices: a=Woof b=Meow
+all: ["d:true", "c:false", "p:true"]
+chorus: Woof,Meow,Yip
+chorus(mixed): Woof,Meow,Yip
+dogs: 2 / walk_all: d fetches,p fetches
+walk_all(dogs): rex fetches,x fetches
+cats: c1,c2
+Dog.create is Dog: true, Puppy.create is Puppy: true
+Cat.add: 5 / Dog.kind: canine / Puppy.kind: canine
+numbered: 1 is Dog true, 2 is Cat true / num_voices: 1=Woof 2=Meow
+num_voices(mixed): 7=Yip 8=Meow
+opt_chorus: silence / Woof,Yip
+maybe_all: true 3 / first is Dog: true
+pet rex: Woof dog=true
+pet tama: Meow dog=false

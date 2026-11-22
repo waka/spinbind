@@ -12,6 +12,10 @@ module Spinbind
     CS_TYPES = ["Native", "Interop", "SpbHandle", "ArgBuffer", "SpinelException", "SpbBytes", "SpbList", "SpbError", "BlockState", "ProcState"]
     # C#: クラスに生成物が置くメンバー
     CS_CLASS_MEMBERS = ["Dispose", "SameObject", "Spb", "SpbNew", "SpbWrap"]
+    # Swift: モジュールに生成物が置く型
+    SWIFT_TYPES = ["SpinelError", "SpbArgs", "SpbBlockState", "SpbProcBox"]
+    # Swift: クラスに生成物が置くメンバー
+    SWIFT_CLASS_MEMBERS = ["sameObject", "spbHandle", "spbNew"]
 
     def self.check(config, model)
       errors = []
@@ -19,6 +23,7 @@ module Spinbind
       proc_types(model, errors)
       rust(model, errors) if config.targets.include?("rust")
       csharp(model, errors) if config.targets.include?("csharp")
+      swift(config, model, errors) if config.targets.include?("swift")
       raise Error, "生成する名前が衝突します:\n  " + errors.join("\n  ") unless errors.empty?
     end
 
@@ -47,7 +52,7 @@ module Spinbind
     def self.proc_types(model, errors)
       ps = model.entries.select { |e| e.ret.proc? }
       dups(ps.map { |e| [Names.proc_struct(e), label(e)] }, "返す Proc の型名", errors)
-      taken = model.classes + model.functions.map { |e| e.mod }.uniq + RUST_ROOT_TYPES + CS_TYPES
+      taken = model.classes + model.functions.map { |e| e.mod }.uniq + RUST_ROOT_TYPES + CS_TYPES + SWIFT_TYPES
       ps.each do |e|
         n = Names.proc_struct(e)
         errors.push("#{label(e)}: 返す Proc の型名 `#{n}` が、クラス・モジュール・生成物の型の名前とぶつかります") if taken.include?(n)
@@ -104,6 +109,32 @@ module Spinbind
           errors.push("#{label(e)}: C# のメソッド名 `#{n}` が型名と同じです") if n == c
         end
         dups(ms.map { |e| [GenCsharp.method_name(e.rmeth), label(e)] }, "C# の #{c}", errors)
+      end
+    end
+
+    def self.swift(config, model, errors)
+      mods = model.functions.map { |e| e.mod }.uniq
+      # モジュール（enum）とクラスは、どちらも Swift のモジュール直下の型になる
+      dups((mods + model.classes).map { |t| [t, t] }, "Swift の型名", errors)
+      (mods + model.classes).each do |t|
+        errors.push("#{t}: Swift の型名 `#{t}` は生成物が使う名前です（別の名前にしてください）") if SWIFT_TYPES.include?(t)
+        if t == config.swift_module
+          $stderr.puts "spinbind: 警告: Swift のモジュール名 #{t} と同じ名前の型 #{t} があります。利用側で #{t}.Xxx がモジュールを指せなくなるので、[spinbind.swift] module の変更をおすすめします"
+        end
+      end
+      mods.each do |m|
+        fns = model.functions.select { |e| e.mod == m }
+        dups(fns.map { |e| [GenSwift.func_name(e.meth), label(e)] }, "Swift の #{m}", errors)
+      end
+      model.classes.each do |c|
+        # インスタンスメソッドとクラスメソッドは同じクラスに並ぶ（同じ名前でも引数が違えば Swift では書けるが、
+        # Ruby の名前が違うのに同じ名前になるのは分かりにくいので止める）
+        ms = model.members(c).select { |e| e.role == "method" || e.role == "cmethod" }
+        ms.each do |e|
+          n = GenSwift.func_name(e.rmeth)
+          errors.push("#{label(e)}: Swift のメソッド名 `#{n}` は生成物が使う名前です") if SWIFT_CLASS_MEMBERS.include?(n)
+        end
+        dups(ms.map { |e| [GenSwift.func_name(e.rmeth) + (e.role == "cmethod" ? " (class)" : ""), label(e)] }, "Swift の #{c}", errors)
       end
     end
   end

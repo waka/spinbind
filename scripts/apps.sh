@@ -7,3 +7,5 @@ WIN_BINDINGS="examples/bindings test/e2e/kinds_core/bindings test/e2e/objs_core/
 WIN_RUST_APPS="examples/app/rust test/e2e/kinds_rust test/e2e/objs_rust test/e2e/thr_rust test/e2e/inh_rust test/e2e/blk_rust test/e2e/blkt_rust test/e2e/cb_rust test/e2e/cbt_rust"
 # dotnet で実行する C# のアプリ
 CSHARP_APPS="examples/app/csharp test/e2e/kinds_csharp test/e2e/objs_csharp test/e2e/thr_csharp test/e2e/inh_csharp test/e2e/blk_csharp test/e2e/blkt_csharp test/e2e/cb_csharp test/e2e/cbt_csharp"
+# swift run で実行する Swift のアプリ（Linux。Windows には持っていかない）
+SWIFT_APPS="examples/app/swift test/e2e/kinds_swift test/e2e/objs_swift test/e2e/inh_swift test/e2e/thr_swift test/e2e/blk_swift test/e2e/blkt_swift test/e2e/cb_swift test/e2e/cbt_swift"

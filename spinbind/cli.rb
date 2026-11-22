@@ -54,6 +54,7 @@ TXT
     outs = Native.build(config, tc, model, an.info, an.core_c)
     outs.each { |o| puts "spinbind: #{o}" }
     puts "spinbind: " + GenRust.generate(config, model) if config.targets.include?("rust")
+    puts "spinbind: " + GenSwift.generate(config, model, an.info) if config.targets.include?("swift")
     if config.targets.include?("csharp")
       # 名前空間の一部がモジュール名と同じだと、利用側で `Hoge.Add` が名前空間として解決されてしまう
       segs = config.csharp_namespace.split(".")

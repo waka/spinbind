@@ -9,8 +9,11 @@ spinbind = { path = "../../.." }
 entries = ["Thr.add", "Thr.churn", "Thr.churned", "Thr.ticks", "Thr.gc_count", "Thr.fail"]
 classes = ["Tally"]
 out = "bindings"
-targets = ["rust", "csharp"]
+targets = ["rust", "csharp", "swift"]
 platforms = ["linux", "windows"]
 
 [spinbind.csharp]
 namespace = "ThrCore"
+
+[spinbind.swift]
+module = "ThrCore"

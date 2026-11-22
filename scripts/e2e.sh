@@ -225,3 +225,21 @@ if [ -n "$DOTNET" ]; then
 else
   echo "e2e: C# の確認をスキップ（.NET 10 SDK が無い）"
 fi
+
+# Swift: swift（swiftly で入れたものなら ~/.local/share/swiftly）があれば、Linux の静的ライブラリをリンクして実行する。
+# 標準エラーは捨てる（WSL では swift-driver が safeExec の警告を出す）
+SWIFT=""
+if command -v swift > /dev/null 2>&1; then
+  SWIFT=swift
+elif [ -x "${SWIFTLY_HOME_DIR:-$HOME/.local/share/swiftly}/bin/swift" ]; then
+  SWIFT="${SWIFTLY_HOME_DIR:-$HOME/.local/share/swiftly}/bin/swift"
+fi
+if [ -n "$SWIFT" ]; then
+  for app in $SWIFT_APPS; do
+    run_in "$app" "$TMP/out_swift.txt" timeout 600 sh -c "\"$SWIFT\" run -q 2> /dev/null"
+    diff -u "$app/expected.txt" "$TMP/out_swift.txt"
+    echo "e2e: Swift $app ok"
+  done
+else
+  echo "e2e: Swift の確認をスキップ（swift が無い）"
+fi

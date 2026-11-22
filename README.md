@@ -1,12 +1,13 @@
 # spinbind
 
-[Spinel](https://github.com/matz/spinel)（Ruby の AOT コンパイラ）で書いたコアを、Rust / C# から呼べるようにするバインディング生成ツールです。
+[Spinel](https://github.com/matz/spinel)（Ruby の AOT コンパイラ）で書いたコアを、Rust / C# / Swift から呼べるようにするバインディング生成ツールです。
 
 `spin.toml` に公開したいメソッドを書いて `spin run spinbind` を実行すると、次のものがまとめて生成されます。
 
 - ネイティブライブラリ（Linux: `.so` / `.a`、Windows: `.dll`）
 - Rust のクレート
 - C# のプロジェクト
+- Swift のパッケージ（SwiftPM。今は Linux のみ。macOS は対応予定）
 
 CRuby は使いません。spinbind 自身も Spinel でコンパイルされて動きます。
 
@@ -21,9 +22,11 @@ your-project/
     native/
     rust/
     csharp/
+    swift/<Module>/
   app/
     rust/                ← bindings/rust をパス依存で使う
     csharp/              ← bindings/csharp をプロジェクト参照で使う
+    swift/               ← bindings/swift/<Module> をパス依存で使う
 ```
 
 ## 必要なもの
@@ -36,6 +39,7 @@ your-project/
 | Windows 用 DLL | mingw-w64（`sudo apt install --no-install-recommends gcc-mingw-w64-x86-64-posix`）、`make`、`flock`（util-linux）、Spinel のソース（git リポジトリ）。clang と lld（`sudo apt install clang lld`）もあれば、それでビルドします（おすすめ。後述） |
 | Rust から使う | Rust（cargo） |
 | C# から使う | .NET 10 SDK |
+| Swift から使う | Swift 5.9 以降（6.4.3 で確認。Linux なら [swiftly](https://www.swift.org/install/linux/) で入れられます） |
 
 ## セットアップ
 
@@ -132,7 +136,7 @@ spin run spinbind [-- OPTIONS]
 | `classes` | `[]` | インスタンスを受け渡すクラス。`new` と public インスタンスメソッドが公開される（後述の「クラスとオブジェクト」）。`entries` と `classes` のどちらかは必須 |
 | `entry` | `"<package name>.rb"` | spinel に渡す入口ファイル。公開するメソッドがすべて `require` で届く必要がある |
 | `out` | `"bindings"` | 出力先ディレクトリ（`spin.toml` からの相対パス） |
-| `targets` | `["rust", "csharp"]` | 生成するバインディング |
+| `targets` | `["rust", "csharp"]` | 生成するバインディング（`"rust"` / `"csharp"` / `"swift"`） |
 | `platforms` | `["linux"]` | ネイティブライブラリを作るプラットフォーム（`"linux"` / `"windows"`） |
 | `lib` | package name | ネイティブライブラリ名（`lib<lib>.so`、`<lib>.dll`）と、C の関数名の接頭辞（`spb_<lib>_`） |
 
@@ -140,6 +144,7 @@ spin run spinbind [-- OPTIONS]
 |---|---|---|
 | `[spinbind.rust] crate` | package name | 生成する Rust のクレート名。`core` / `std` / `alloc` / `proc_macro` / `test` は使えない |
 | `[spinbind.csharp] namespace` | package name の PascalCase | 生成する C# の名前空間 |
+| `[spinbind.swift] module` | package name の PascalCase | 生成する Swift のモジュール名（パッケージ名と、`bindings/swift/<module>/` のディレクトリ名にもなる）。C のヘッダは `C<module>` というモジュールで読み込む |
 
 spin 自体は `[spinbind]` セクションを読まずに無視するので、`spin build` や `spin test` には影響しません。
 
@@ -166,6 +171,8 @@ spin 自体は `[spinbind]` セクションを読まずに無視するので、`
 | `Hash[String, TodoList]`（`classes` のクラスを値にする Hash） | `impl IntoIterator<Item = (K, V)>`（`K: AsRef<str>`、`V: Borrow<TodoList>`） | `HashMap<String, TodoList>` | `IEnumerable<KeyValuePair<string, TodoList>>` | `Dictionary<string, TodoList>` |
 | `Hash[Integer, TodoList]` | `impl IntoIterator<Item = (K, V)>`（`K: Borrow<i64>`、`V: Borrow<TodoList>`） | `HashMap<i64, TodoList>` | `IEnumerable<KeyValuePair<long, TodoList>>` | `Dictionary<long, TodoList>` |
 | `T?`（`bool` 以外） | `Option<T>`（※） | `Option<T>` | `T?` | `T?` |
+
+Swift では、`Integer` は `Int`、`Float` は `Double`、`bool` は `Bool`、`String` は `String`、配列は `[T]`、Hash は `[K: V]`、`classes` のクラスはクラス、`T?` は Optional です（引数も戻り値も同じ型）。`Int` は 64 ビットの環境だけを対象にしています。
 
 ※ Rust で nil 許容の `Array[String]` と Hash の引数は、`Option<&dyn StrList>` や `Option<&dyn StrIntMap>` などになります。`None` は型注釈なしで渡せ、`Some(&...)` には `Vec`、配列、スライス、`HashMap`、`BTreeMap` などをそのまま渡せます。nil 許容の `Hash[String, TodoList]` の引数は `Option<&[(&str, &TodoList)]>`、`Hash[Integer, TodoList]` の引数は `Option<&[(i64, &TodoList)]>`、`Array[TodoList]?` の引数は `Option<&[&TodoList]>` です（`Some(&[("a", &list)])` のように渡します）。
 
@@ -511,6 +518,10 @@ bindings/
     Cargo.toml  build.rs  src/lib.rs
   csharp/
     <namespace>.csproj  Native.g.cs  <Module>.g.cs  <Class>.g.cs
+  swift/<module>/
+    Package.swift
+    Sources/C<module>/        module.modulemap と <lib>.h（C のヘッダを Swift に読み込む）
+    Sources/<module>/         Runtime.swift  <Module>.swift  <Class>.swift  Procs.swift
 ```
 
 中間生成物は `core/build/spinbind/` に置かれ、`spin clean` で消えます。中身は、spinel が出力した C、shim の C、オブジェクトファイル、クラス用に生成したファサード（`spinbind_facade.rb`）です。
@@ -586,6 +597,34 @@ catch (SpinelException e) { Console.WriteLine($"{e.ClassName}: {e.RubyMessage}")
 - ネイティブライブラリ（`<lib>.dll` / `lib<lib>.so`）は、参照しているアプリの出力ディレクトリへ自動でコピーされます。
 - 名前空間にモジュール名と同じ部分があると（`Hoge.Core` と `Hoge` など）、利用側で `Hoge.Add` が名前空間として解釈されてしまいます。spinbind はこの場合に警告を出します。
 
+### Swift
+
+```swift
+// app/swift/Package.swift
+dependencies: [.package(path: "../../bindings/swift/HogeCore")],
+targets: [.executableTarget(name: "HogeApp", dependencies: [.product(name: "HogeCore", package: "HogeCore")])]
+```
+
+```swift
+import HogeCore
+
+let n = try Hoge.add(a: 40, b: 2)
+let s = try Hoge.greet(name: "Swift")
+let i = try Hoge.findIndex(list: [5, 7, 9], v: 9)   // Int?
+let b = try Hoge.isPositive(n: -3)                    // Hoge.positive?
+do { _ = try Hoge.check(n: 0) }
+catch let e as SpinelError { print("\(e.className): \(e.message)") }
+```
+
+- Ruby のモジュールごとに `public enum` ができ、関数は `static func` です。関数名と引数ラベルは camelCase（`find_index` は `findIndex`、`positive?` は `isPositive`、`save!` は `saveBang`）で、引数ラベルは Ruby の引数名です。
+- `raise` は `SpinelError`（`className`、`message`）として投げられます。すべての関数は `throws` です。
+- クラスは Swift のクラスで、最後の参照が無くなると（`deinit`）Ruby 側で GC の対象になります。`sameObject(_:)` で同じ Ruby オブジェクトかを調べられます。Ruby の継承は Swift のクラスの継承になり、親の型で返ったものも実際のクラスのオブジェクトなので、`as?` / `is` で調べられます。クラスメソッドは `class func` です。
+- ブロックはエスケープしないクロージャ（`(Int) throws -> Void` など）です。クロージャが投げたエラーは Ruby の例外になり、呼び出しが失敗したときは元のエラーが投げ直されます。保存して後で呼ぶ Proc は `@escaping @Sendable` のクロージャ、Proc を返すメソッドは関数のように呼べる（`callAsFunction`）クラスを返します。
+- オブジェクトと、返した Proc を包むクラスは `Sendable` です（呼び出しはライブラリの中で直列化されます）。
+- ネイティブライブラリは静的リンクします（`Package.swift` が `bindings/native/<rid>/lib<lib>.a` を `unsafeFlags` でリンクします）。SwiftPM は `unsafeFlags` を使うパッケージを、パスでの依存（`.package(path:)`）からしか使わせないので、git の URL では依存できません。
+- 今は Linux（x64 / arm64）だけです。macOS（と Xcode からの利用）は対応予定です。
+- Swift のモジュール名とモジュール・クラスの名前が同じだと（既定の `Kinds` と `Kinds` モジュールなど）、利用側で `Kinds.Xxx` がモジュールを指せなくなります。spinbind はこの場合に警告を出します。
+
 ### C（ほかの言語から使う場合）
 
 `bindings/native/<lib>.h` の関数は、すべて次の形をしています。
@@ -622,7 +661,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - ブロックを取る Proc（`^(T) { ... } -> U`）は、引数にも戻り値にもできません。
 - 引数を破壊的に変更するメソッドは、spinel がコンパイルを拒否します（値はコピーで渡るので、変更しても呼び出し側には届きません）。
 - C を同梱する spin パッケージ（`[package] sources`）に依存するコアは、ビルドできません（パッケージ名とファイル名を出して止まります）。spin はパッケージの C を実行ファイル向けにしかコンパイルしないので、共有ライブラリ用の位置独立コード（`-fPIC`）や Windows 向けのオブジェクトが無いためです。C を同梱しないパッケージに替えるか、その C のライブラリ（SDL など）はホスト（Rust / C#）から直接使ってください。Spinel に同梱のパッケージ（json など）は、Linux 向けなら使えます（`make runtime-pic` が位置独立版を作ります）。
-- macOS は未対応です。
+- macOS は未対応です（Swift のバインディングも、今は Linux でだけ使えます）。
 
 ## 開発
 
@@ -631,7 +670,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 spin test
 
 # 結合テスト: examples/core と test/e2e/*_core から生成し、
-# C（.so / .a / dlopen / Windows DLL）・Rust・C# のアプリで期待出力と比較する
+# C（.so / .a / dlopen / Windows DLL）・Rust・C#・Swift のアプリで期待出力と比較する
 SPINEL_PATH=~/src/github.com/waka/spinel scripts/e2e.sh
 
 # Windows 側で手動確認するために、C# のアプリと DLL をコピーする
@@ -642,6 +681,7 @@ scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 
 - **Windows DLL**: mingw-w64 と WSL 相互運用が必要です。
 - **C#**: .NET 10 SDK が必要です。WSL に無ければ、Windows 側の `dotnet.exe` を使います。
+- **Swift**: `swift` が PATH にあるか、swiftly で `~/.local/share/swiftly` に入れてあれば、Linux で `swift run` して確かめます。
 
 | ディレクトリ | 内容 |
 |---|---|

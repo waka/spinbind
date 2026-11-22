@@ -1,0 +1,38 @@
+handlers 2
+a got 3
+b got 3
+a got 4
+b got 4
+sums 7 7
+ArgumentError: rejected by the host
+apply 50
+a got 5
+b got 5
+reenter got 5, apply gave 60
+format [<hi>]
+count 2
+RuntimeError: CbApp.Rejected: rejected by the host
+apply 20
+hook got x
+fired true
+fired false
+adder 15
+labeler item:apple#3
+counter 5
+maybe 8, none is nil
+greeter hello, apple
+kept 42
+click1: ok clicked 1
+click2: ok clicked 2
+released a
+released b
+released fn
+released reenter
+released fmt
+released filter
+released hook
+released click1
+cleared 3
+released click2
+after button
+exit

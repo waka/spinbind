@@ -1,13 +1,15 @@
 # spin.toml の [spinbind] セクションを読み、既定値を補って検証する。
 module Spinbind
   class Config
-    TARGETS = ["rust", "csharp"]
+    TARGETS = ["rust", "csharp", "swift"]
+    # targets を書かなかったときに生成するもの
+    DEFAULT_TARGETS = ["rust", "csharp"]
     # Rust の組み込みクレートと衝突する名前
     RUST_RESERVED = ["core", "std", "alloc", "proc_macro", "test"]
     KNOWN_KEYS = ["entry", "entries", "classes", "out", "targets", "lib", "platforms"]
 
     attr_reader :root, :package, :entry, :entries, :out_dir, :targets,
-                :lib_name, :platforms, :rust_crate, :csharp_namespace, :classes
+                :lib_name, :platforms, :rust_crate, :csharp_namespace, :classes, :swift_module
 
     def self.load(root)
       path = File.join(root, "spin.toml")
@@ -53,9 +55,9 @@ module Spinbind
       end
 
       @out_dir = File.expand_path(str_or(toml.get("spinbind", "out"), "bindings"), root)
-      @targets = toml.has?("spinbind", "targets") ? toml.get_array("spinbind", "targets") : TARGETS.dup
+      @targets = toml.has?("spinbind", "targets") ? toml.get_array("spinbind", "targets") : DEFAULT_TARGETS.dup
       @targets.each do |t|
-        raise Error, "[spinbind] targets の未知の値です: #{t}（rust / csharp）" unless TARGETS.include?(t)
+        raise Error, "[spinbind] targets の未知の値です: #{t}（rust / csharp / swift）" unless TARGETS.include?(t)
       end
 
       # ネイティブライブラリを作るプラットフォーム（既定は linux。windows は mingw-w64 でクロスビルド）
@@ -76,6 +78,10 @@ module Spinbind
       @csharp_namespace = str_or(toml.get("spinbind.csharp", "namespace"), Util.pascal(@package))
       # 名前空間は C# のコードと csproj のファイル名（<namespace>.csproj）にそのまま入る
       @csharp_namespace.split(".", -1).each { |seg| check_ident(seg, "[spinbind.csharp] namespace の `#{@csharp_namespace}` の") }
+
+      # Swift のモジュール名（C のヘッダを読み込むモジュールは C<module>）。パッケージとディレクトリの名前にも使う
+      @swift_module = str_or(toml.get("spinbind.swift", "module"), Util.pascal(@package))
+      check_ident(@swift_module, "[spinbind.swift] module")
     end
 
     # 入口ファイルの絶対パス

@@ -18,7 +18,7 @@ entries = [
   "Hoge.check",
 ]
 out = "../bindings"
-targets = ["rust", "csharp"]
+targets = ["rust", "csharp", "swift"]
 platforms = ["linux", "windows"]
 
 [spinbind.rust]
@@ -26,3 +26,6 @@ crate = "hoge_core"
 
 [spinbind.csharp]
 namespace = "HogeCore"
+
+[spinbind.swift]
+module = "HogeCore"

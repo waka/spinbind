@@ -92,7 +92,7 @@ module Spinbind
     def self.platforms(name, tc, scratch)
       return [Platform::Linux.new(sub(scratch, name))] if name == "linux"
       return [Platform::Windows.new(tc, sub(scratch, name))] if name == "windows"
-      return [Platform::Macos.new(sub(scratch, name))] if name == "macos"
+      return [Platform::Macos.new(tc, sub(scratch, name))] if name == "macos"
       return [Platform::Ios.new(tc, sub(scratch, "ios"), false), Platform::Ios.new(tc, sub(scratch, "iossimulator"), true)] if name == "ios"
       raise Error, "[spinbind] platforms の未知の値です: #{name}（#{PLATFORMS.join(" / ")}）"
     end

@@ -1,5 +1,5 @@
-# ホストと別のプラットフォーム向けの Spinel ランタイムを、Spinel のソースからクロスビルドしてキャッシュする
-# （Windows は Linux から mingw-w64 で、iOS は macOS から Xcode の clang で）。
+# spinbind 用の Spinel ランタイムを、Spinel のソースからビルドしてキャッシュする
+# （Windows は Linux から mingw-w64 で、iOS は macOS から Xcode の clang でクロスビルド。macOS は -fno-common を付けて作り直す）。
 #
 # - Spinel のソースは、作業ツリーの未コミットの変更も含めたスナップショット（git stash create）を作業ディレクトリへ
 #   展開し、`make CC=<コンパイラ> lib/<ランタイム>...` でビルドする（作業ツリーは変更しない）

@@ -16,7 +16,7 @@ environment:
   CC                         Linux 向けの C コンパイラ（既定: cc）
   SPINBIND_MINGW_CC          Windows 向けの C コンパイラ（既定: x86_64-w64-mingw32-gcc-posix）
   SPINEL_WINDOWS_RUNTIME_DIR Windows 用にクロスビルドした Spinel（無ければ自動でビルドしてキャッシュする）
-  XDG_CACHE_HOME             キャッシュの場所（既定: ~/.cache。Windows 用・iOS 用ランタイムを置く）
+  XDG_CACHE_HOME             キャッシュの場所（既定: ~/.cache。Windows 用・macOS 用・iOS 用ランタイムを置く）
   SPINBIND_VERBOSE           実行するコマンドを表示する
 TXT
 

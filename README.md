@@ -37,7 +37,7 @@ your-project/
 | 必須 | Spinel の版: `spinel 2026.10.25+7269`（コミット [a74a14fa2](https://github.com/matz/spinel/commit/a74a14fa24c37570f75d90002f44e88b65fc9aab)。#12379 の取り込み）以降。CI は `2026.10.25+7371`（コミット [0f6b64241](https://github.com/matz/spinel/commit/0f6b64241dc028c4da88f4aef6dffe67a7740d9e)）で確認しています（`.github/workflows/ci.yml` の `SPINEL_COMMIT`）。それより前の Spinel は確認していません |
 | 必須 | Spinel の PIC 版ランタイム（Spinel のソースで `make runtime-pic`）。Spinel を更新したら `make && make runtime-pic` をやり直してください（ランタイムのヘッダより古い `spinel` やランタイムがあると、spinbind が警告を出します） |
 | Windows 用 DLL | mingw-w64（`sudo apt install --no-install-recommends gcc-mingw-w64-x86-64-posix`）、`make`、`flock`（util-linux）、Spinel のソース（git リポジトリ）。clang と lld（`sudo apt install clang lld`）もあれば、それでビルドします（おすすめ。後述） |
-| macOS 用のライブラリ | macOS と Xcode のコマンドラインツール（`cc`、`ld`、`ar`）。Spinel も macOS の上でビルドしておく |
+| macOS 用のライブラリ | macOS と Xcode のコマンドラインツール（`cc`、`ld`、`ar`）、`make`、Spinel のソース（git リポジトリ）。Spinel も macOS の上でビルドしておく。spinbind は macOS 用のランタイムを、静的ライブラリからランタイムのシンボルを隠せるよう `-fno-common` を付けて Spinel のソースからビルドし直し、キャッシュします（初回のみ） |
 | iOS 用のライブラリ | Apple Silicon の Mac と Xcode（iOS と iOS シミュレーターの SDK）、`make`、Spinel のソース（git リポジトリ。iOS 用のランタイムをそこからビルドします） |
 | Rust から使う | Rust（cargo） |
 | C# から使う | .NET 10 SDK |
@@ -127,7 +127,7 @@ spin run spinbind [-- OPTIONS]
 | `CC` | Linux 向けの C コンパイラ（既定: `cc`）。`make` と同じく、`ccache cc` のように引数を含めて書けます（空白を含むパスは使えません） |
 | `SPINBIND_MINGW_CC` | Windows 向けの C コンパイラ。既定では、`clang` と `ld.lld` があれば clang（`--target=x86_64-w64-mingw32`）、無ければ `x86_64-w64-mingw32-gcc-posix`。`CC` と同じく引数を含めて書けます |
 | `SPINEL_WINDOWS_RUNTIME_DIR` | Windows 用にクロスビルドした Spinel のディレクトリ。未指定なら自動でビルドしてキャッシュする（後述） |
-| `XDG_CACHE_HOME` | キャッシュの場所（既定: `~/.cache`）。クロスビルドした Windows 用・iOS 用の Spinel ランタイムを `spinbind/spinel-windows/`・`spinbind/spinel-ios/` に置く |
+| `XDG_CACHE_HOME` | キャッシュの場所（既定: `~/.cache`）。spinbind がビルドした Windows 用・macOS 用・iOS 用の Spinel ランタイムを `spinbind/spinel-windows/`・`spinbind/spinel-macos/`・`spinbind/spinel-ios/` に置く |
 | `SPINBIND_VERBOSE` | 空でなければ、実行する外部コマンドを表示する |
 
 ## `[spinbind]` の設定

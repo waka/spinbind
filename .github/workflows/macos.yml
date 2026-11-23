@@ -74,12 +74,12 @@ jobs:
           make -j"$(sysctl -n hw.ncpu)" all
           make -j"$(sysctl -n hw.ncpu)" runtime-pic
 
-      # spinbind がクロスビルドした iOS 用の Spinel ランタイム（~/.cache/spinbind/spinel-ios）
-      - name: Restore the iOS runtime
+      # spinbind がビルドした macOS 用（-fno-common）と iOS 用の Spinel ランタイム（~/.cache/spinbind/spinel-macos、spinel-ios）
+      - name: Restore the macOS and iOS runtimes
         uses: actions/cache@v6
         with:
           path: ~/.cache/spinbind
-          key: spinbind-ios-rt-${{ env.SPINEL_COMMIT }}-${{ hashFiles('spinbind/spinbind/platform/ios.rb', 'spinbind/spinbind/platform/cross_runtime.rb') }}
+          key: spinbind-apple-rt-${{ env.SPINEL_COMMIT }}-${{ hashFiles('spinbind/spinbind/platform/macos.rb', 'spinbind/spinbind/platform/ios.rb', 'spinbind/spinbind/platform/cross_runtime.rb') }}
 
       - name: Add Spinel to PATH
         run: echo "$GITHUB_WORKSPACE/spinel/bin" >> "$GITHUB_PATH"

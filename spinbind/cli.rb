@@ -3,7 +3,7 @@ module Spinbind
   USAGE = <<TXT
 usage: spin run spinbind [-- OPTIONS]
 
-  spin.toml の [spinbind] に従って、ネイティブライブラリと Rust / C# のバインディングを生成する。
+  spin.toml の [spinbind] に従って、ネイティブライブラリと Rust / C# / Swift / Ruby のバインディングを生成する。
 
 options:
   --dump-ir   解析結果（IR）を表示する
@@ -55,6 +55,7 @@ TXT
     outs.each { |o| puts "spinbind: #{o}" }
     puts "spinbind: " + GenRust.generate(config, model) if config.targets.include?("rust")
     puts "spinbind: " + GenSwift.generate(config, model, an.info) if config.targets.include?("swift")
+    puts "spinbind: " + GenRuby.generate(config, model) if config.targets.include?("ruby")
     if config.targets.include?("csharp")
       # 名前空間の一部がモジュール名と同じだと、利用側で `Hoge.Add` が名前空間として解決されてしまう
       segs = config.csharp_namespace.split(".")

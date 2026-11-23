@@ -11,3 +11,5 @@ CSHARP_APPS="examples/app/csharp test/e2e/kinds_csharp test/e2e/objs_csharp test
 SWIFT_APPS="examples/app/swift test/e2e/kinds_swift test/e2e/objs_swift test/e2e/inh_swift test/e2e/thr_swift test/e2e/blk_swift test/e2e/blkt_swift test/e2e/cb_swift test/e2e/cbt_swift"
 # cargo run で実行する Linux の Rust のアプリ（Windows で動かすものと同じ）
 RUST_APPS="$WIN_RUST_APPS"
+# ruby で実行する Ruby のアプリ（Linux と macOS。main.rb を、対応するコアの bindings/ruby/lib を -I に付けて実行する）
+RUBY_APPS="examples/app/ruby test/e2e/kinds_ruby test/e2e/objs_ruby test/e2e/inh_ruby test/e2e/thr_ruby test/e2e/blk_ruby test/e2e/blkt_ruby test/e2e/cb_ruby test/e2e/cbt_ruby"

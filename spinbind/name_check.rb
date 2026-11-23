@@ -16,6 +16,8 @@ module Spinbind
     SWIFT_TYPES = ["SpinelError", "SpbArgs", "SpbBlockState", "SpbProcBox"]
     # Swift: クラスに生成物が置くメンバー
     SWIFT_CLASS_MEMBERS = ["sameObject", "spbHandle", "spbNew"]
+    # Ruby: 名前空間のモジュールに生成物が置く定数
+    RUBY_CONSTS = ["SpinelError", "Native", "Spb"]
 
     def self.check(config, model)
       errors = []
@@ -24,6 +26,7 @@ module Spinbind
       rust(model, errors) if config.targets.include?("rust")
       csharp(model, errors) if config.targets.include?("csharp")
       swift(config, model, errors) if config.targets.include?("swift")
+      ruby(config, model, errors) if config.targets.include?("ruby")
       raise Error, "生成する名前が衝突します:\n  " + errors.join("\n  ") unless errors.empty?
     end
 
@@ -52,7 +55,7 @@ module Spinbind
     def self.proc_types(model, errors)
       ps = model.entries.select { |e| e.ret.proc? }
       dups(ps.map { |e| [Names.proc_struct(e), label(e)] }, "返す Proc の型名", errors)
-      taken = model.classes + model.functions.map { |e| e.mod }.uniq + RUST_ROOT_TYPES + CS_TYPES + SWIFT_TYPES
+      taken = model.classes + model.functions.map { |e| e.mod }.uniq + RUST_ROOT_TYPES + CS_TYPES + SWIFT_TYPES + RUBY_CONSTS
       ps.each do |e|
         n = Names.proc_struct(e)
         errors.push("#{label(e)}: 返す Proc の型名 `#{n}` が、クラス・モジュール・生成物の型の名前とぶつかります") if taken.include?(n)
@@ -135,6 +138,15 @@ module Spinbind
           errors.push("#{label(e)}: Swift のメソッド名 `#{n}` は生成物が使う名前です") if SWIFT_CLASS_MEMBERS.include?(n)
         end
         dups(ms.map { |e| [GenSwift.func_name(e.rmeth) + (e.role == "cmethod" ? " (class)" : ""), label(e)] }, "Swift の #{c}", errors)
+      end
+    end
+
+    # Ruby: 名前はコアと同じなので、生成物が名前空間に置く定数とぶつからないかだけを見る
+    def self.ruby(config, model, errors)
+      (model.classes + model.functions.map { |e| e.mod }.uniq).each do |c|
+        if RUBY_CONSTS.include?(c)
+          errors.push("#{c}: Ruby の #{config.ruby_module}::#{c} は生成物が使う名前です（別の名前にするか、targets から ruby を外してください）")
+        end
       end
     end
   end

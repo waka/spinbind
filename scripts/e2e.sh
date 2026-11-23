@@ -1,16 +1,17 @@
 #!/bin/sh
 # 結合テスト（Linux）。examples/core と test/e2e/*_core からバインディングを生成し、C のホスト（共有 / 静的ライブラリ /
-# dlopen）・Rust・C#・Swift のアプリで期待出力と比べる。
+# dlopen）・Rust・C#・Swift・Ruby のアプリで期待出力と比べる。
 # WSL で Windows の実行ファイルを起動できる場合は、Windows 用 DLL も C のホストで確認する。
 # C# は .NET 10 SDK（WSL、または WSL 相互運用で Windows 側）があれば実行する。
 # Windows 側に cargo があれば、Rust のアプリも Windows（msvc ターゲット）で実行する。
 # rustup に x86_64-pc-windows-gnu ターゲットがあれば、Linux から Windows 向けにクロスビルドして実行する。
 # Swift は swift（swiftly で入れたものなら ~/.local/share/swiftly）があれば実行する。
+# Ruby は ruby があれば実行する（ffi gem が無ければ ~/.cache/spinbind/ruby-gems に入れる）。
 #
 #   scripts/e2e.sh              全部（gen → c → 残りの段階を並列に）
 #   scripts/e2e.sh STAGE...     指定した段階だけを順に（CI はジョブごとに 1 つずつ）
 #
-# 段階: gen（全部のコアを並列に生成）、c、rust、rust-win、rust-xgnu、csharp、swift。
+# 段階: gen（全部のコアを並列に生成）、c、rust、rust-win、rust-xgnu、csharp、swift、ruby。
 # gen 以外は、生成済みのバインディングを使う。
 #
 # spinel / spin が PATH に無い場合は SPINEL_PATH で場所を指定する。
@@ -216,6 +217,31 @@ stage_swift() {
   done
 }
 
+# ---- ruby: Linux の共有ライブラリを ffi gem で読み込んで実行する ----
+stage_ruby() {
+  if ! command -v ruby > /dev/null 2>&1; then
+    echo "e2e: Ruby の確認をスキップ（ruby が無い）"
+    return 0
+  fi
+  if ! ruby -e 'require "ffi"' > /dev/null 2>&1; then
+    # ffi gem を spinbind のキャッシュに入れて使う（手元の Ruby の環境は変えない）
+    gems="${XDG_CACHE_HOME:-$HOME/.cache}/spinbind/ruby-gems/$(ruby -e 'print RUBY_ENGINE, "-", RbConfig::CONFIG["ruby_version"]')"
+    GEM_HOME=$gems; GEM_PATH="$gems:$(ruby -e 'print Gem.path.join(":")')"; export GEM_HOME GEM_PATH
+    if ! ruby -e 'require "ffi"' > /dev/null 2>&1; then
+      echo "e2e: ffi gem を $gems に入れます"
+      gem install ffi --no-document
+    fi
+  fi
+  ruby -v
+  for app in $RUBY_APPS; do
+    case "$app" in
+      examples/*) lib="$ROOT/examples/bindings/ruby/lib" ;;
+      *) lib="$ROOT/$(dirname "$app")/$(basename "$app" _ruby)_core/bindings/ruby/lib" ;;
+    esac
+    check "Ruby $app" "$app" "$app/expected.txt" timeout 600 ruby -I "$lib" main.rb
+  done
+}
+
 run_stage() {
   case "$1" in
     gen) stage_gen ;;
@@ -225,7 +251,8 @@ run_stage() {
     rust-xgnu) stage_rust_xgnu ;;
     csharp) stage_csharp ;;
     swift) stage_swift ;;
-    *) echo "e2e: 未知の段階: $1（gen / c / rust / rust-win / rust-xgnu / csharp / swift）" >&2; exit 2 ;;
+    ruby) stage_ruby ;;
+    *) echo "e2e: 未知の段階: $1（gen / c / rust / rust-win / rust-xgnu / csharp / swift / ruby）" >&2; exit 2 ;;
   esac
 }
 
@@ -244,7 +271,7 @@ stage_c
 echo "e2e: c $(( $(date +%s) - t )) 秒"
 prepare_windows
 pids=""
-for s in rust rust-win rust-xgnu csharp swift; do
+for s in rust rust-win rust-xgnu csharp swift ruby; do
   (t=$(date +%s); run_stage "$s"; echo "e2e: $s $(( $(date +%s) - t )) 秒") > "$TMP/stage_$s.log" 2>&1 &
   pids="$pids $!:$s"
 done

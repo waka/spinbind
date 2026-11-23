@@ -14,7 +14,7 @@ entries = [
   "Kinds.bad_key",
 ]
 out = "bindings"
-targets = ["rust", "csharp", "swift"]
+targets = ["rust", "csharp", "swift", "ruby"]
 platforms = ["linux", "windows", "macos", "ios"]
 
 [spinbind.rust]
@@ -24,4 +24,7 @@ crate = "kinds_core"
 namespace = "KindsCore"
 
 [spinbind.swift]
+module = "KindsCore"
+
+[spinbind.ruby]
 module = "KindsCore"

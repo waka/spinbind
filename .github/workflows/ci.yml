@@ -102,7 +102,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stage: [c, rust, csharp, swift]
+        stage: [c, rust, csharp, swift, ruby]
     defaults:
       run:
         working-directory: spinbind
@@ -121,6 +121,12 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      # 生成する gem の最小の版（required_ruby_version は 3.1 以上）に近い版で確かめる。手元と macOS の CI は 4.0
+      - if: matrix.stage == 'ruby'
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.2"
+
       - name: Show the toolchain
         run: |
           cc --version | head -1
@@ -128,6 +134,7 @@ jobs:
             rust) cargo --version ;;
             csharp) dotnet --list-sdks ;;
             swift) swift --version ;;
+            ruby) ruby -v ;;
           esac
 
       - name: End-to-end tests (${{ matrix.stage }})

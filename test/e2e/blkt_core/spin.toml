@@ -8,11 +8,14 @@ spinbind = { path = "../../.." }
 [spinbind]
 entries = ["Blkt.add", "Blkt.each_n", "Blkt.churn", "Blkt.churned", "Blkt.gc_count"]
 out = "bindings"
-targets = ["rust", "csharp", "swift"]
+targets = ["rust", "csharp", "swift", "ruby"]
 platforms = ["linux", "windows", "macos", "ios"]
 
 [spinbind.csharp]
 namespace = "BlktCore"
 
 [spinbind.swift]
+module = "BlktCore"
+
+[spinbind.ruby]
 module = "BlktCore"

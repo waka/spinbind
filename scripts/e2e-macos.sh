@@ -1,11 +1,11 @@
 #!/bin/sh
 # macOS で、examples/core と test/e2e/*_core からバインディングを生成し、C のホスト（静的ライブラリ / dylib / dlopen）・
-# Rust・Swift・C# のアプリで期待出力と比べる（Linux の scripts/e2e.sh の macOS 版）。
+# Rust・Swift・C#・Ruby のアプリで期待出力と比べる（Linux の scripts/e2e.sh の macOS 版）。
 #
 # CI で 1 回の実行からなるべく多くのことが分かるよう、失敗しても止めずに最後まで続け、失敗した項目を最後に並べる
 # （終了コードは 1）。生成したライブラリの診断（otool -L、公開シンボル）も出す。
 # コアの生成は並列に、C の後の Rust・Swift・C# も並列に走らせる（出力は段階ごとのログに受けて、終わってから順に表示する）。
-# C# は dotnet があれば、Swift は swift があれば実行する。
+# C# は dotnet があれば、Swift は swift があれば、Ruby は ruby があれば実行する。
 # iOS は、シミュレーター用のライブラリでリンクした C と Swift のアプリを、iOS シミュレーターの上で動かす（実機用はリンクまで）。
 #
 # spinel / spin が PATH に無い場合は SPINEL_PATH で場所を指定する。
@@ -337,8 +337,29 @@ else
 fi
 }
 
+# Ruby（dylib を ffi gem で読み込む）。ffi gem が無ければ ~/.cache/spinbind/ruby-gems に入れる
+stage_ruby() {
+if ! command -v ruby > /dev/null 2>&1; then
+  echo "e2e: Ruby の確認をスキップ（ruby が無い）"
+  return
+fi
+if ! ruby -e 'require "ffi"' > /dev/null 2>&1; then
+  gems="${XDG_CACHE_HOME:-$HOME/.cache}/spinbind/ruby-gems/$(ruby -e 'print RUBY_ENGINE, "-", RbConfig::CONFIG["ruby_version"]')"
+  GEM_HOME=$gems; GEM_PATH="$gems:$(ruby -e 'print Gem.path.join(":")')"; export GEM_HOME GEM_PATH
+  ruby -e 'require "ffi"' > /dev/null 2>&1 || gem install ffi --no-document || fail "ffi gem のインストール"
+fi
+ruby -v
+for app in $RUBY_APPS; do
+  case "$app" in
+    examples/*) lib="$ROOT/examples/bindings/ruby/lib" ;;
+    *) lib="$ROOT/$(dirname "$app")/$(basename "$app" _ruby)_core/bindings/ruby/lib" ;;
+  esac
+  check "Ruby $app" "$app" "$app/expected.txt" timeout 600 ruby -I "$lib" main.rb
+done
+}
+
 pids=""
-for s in rust swift csharp ios; do
+for s in rust swift csharp ruby ios; do
   (stage_$s) > "$TMP/stage_$s.log" 2>&1 &
   pids="$pids $!:$s"
 done

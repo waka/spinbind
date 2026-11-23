@@ -1,0 +1,28 @@
+name/price: apple 120
+total: 210 120
+cheapest is pear: true equal?: false hash: true
+label via alias: apple: 60
+label(nil): (none)
+empty? true
+merged: ["milk", "bread", "butter"] cap=8
+find: "bread" nil
+full: ArgumentError: list is full
+pear still alive: pear
+threads: 4000
+bundle: 3 items, sum 60
+cheaper: 1 items, first is bundle[0]: true
+basket: 3 items, cheaper_than(10): ["x", "z"], items: 3
+catalog: 2 entries ["k0", "k1"], hprice 300
+pick(k1) is the same object: true
+pick(zz): true
+hcount: -1 2
+caps: 8
+id_map: [10, 20], id_total 45
+id_pick(20) is the same object: true
+id_count: -1 2
+opt_sum: 150 -1
+maybe_bundle: nil 2
+big_key: TypeError
+Item.free: gift 0
+wrong class: a: ObjsCore::Item expected but got ObjsCore::TodoList
+Hash key: 1

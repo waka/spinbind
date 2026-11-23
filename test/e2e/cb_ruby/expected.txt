@@ -1,0 +1,32 @@
+handlers 2
+a got 3
+b got 3
+a got 4
+b got 4
+sums 7 7
+ArgumentError: rejected by the host
+apply 50
+a got 5
+b got 5
+reenter got 5, apply gave 60
+format [<hi>]
+count 2
+SpinelError Rejected: rejected by the host
+apply 20
+TypeError: the block or Proc must return an Integer, got String
+hook got x
+fired true
+fired false
+set_fn(nil): f: nil does not respond to call
+adder 15 6 7 [6, 7]
+labeler item:apple#3
+counter 5
+maybe 8, none is nil
+greeter hello, apple
+kept 42
+click1: ok clicked 1
+click2: ok clicked 2
+kept before clear ["a", "b", "click1", "click2", "filter", "fmt", "fn", "fn2", "fn3", "fn4", "hook", "keep", "reenter"]
+cleared 3
+kept after clear ["click2", "keep"]
+exit

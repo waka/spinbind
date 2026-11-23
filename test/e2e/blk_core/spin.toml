@@ -9,11 +9,14 @@ spinbind = { path = "../../.." }
 entries = ["Blk.each_n", "Blk.map_sum", "Blk.pick", "Blk.render", "Blk.scale", "Blk.plain"]
 classes = ["Item", "Bag"]
 out = "bindings"
-targets = ["rust", "csharp", "swift"]
+targets = ["rust", "csharp", "swift", "ruby"]
 platforms = ["linux", "windows", "macos", "ios"]
 
 [spinbind.csharp]
 namespace = "BlkCore"
 
 [spinbind.swift]
+module = "BlkCore"
+
+[spinbind.ruby]
 module = "BlkCore"

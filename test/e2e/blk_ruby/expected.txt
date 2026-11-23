@@ -1,0 +1,19 @@
+each_n: ret=4 sum=6 calls=4
+map_sum: 14
+pick: ["bb", "ccc"]
+render: 0:0.0|1:0.5|2:1.0
+scale: 5.0
+error: stopped at 2, calls=2
+break: "broke at 3", calls=3
+next: 106
+throw: thrown at 2
+return: LocalJumpError (return)
+no block: no block given (yield)
+bad block value: the block or Proc must return an Integer, got String
+each_item: ret=3 names=["item0", "item1", "item2"] hits=3 inner=9
+kept: item2 hit=2
+count_if: 3
+nested error: KeyError: inner
+nested break: 2
+plain: 42
+deep: 1

@@ -1,15 +1,16 @@
 # spinbind
 
-[Spinel](https://github.com/matz/spinel)（Ruby の AOT コンパイラ）で書いたコアを、Rust / C# / Swift から呼べるようにするバインディング生成ツールです。
+[Spinel](https://github.com/matz/spinel)（Ruby の AOT コンパイラ）で書いたロジックを、Rust / C# / Swift / Ruby から呼べるようにするバインディング生成ツールです。
 
 `spin.toml` に公開したいメソッドを書いて `spin run spinbind` を実行すると、次のものがまとめて生成されます。
 
 - ネイティブライブラリ（Linux: `.so` / `.a`、Windows: `.dll`、macOS: `.dylib` / `.a`、iOS: `.a`）
-- Rust のクレート
+- Rust の crate
 - C# のプロジェクト
-- Swift のパッケージ（SwiftPM。Linux・macOS・iOS）
+- Swift のパッケージ（SwiftPM. Linux・macOS・iOS）
+- Ruby の gem（CRuby から ffi gem で呼ぶ）
 
-CRuby は使いません。spinbind 自身も Spinel でコンパイルされて動きます。
+spinbind 自身は CRuby を使いません（Spinel でコンパイルされて動きます）。Ruby のバインディングは、Spinel で書いたライブラリを CRuby のアプリから使うためのものです。
 
 ```
 your-project/
@@ -23,10 +24,12 @@ your-project/
     rust/
     csharp/
     swift/<Module>/
+    ruby/
   app/
     rust/                ← bindings/rust をパス依存で使う
     csharp/              ← bindings/csharp をプロジェクト参照で使う
     swift/               ← bindings/swift/<Module> をパス依存で使う
+    ruby/                ← bindings/ruby を Gemfile の path で使う
 ```
 
 ## 必要なもの
@@ -42,6 +45,7 @@ your-project/
 | Rust から使う | Rust（cargo） |
 | C# から使う | .NET 10 SDK |
 | Swift から使う | Swift 5.9 以降（6.4.3 で確認。Linux なら [swiftly](https://www.swift.org/install/linux/) で入れられます） |
+| Ruby から使う | CRuby 3.1 以降と ffi gem 1.15 以降（3.2 と 4.0、ffi 1.17 で確認） |
 
 ## セットアップ
 
@@ -138,7 +142,7 @@ spin run spinbind [-- OPTIONS]
 | `classes` | `[]` | インスタンスを受け渡すクラス。`new` と public インスタンスメソッドが公開される（後述の「クラスとオブジェクト」）。`entries` と `classes` のどちらかは必須 |
 | `entry` | `"<package name>.rb"` | spinel に渡す入口ファイル。公開するメソッドがすべて `require` で届く必要がある |
 | `out` | `"bindings"` | 出力先ディレクトリ（`spin.toml` からの相対パス） |
-| `targets` | `["rust", "csharp"]` | 生成するバインディング（`"rust"` / `"csharp"` / `"swift"`） |
+| `targets` | `["rust", "csharp"]` | 生成するバインディング（`"rust"` / `"csharp"` / `"swift"` / `"ruby"`） |
 | `platforms` | `["linux"]` | ネイティブライブラリを作るプラットフォーム（`"linux"` / `"windows"` / `"macos"` / `"ios"`）。`windows` は Linux から mingw-w64 でクロスビルドし、`macos` は macOS の上でビルドする。`ios` は macOS の上で、実機用とシミュレーター用の静的ライブラリをクロスビルドする。そのホストでビルドできないものは、警告を出して飛ばす（同じ `spin.toml` を Linux と macOS の両方で使える） |
 | `lib` | package name | ネイティブライブラリ名（`lib<lib>.so`、`<lib>.dll`）と、C の関数名の接頭辞（`spb_<lib>_`） |
 
@@ -147,6 +151,8 @@ spin run spinbind [-- OPTIONS]
 | `[spinbind.rust] crate` | package name | 生成する Rust のクレート名。`core` / `std` / `alloc` / `proc_macro` / `test` は使えない |
 | `[spinbind.csharp] namespace` | package name の PascalCase | 生成する C# の名前空間 |
 | `[spinbind.swift] module` | package name の PascalCase | 生成する Swift のモジュール名（パッケージ名と、`bindings/swift/<module>/` のディレクトリ名にもなる）。C のヘッダは `C<module>` というモジュールで読み込む |
+| `[spinbind.ruby] module` | package name の PascalCase | 公開するモジュールとクラスを入れる Ruby の名前空間（`HogeCore::Hoge.add`） |
+| `[spinbind.ruby] gem` | package name | 生成する gem の名前（`require` する名前。`bindings/ruby/<gem>.gemspec` と `lib/<gem>.rb`） |
 
 spin 自体は `[spinbind]` セクションを読まずに無視するので、`spin build` や `spin test` には影響しません。
 
@@ -173,6 +179,8 @@ spin 自体は `[spinbind]` セクションを読まずに無視するので、`
 | `Hash[String, TodoList]`（`classes` のクラスを値にする Hash） | `impl IntoIterator<Item = (K, V)>`（`K: AsRef<str>`、`V: Borrow<TodoList>`） | `HashMap<String, TodoList>` | `IEnumerable<KeyValuePair<string, TodoList>>` | `Dictionary<string, TodoList>` |
 | `Hash[Integer, TodoList]` | `impl IntoIterator<Item = (K, V)>`（`K: Borrow<i64>`、`V: Borrow<TodoList>`） | `HashMap<i64, TodoList>` | `IEnumerable<KeyValuePair<long, TodoList>>` | `Dictionary<long, TodoList>` |
 | `T?`（`bool` 以外） | `Option<T>`（※） | `Option<T>` | `T?` | `T?` |
+
+Ruby では、元の Ruby と同じ型をそのまま受け渡します（`Integer`、`Float`、`true` / `false`、`String`、`Array`、`Hash`、`classes` のクラスのオブジェクト、`nil`）。
 
 Swift では、`Integer` は `Int`、`Float` は `Double`、`bool` は `Bool`、`String` は `String`、配列は `[T]`、Hash は `[K: V]`、`classes` のクラスはクラス、`T?` は Optional です（引数も戻り値も同じ型）。`Int` は 64 ビットの環境だけを対象にしています。
 
@@ -533,6 +541,10 @@ bindings/
     C<module>.xcframework/    macOS・iOS・iOS シミュレーター用の静的ライブラリ・ヘッダ・module map（macOS の上で生成したときだけ）
     C<module>.libs            xcframework の静的ライブラリが必要とするシステムライブラリ
     Sources/<module>/         Runtime.swift  <Module>.swift  <Class>.swift  Procs.swift
+  ruby/
+    <gem>.gemspec
+    lib/<gem>.rb              require するファイル
+    lib/<gem>/                runtime.rb（ネイティブライブラリの読み込みと ffi の宣言）  <module>.rb  <class>.rb  procs.rb
 ```
 
 中間生成物は `core/build/spinbind/` に置かれ、`spin clean` で消えます。中身は、spinel が出力した C、shim の C、オブジェクトファイル、クラス用に生成したファサード（`spinbind_facade.rb`）です。
@@ -640,6 +652,37 @@ catch let e as SpinelError { print("\(e.className): \(e.message)") }
 - iOS は xcframework が必須です（`Package.swift` は iOS 向けのビルドでも macOS の上で評価されるため、`bindings/native` を直接リンクする方式は使えません）。`platforms` に `"ios"` があると、`Package.swift` の最小の iOS の版は 13.0 になります。使う側のアプリ（や Package.swift の `platforms`）も iOS 13.0 以上にしてください。
 - Swift のモジュール名とモジュール・クラスの名前が同じだと（既定の `Kinds` と `Kinds` モジュールなど）、利用側で `Kinds.Xxx` がモジュールを指せなくなります。spinbind はこの場合に警告を出します。
 
+### Ruby
+
+```ruby
+# app/ruby/Gemfile
+gem "hoge_core", path: "../../bindings/ruby"
+```
+
+```ruby
+require "hoge_core"
+
+HogeCore::Hoge.add(40, 2)              # => 42
+HogeCore::Hoge.greet("Ruby")           # => "Hello, Ruby!"
+HogeCore::Hoge.find_index([5, 7, 9], 4) # => nil
+HogeCore::Hoge.positive?(-3)           # => false
+begin
+  HogeCore::Hoge.check(0)
+rescue ArgumentError => e
+  e.message                            # => "n must be positive"
+end
+```
+
+- API は元の Ruby と同じ形です。`[spinbind.ruby] module` の名前空間の下に、同じ名前のモジュールとクラスができ、メソッド名（`valid?` や `save!` も）と引数の並びもそのままです。
+- 呼び出しは [ffi gem](https://github.com/ffi/ffi) で `bindings/native/<rid>/` の共有ライブラリ（`lib<lib>.so` / `lib<lib>.dylib` / `<lib>.dll`）を呼びます。C コンパイラも Spinel も要りません。置き場所は環境変数 `SPINBIND_<LIB>_NATIVE_DIR`（rid のディレクトリ）で変えられます。gem にネイティブライブラリは入らないので、今はパスで依存して使います。
+- 呼び出しの間は GVL を外します（ffi の `blocking: true`）。ほかの Ruby のスレッドは止まりません。コアへの呼び出しそのものは、ほかの言語と同じく 1 つずつに並びます。
+- コアの例外は、組み込みの例外クラス（`ArgumentError`、`KeyError`、`Errno::ENOENT` など）ならそのクラスのまま投げます。コアで定義した例外クラスなど、それ以外は `<module>::SpinelError`（`class_name` に元のクラス名）になります。
+- 引数の型が違うと `TypeError`、64 ビットに入らない Integer は `RangeError` です。`bool` の引数は Ruby の真偽のとおりに扱います（`nil` は false）。String は UTF-8 にして渡し（UTF-8・US-ASCII・ASCII-8BIT の文字列はそのまま）、返った String は UTF-8 です。UTF-8 として不正なバイト列も、例外にせずにそのまま返します（`valid_encoding?` が false）。
+- クラスは Ruby のクラスで、Ruby の継承もそのままです。親の型で返ったものも実際のクラスのオブジェクトです。参照が無くなると（GC で）コア側でも GC の対象になります。同じコアのオブジェクトを指すものどうしは `==` / `eql?` / `hash` が等しくなります（包みは別のオブジェクトなので `equal?` は偽）。`new` を公開しないクラスは `new` が private です。
+- ブロックはふつうのブロックです。`break`・`next`・`throw`・例外も Ruby と同じ意味になります。ブロックを書いたメソッドから抜ける `return` だけは使えません（`LocalJumpError`）。保存して後で呼ぶ Proc の引数には、`call` に応えるもの（Proc、lambda、`Method` など）を渡せます。Proc を返すメソッドは、`call`（`[]`、`to_proc` も）で呼べるオブジェクトを返します。
+- ブロックと Proc は、C の関数の途中を `break` や例外で飛び越えないよう、別の Fiber の中で実行します。そのため、ブロックの中からは呼び出し元の Fiber ローカルな値（`Thread.current[:x]`）が見えません（`Thread#thread_variable_get` の値は見えます）。コアの Thread から呼ばれた Proc は、ffi gem のコールバック用のスレッドで動きます。
+- Linux と macOS で確かめています。Windows の DLL も同じ仕組みで読めるはずですが、確かめていません。iOS は対象外です。
+
 ### C（ほかの言語から使う場合）
 
 `bindings/native/<lib>.h` の関数は、すべて次の形をしています。
@@ -686,7 +729,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 spin test
 
 # 結合テスト: examples/core と test/e2e/*_core から生成し、
-# C（.so / .a / dlopen / Windows DLL）・Rust・C#・Swift のアプリで期待出力と比較する
+# C（.so / .a / dlopen / Windows DLL）・Rust・C#・Swift・Ruby のアプリで期待出力と比較する
 SPINEL_PATH=~/src/github.com/waka/spinel scripts/e2e.sh
 
 # 段階を指定して、その段階だけを流す（gen 以外は生成済みのバインディングを使う）
@@ -696,13 +739,14 @@ scripts/e2e.sh gen swift
 scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 ```
 
-`scripts/e2e.sh` は、段階を指定しなければ全部を流します。`gen`（全部のコアの生成。spinbind を 1 回だけビルドして、各コアのディレクトリで動かす）と `c` を順に実行し、残りの `rust` / `rust-win`（Windows の cargo）/ `rust-xgnu`（Linux から Windows 向けのクロスビルド）/ `csharp` / `swift` を並列に走らせます。CI（`.github/workflows/ci.yml`）は、`gen` のジョブの生成物を、言語ごとのジョブ（`c` / `rust` / `csharp` / `swift`）で並列に確かめます。
+`scripts/e2e.sh` は、段階を指定しなければ全部を流します。`gen`（全部のコアの生成。spinbind を 1 回だけビルドして、各コアのディレクトリで動かす）と `c` を順に実行し、残りの `rust` / `rust-win`（Windows の cargo）/ `rust-xgnu`（Linux から Windows 向けのクロスビルド）/ `csharp` / `swift` / `ruby` を並列に走らせます。CI（`.github/workflows/ci.yml`）は、`gen` のジョブの生成物を、言語ごとのジョブ（`c` / `rust` / `csharp` / `swift` / `ruby`）で並列に確かめます。
 
 `scripts/e2e.sh` の Windows と C# の確認は、それぞれの環境があるときだけ実行されます。Windows で動かす Rust / C# のアプリの一覧は `scripts/apps.sh` にあり、`e2e.sh` と `export-windows-check.sh` の両方がこれを使います。
 
 - **Windows DLL**: mingw-w64 と WSL 相互運用が必要です。
 - **C#**: .NET 10 SDK が必要です。WSL に無ければ、Windows 側の `dotnet.exe` を使います。
 - **macOS**: `scripts/e2e-macos.sh` が同じことを macOS で確かめます（C の静的ライブラリ / dylib / dlopen、Rust、Swift、C#。iOS は C と Swift のアプリを iOS シミュレーターで動かし、実機用はリンクまで）。CI の `.github/workflows/macos.yml` で実行しています。
+- **Ruby**: `ruby` があれば実行します。ffi gem が無ければ `~/.cache/spinbind/ruby-gems` に入れて使います（手元の Ruby の環境は変えません）。
 - **Swift**: `swift` が PATH にあるか、swiftly で `~/.local/share/swiftly` に入れてあれば、Linux で `swift run` して確かめます。
 
 | ディレクトリ | 内容 |

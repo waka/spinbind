@@ -1,7 +1,7 @@
 # spin.toml の [spinbind] セクションを読み、既定値を補って検証する。
 module Spinbind
   class Config
-    TARGETS = ["rust", "csharp", "swift"]
+    TARGETS = ["rust", "csharp", "swift", "ruby"]
     # targets を書かなかったときに生成するもの
     DEFAULT_TARGETS = ["rust", "csharp"]
     # Rust の組み込みクレートと衝突する名前
@@ -9,7 +9,8 @@ module Spinbind
     KNOWN_KEYS = ["entry", "entries", "classes", "out", "targets", "lib", "platforms"]
 
     attr_reader :root, :package, :entry, :entries, :out_dir, :targets,
-                :lib_name, :platforms, :rust_crate, :csharp_namespace, :classes, :swift_module
+                :lib_name, :platforms, :rust_crate, :csharp_namespace, :classes, :swift_module,
+                :version, :ruby_module, :ruby_gem
 
     def self.load(root)
       path = File.join(root, "spin.toml")
@@ -21,6 +22,8 @@ module Spinbind
       @root = root
       @package = toml.get("package", "name")
       raise Error, "spin.toml に [package] name がありません" if @package == ""
+      # 生成する gem の版（Ruby）。無ければ 0.0.0
+      @version = str_or(toml.get("package", "version"), "0.0.0")
       unless toml.table?("spinbind")
         raise Error, "spin.toml に [spinbind] セクションがありません（entries = [\"Mod.method\"] を書いてください）"
       end
@@ -57,7 +60,7 @@ module Spinbind
       @out_dir = File.expand_path(str_or(toml.get("spinbind", "out"), "bindings"), root)
       @targets = toml.has?("spinbind", "targets") ? toml.get_array("spinbind", "targets") : DEFAULT_TARGETS.dup
       @targets.each do |t|
-        raise Error, "[spinbind] targets の未知の値です: #{t}（rust / csharp / swift）" unless TARGETS.include?(t)
+        raise Error, "[spinbind] targets の未知の値です: #{t}（rust / csharp / swift / ruby）" unless TARGETS.include?(t)
       end
 
       # ネイティブライブラリを作るプラットフォーム（既定は linux。windows は Linux から mingw-w64 でクロスビルド。
@@ -83,6 +86,19 @@ module Spinbind
       # Swift のモジュール名（C のヘッダを読み込むモジュールは C<module>）。パッケージとディレクトリの名前にも使う
       @swift_module = str_or(toml.get("spinbind.swift", "module"), Util.pascal(@package))
       check_ident(@swift_module, "[spinbind.swift] module")
+
+      # Ruby: 公開するモジュール・クラスを入れる名前空間のモジュール（HogeCore::Hoge.add）と、gem の名前（require する名前）
+      @ruby_module = str_or(toml.get("spinbind.ruby", "module"), Util.pascal(@package))
+      check_ident(@ruby_module, "[spinbind.ruby] module")
+      unless @ruby_module[0] >= "A" && @ruby_module[0] <= "Z"
+        raise Error, "[spinbind.ruby] module `#{@ruby_module}` は大文字で始めてください（Ruby の定数名）"
+      end
+      @ruby_gem = str_or(toml.get("spinbind.ruby", "gem"), @package)
+      @ruby_gem.each_char do |c|
+        unless (c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c == "_" || c == "-"
+          raise Error, "[spinbind.ruby] gem `#{@ruby_gem}` には小文字の英数字と _ と - だけが使えます"
+        end
+      end
     end
 
     # 入口ファイルの絶対パス

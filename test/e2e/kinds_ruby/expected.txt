@@ -1,0 +1,28 @@
+flip: false
+echo_opt: "x" "" nil
+count_opt: 2 0 -1
+upcase_all: ["AB", "", "SS"]
+doubles: [3.0, -4.0]
+hsum: 7
+swap: {"v1" => "k1", "v2" => "k2"}
+squares: {1 => 9, 2 => 16}
+tag: {10 => "<a>", 20 => "<b>"}
+hsum_opt: 3 -1
+count_strs: 3 -1
+or_zero: 2.5 0.0
+bumped(before): 0
+bumped(after): 2
+split_opt: ["a", "b"] nil
+counts_opt: {"n" => 3} nil
+binary: UTF-8 false [255, 254]
+nil_elem: [1, 2]
+bad_key: unexpected ok {"\xFF" => "v"}
+shadow: 723
+nul: 3
+flip(nil): true
+type error: h: no implicit conversion of nil into Hash
+type error: a: no implicit conversion of String into Float
+type error: h (value): no implicit conversion of Integer into String
+type error: s: no implicit conversion of Integer into String
+range: RangeError
+encode: "é"

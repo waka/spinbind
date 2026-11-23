@@ -9,11 +9,14 @@ spinbind = { path = "../../.." }
 entries = ["Shop.total", "Shop.cheapest", "Shop.label", "Shop.bundle", "Shop.sum", "Shop.cheaper", "Shop.catalog", "Shop.hprice", "Shop.pick", "Shop.hcount", "Shop.caps", "Shop.id_map", "Shop.id_total", "Shop.id_pick", "Shop.id_count", "Shop.big_key", "Shop.opt_sum", "Shop.maybe_bundle"]
 classes = ["TodoList", "Item", "Basket"]
 out = "bindings"
-targets = ["rust", "csharp", "swift"]
+targets = ["rust", "csharp", "swift", "ruby"]
 platforms = ["linux", "windows", "macos", "ios"]
 
 [spinbind.csharp]
 namespace = "ObjsCore"
 
 [spinbind.swift]
+module = "ObjsCore"
+
+[spinbind.ruby]
 module = "ObjsCore"

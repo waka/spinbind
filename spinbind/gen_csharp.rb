@@ -129,6 +129,8 @@ module Spinbind
       ns = config.csharp_namespace
       items = ""
       config.platforms.each do |pf|
+        # iOS は C# の対象にしない（静的ライブラリだけで、.NET の iOS 向けは扱わない）
+        next if pf == "ios"
         if pf == "windows"
           f = "win-x64/#{lib}.dll"
           items += "    <None Include=\"../native/#{f}\" Link=\"#{lib}.dll\" Condition=\"Exists('../native/#{f}') And $([MSBuild]::IsOSPlatform('Windows'))\" CopyToOutputDirectory=\"PreserveNewest\" Visible=\"false\" />\n"

@@ -9,7 +9,7 @@ spinbind = { path = "../../.." }
 entries = ["Blkt.add", "Blkt.each_n", "Blkt.churn", "Blkt.churned", "Blkt.gc_count"]
 out = "bindings"
 targets = ["rust", "csharp", "swift"]
-platforms = ["linux", "windows", "macos"]
+platforms = ["linux", "windows", "macos", "ios"]
 
 [spinbind.csharp]
 namespace = "BlktCore"

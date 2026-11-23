@@ -11,7 +11,13 @@ module Spinbind
   module Platform
     class Macos
       def initialize(scratch)
+        @scratch = scratch
         @rid = "osx-" + Util.arch(scratch)
+      end
+
+      # 作業ディレクトリ（オブジェクトなどの中間生成物を置く）
+      def scratch
+        @scratch
       end
 
       # 出力先ディレクトリ名（.NET の RID と同じ表記）

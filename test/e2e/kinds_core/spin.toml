@@ -15,7 +15,7 @@ entries = [
 ]
 out = "bindings"
 targets = ["rust", "csharp", "swift"]
-platforms = ["linux", "windows", "macos"]
+platforms = ["linux", "windows", "macos", "ios"]
 
 [spinbind.rust]
 crate = "kinds_core"

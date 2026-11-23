@@ -5,7 +5,13 @@ module Spinbind
   module Platform
     class Linux
       def initialize(scratch)
+        @scratch = scratch
         @rid = "linux-" + Util.arch(scratch)
+      end
+
+      # 作業ディレクトリ（オブジェクトなどの中間生成物を置く）
+      def scratch
+        @scratch
       end
 
       # 出力先ディレクトリ名（.NET の RID と同じ表記）

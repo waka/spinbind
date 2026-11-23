@@ -10,7 +10,7 @@ entries = ["Shop.total", "Shop.cheapest", "Shop.label", "Shop.bundle", "Shop.sum
 classes = ["TodoList", "Item", "Basket"]
 out = "bindings"
 targets = ["rust", "csharp", "swift"]
-platforms = ["linux", "windows", "macos"]
+platforms = ["linux", "windows", "macos", "ios"]
 
 [spinbind.csharp]
 namespace = "ObjsCore"

@@ -1,6 +1,7 @@
 name: macOS
 
 # macOS（Apple Silicon）で、ネイティブライブラリ（dylib / .a）の生成と、C・Rust・Swift・C# のアプリを確かめる。
+# iOS 向け（実機用とシミュレーター用の .a、xcframework）も作り、C と Swift のアプリを iOS シミュレーターで動かす。
 # 手元に Mac が無いので、macOS の確認はここで行う。失敗しても止めずに最後まで流し（scripts/e2e-macos.sh）、
 # 生成したライブラリの診断と、ビルドの中間生成物を成果物として残す。
 on:
@@ -47,6 +48,8 @@ jobs:
           swift --version || true
           cargo --version || true
           dotnet --list-sdks || true
+          xcodebuild -version || true
+          xcrun simctl list runtimes || true
 
       - name: Restore Spinel
         id: spinel-cache
@@ -70,6 +73,13 @@ jobs:
           make deps
           make -j"$(sysctl -n hw.ncpu)" all
           make -j"$(sysctl -n hw.ncpu)" runtime-pic
+
+      # spinbind がクロスビルドした iOS 用の Spinel ランタイム（~/.cache/spinbind/spinel-ios）
+      - name: Restore the iOS runtime
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/spinbind
+          key: spinbind-ios-rt-${{ env.SPINEL_COMMIT }}-${{ hashFiles('spinbind/spinbind/platform/ios.rb', 'spinbind/spinbind/platform/cross_runtime.rb') }}
 
       - name: Add Spinel to PATH
         run: echo "$GITHUB_WORKSPACE/spinel/bin" >> "$GITHUB_PATH"

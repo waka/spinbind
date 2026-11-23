@@ -84,6 +84,11 @@ A
         "win-x64"
       end
 
+      # 作業ディレクトリ（オブジェクトなどの中間生成物を置く）
+      def scratch
+        @scratch
+      end
+
       def cc
         @cc
       end
@@ -186,95 +191,20 @@ A
           end
           return env
         end
-        src = File.expand_path("..", @tc.runtime_dir)
-        unless File.exist?(File.join(src, "win32.mk")) && File.directory?(File.join(src, ".git"))
-          raise Error, "Windows 用ランタイムを作るための Spinel のソース（git リポジトリ）が見つかりません。" \
+        unless File.exist?(File.join(File.expand_path("..", @tc.runtime_dir), "win32.mk"))
+          raise Error, "Windows 用ランタイムを作るための Spinel のソースが見つかりません。" \
                        "クロスビルド済みの Spinel を SPINEL_WINDOWS_RUNTIME_DIR で指定してください"
         end
-        cache = ENV["XDG_CACHE_HOME"].to_s
-        cache = File.join(ENV["HOME"].to_s, ".cache") if cache == ""
-        # 作業ツリーの未コミットの変更も含めたスナップショット（作業ツリーは変更しない。変更が無ければ空を出力する）。
-        # git stash create は Spinel のリポジトリの index のロックを取るので、同時に走る spinbind（別のコア）と取り合わないよう
-        # flock で 1 つずつ実行する。失敗したら HEAD で代わりにしない（未コミットの変更を含まないランタイムになってしまう）
-        Util.mkdir_p(File.join(cache, "spinbind"))
-        lock = File.join(cache, "spinbind", "spinel-stash.lock")
-        commit = Util.capture("flock " + Util.shq(lock) + " git -C " + Util.shq(src) + " stash create", @scratch)
-        raise Error, "Spinel のソースのスナップショットを作れませんでした（git -C #{src} stash create）" if commit.nil?
-        commit = "HEAD" if commit == ""
-        tree = Util.capture("git -C " + Util.shq(src) + " rev-parse " + Util.shq(commit + "^{tree}"), @scratch)
-        raise Error, "Spinel のソースのリビジョンを取得できませんでした" if tree.nil? || tree == ""
-        # 末尾の asj はランタイムを spinbind の setjmp（spb_setjmp）でビルドしたことを表す（ビルド方法を変えたらキーも変える）
-        dir = File.join(cache, "spinbind", "spinel-windows", tree[0, 16] + "-" + File.basename(@cc) + "-asj")
-        # 完了の印（.complete）の無いもの（ビルドの途中で止まったもの、mt 版の無い古いもの）は作り直す
-        return dir if cache_ready?(dir)
-
-        Util.mkdir_p(File.dirname(dir))
-        puts "spinbind: Windows 用の Spinel ランタイムを用意します（初回のみ。ほかのプロセスがビルド中なら終わるのを待ちます）: #{dir}"
-        # 同時に走る spinbind（別のコアや CI）と壊し合わないよう、ビルドは flock で 1 つずつにし、
-        # 作業用のディレクトリはプロセスごとに分ける。印は最後に置き、置き終えたものだけを使う
-        tmp = dir + ".tmp." + Process.pid.to_s
-        log = File.join(@scratch, "spinel-windows-build.log")
-        header = File.join(@scratch, SETJMP_HEADER)
-        File.write(header, SETJMP_OVERRIDE)
-        script = File.join(@scratch, "spinel-windows-build.sh")
-        File.write(script, [
-          "set -e",
-          # ロックを待っている間に、ほかのプロセスが作り終えていればそれを使う
-          "[ -f " + Util.shq(File.join(dir, ".complete")) + " ] && exit 0",
-          "rm -rf " + Util.shq(tmp) + " && mkdir -p " + Util.shq(tmp),
-          "git -C " + Util.shq(src) + " archive " + Util.shq(commit) + " > " + Util.shq(tmp + ".tar"),
-          "tar -x -C " + Util.shq(tmp) + " -f " + Util.shq(tmp + ".tar") + " && rm -f " + Util.shq(tmp + ".tar"),
-          "cp " + Util.shq(header) + " " + Util.shq(File.join(tmp, "lib", SETJMP_HEADER)),
-          "make -C " + Util.shq(tmp) + " -j4 CC=" + Util.shq(@cc + " -include " + Util.shq(File.join(tmp, "lib", SETJMP_HEADER))) +
-            " " + RUNTIMES.map { |r| "lib/" + r }.join(" ") + " > " + Util.shq(log) + " 2>&1",
-          # 使うのはランタイムのアーカイブとヘッダ（lib/）だけなので、それ以外は消して容量を抑える
-          "find " + Util.shq(tmp) + " -mindepth 1 -maxdepth 1 ! -name lib -exec rm -rf {} +",
-          "touch " + Util.shq(File.join(tmp, ".complete")),
-          "rm -rf " + Util.shq(dir) + " && mv " + Util.shq(tmp) + " " + Util.shq(dir),
-        ].join("\n") + "\n")
-        lock = File.join(File.dirname(dir), ".lock")
-        unless Util.run("flock " + Util.shq(lock) + " sh " + Util.shq(script), true)
-          Util.run("rm -rf " + Util.shq(tmp) + " " + Util.shq(tmp + ".tar"), true)
-          raise Error, "Windows 用ランタイムのビルドに失敗しました（ログ: #{log}）"
-        end
-        prune_cache(dir)
-        dir
-      end
-
-      # Spinel を更新するたびにキャッシュが増える（1 つ 20 MB 弱）ので、同じコンパイラ・同じビルド方法の
-      # ものは新しい順に CACHE_KEEP 個だけ残す。ブランチを行き来しても作り直さずに済むよう、少し余分に残す
-      CACHE_KEEP = 3
-
-      # 名前は "<ツリーの先頭 16 文字>-<コンパイラ>-asj"。キーの後ろが完全に一致するものだけを対象にする
-      # （末尾の一致だと、コンパイラ名が別のものの末尾と重なるときに消しすぎる）。この名前のディレクトリは
-      # どれもビルドを終えてから mv したもの（作業中は .tmp.<pid>）なので、印の無い古い版のキャッシュも消してよい
-      def prune_cache(dir)
-        parent = File.dirname(dir)
-        name = File.basename(dir)
-        suffix = name[16, name.length - 16]
-        # 以前のビルド方法（組み込み setjmp、末尾 -bsj）の同じコンパイラのキャッシュはもう使わないので、数に関係なく消す
-        legacy = suffix[0, suffix.length - 4] + "-bsj"
-        Dir.children(parent).each do |c|
-          if c.length == name.length && c[16, c.length - 16] == legacy && File.directory?(File.join(parent, c))
-            Util.run("rm -rf " + Util.shq(File.join(parent, c)), true)
-          end
-        end
-        olds = Dir.children(parent).select do |c|
-          c != name && c.length == name.length && c[16, c.length - 16] == suffix && File.directory?(File.join(parent, c))
-        end
-        olds = olds.sort_by { |c| -File.mtime(File.join(parent, c)).to_i }
-        olds.drop(CACHE_KEEP - 1).each do |c|
-          Util.run("rm -rf " + Util.shq(File.join(parent, c)), true)
-        end
+        # key の末尾の asj はランタイムを spinbind の setjmp（spb_setjmp）でビルドしたことを表す（ビルド方法を変えたらキーも変える）。
+        # 以前のビルド方法（組み込み setjmp、末尾 -bsj）の同じコンパイラのキャッシュはもう使わないので消す
+        name = File.basename(@cc)
+        cr = CrossRuntime.new(@tc, @scratch, "windows", "Windows ", name + "-asj")
+        # Spinel の Makefile は CC の名前に "-w64-mingw32-" があるかで Windows 向けのビルドかを決める（win32.mk を読む）
+        cr.build(@cc + " -include @LIB@/" + SETJMP_HEADER, { SETJMP_HEADER => SETJMP_OVERRIDE }, RUNTIMES, name + "-bsj")
       end
 
       def runtimes_ready?(dir)
         RUNTIMES.all? { |r| File.exist?(File.join(dir, "lib", r)) }
-      end
-
-      # キャッシュはビルドを最後まで終えた印（.complete）があるものだけを使う
-      def cache_ready?(dir)
-        File.exist?(File.join(dir, ".complete")) && runtimes_ready?(dir)
       end
     end
   end

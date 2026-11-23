@@ -39,9 +39,10 @@ module Spinbind
   end
 
   module Native
-    PLATFORMS = ["linux", "windows", "macos"]
-    # 各プラットフォームをビルドできるホストの OS（windows は Linux から mingw-w64 でクロスビルドする。macos は macOS の上だけ）
-    BUILD_HOSTS = { "linux" => ["linux"], "windows" => ["linux"], "macos" => ["macos"] }
+    PLATFORMS = ["linux", "windows", "macos", "ios"]
+    # 各プラットフォームをビルドできるホストの OS（windows は Linux から mingw-w64 でクロスビルドする。
+    # macos は macOS の上だけ。ios は macOS の上で Xcode の clang でクロスビルドする）
+    BUILD_HOSTS = { "linux" => ["linux"], "windows" => ["linux"], "macos" => ["macos"], "ios" => ["macos"] }
 
     # 非 PIC のアーカイブ / オブジェクトのパスを PIC 版に変える（foo.a -> foo_pic.a）
     def self.pic_path(path)
@@ -86,11 +87,20 @@ module Spinbind
                 "  その C のライブラリをホスト（Rust / C#）から直接使ってください")
     end
 
-    def self.platform(name, tc, scratch)
-      return Platform::Linux.new(scratch) if name == "linux"
-      return Platform::Windows.new(tc, scratch) if name == "windows"
-      return Platform::Macos.new(scratch) if name == "macos"
+    # プラットフォームの名前から、ビルドする規則の一覧を作る（ios は実機用とシミュレーター用の 2 つ）。
+    # scratch はプラットフォームごとの作業ディレクトリの親
+    def self.platforms(name, tc, scratch)
+      return [Platform::Linux.new(sub(scratch, name))] if name == "linux"
+      return [Platform::Windows.new(tc, sub(scratch, name))] if name == "windows"
+      return [Platform::Macos.new(sub(scratch, name))] if name == "macos"
+      return [Platform::Ios.new(tc, sub(scratch, "ios"), false), Platform::Ios.new(tc, sub(scratch, "iossimulator"), true)] if name == "ios"
       raise Error, "[spinbind] platforms の未知の値です: #{name}（#{PLATFORMS.join(" / ")}）"
+    end
+
+    def self.sub(parent, name)
+      d = File.join(parent, name)
+      Util.mkdir_p(d)
+      d
     end
 
     # 公開ヘッダを書き、各プラットフォームのライブラリを作る。作ったファイルのパスを返す
@@ -116,10 +126,12 @@ module Spinbind
         $stderr.puts "spinbind: 警告: #{p} 向けのネイティブライブラリは、このホスト（#{host}）ではビルドできないので飛ばします"
       end
       raise Error, "[spinbind] platforms に、このホスト（#{host}）でビルドできるものがありません（#{config.platforms.join(" / ")}）" if buildable.empty?
+      pfs = []
       buildable.each do |name|
-        scratch = File.join(config.build_dir, name)
-        Util.mkdir_p(scratch)
-        pf = platform(name, tc, scratch)
+        platforms(name, tc, config.build_dir).each { |pf| pfs.push(pf) }
+      end
+      pfs.each do |pf|
+        scratch = pf.scratch
         out_dir = File.join(native_dir, pf.rid)
         Util.mkdir_p(out_dir)
         flags = pf.compile_flags(info) + ["-I" + Util.shq(config.build_dir), "-I" + Util.shq(native_dir)]

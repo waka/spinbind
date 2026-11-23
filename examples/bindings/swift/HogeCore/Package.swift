@@ -5,7 +5,8 @@ import Foundation
 
 let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 
-// macOS では、このディレクトリの CHogeCore.xcframework（spinbind が macOS の上で作る）があればそれを使う。
+// macOS と iOS では、このディレクトリの CHogeCore.xcframework（spinbind が macOS の上で作る）があればそれを使う。
+// iOS 向けのビルドでも、このマニフェストは macOS の上で評価されるので、iOS は xcframework が必須（下の rid の静的ライブラリは使えない）。
 // binaryTarget なので unsafeFlags が要らず、git の URL で依存しても、Xcode のプロジェクトからでも使える。
 // 静的ライブラリが必要とするシステムライブラリは、隣の CHogeCore.libs から読む
 #if os(macOS)
@@ -42,6 +43,7 @@ let linker: [LinkerSetting] = useXCFramework
 
 let package = Package(
     name: "HogeCore",
+    platforms: [.iOS("13.0")],
     products: [.library(name: "HogeCore", targets: ["HogeCore"])],
     targets: [
         cTarget,

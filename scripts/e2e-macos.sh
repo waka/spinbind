@@ -6,6 +6,7 @@
 # （終了コードは 1）。生成したライブラリの診断（otool -L、公開シンボル）も出す。
 # コアの生成は並列に、C の後の Rust・Swift・C# も並列に走らせる（出力は段階ごとのログに受けて、終わってから順に表示する）。
 # C# は dotnet があれば、Swift は swift があれば実行する。
+# iOS は、シミュレーター用のライブラリでリンクした C と Swift のアプリを、iOS シミュレーターの上で動かす（実機用はリンクまで）。
 #
 # spinel / spin が PATH に無い場合は SPINEL_PATH で場所を指定する。
 set -u
@@ -208,6 +209,108 @@ fi
 
 }
 
+# iOS: シミュレーター（iossimulator-arm64）用にビルドした C と Swift のアプリを、`xcrun simctl spawn` でシミュレーターの上で動かす。
+# 実機用（ios-arm64）はリンクまで確かめる（CI では動かせない）
+IOS_MIN=13.0
+IOS_SIM_TARGET=arm64-apple-ios$IOS_MIN-simulator
+stage_ios() {
+if ! command -v xcrun > /dev/null 2>&1 || ! xcrun --sdk iphonesimulator --show-sdk-path > /dev/null 2>&1; then
+  echo "e2e: iOS の確認をスキップ（Xcode の iOS シミュレーターの SDK が無い）"
+  return
+fi
+if [ "$(uname -m)" != arm64 ]; then
+  echo "e2e: iOS の確認をスキップ（シミュレーター用のライブラリは Apple Silicon の Mac 向けだけ）"
+  return
+fi
+SIM_SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+
+# 使えるシミュレーターのうち、最初の iPhone を起動する
+xcrun simctl list devices available
+UDID=$(xcrun simctl list devices available | grep -E '^ +iPhone' | head -1 | grep -oE '[0-9A-F]{8}-([0-9A-F]{4}-){3}[0-9A-F]{12}')
+if [ -z "$UDID" ]; then
+  fail "iOS（使える iPhone のシミュレーターが無い）"
+  return
+fi
+echo "e2e: シミュレーター $UDID を起動します"
+xcrun simctl boot "$UDID" 2> /dev/null || true
+if ! timeout 300 xcrun simctl bootstatus "$UDID" > /dev/null; then
+  fail "iOS（シミュレーター $UDID が起動しない）"
+  return
+fi
+
+# 生成したライブラリの診断（CPU とプラットフォーム。LC_BUILD_VERSION の platform は 2 = iOS、7 = iOS シミュレーター）
+for d in "$N" "$ROOT"/test/e2e/*_core/bindings/native; do
+  for r in ios-arm64 iossimulator-arm64; do
+    for a in "$d/$r"/lib*.a; do
+      [ -f "$a" ] || continue
+      echo "---- $a"
+      lipo -info "$a" || true
+      otool -l "$a" | grep -A4 LC_BUILD_VERSION | grep -E 'platform|minos' | sort -u || true
+      echo "静的ライブラリの公開シンボル（spb_ 以外があれば隠し忘れ）:"; nm -gU "$a" | grep -v ' _spb_' | grep -v ':$' | grep -v '^$' | head -20 || true
+    done
+  done
+done
+
+# C: シミュレーター用はリンクして動かし、実機用はリンクだけ
+ios_c() {
+  local name=$1 src=$2 n=$3 lib=$4 expected=$5
+  if xcrun --sdk iphonesimulator clang -target "$IOS_SIM_TARGET" -O1 -Wall -I"$n" "$src" "$n/iossimulator-arm64/lib$lib.a" \
+       $(cat "$n/iossimulator-arm64/$lib.libs") -lpthread -o "$TMP/ios_${name}"; then
+    check "iOS C $name (シミュレーター)" . "$expected" timeout 300 xcrun simctl spawn "$UDID" "$TMP/ios_${name}"
+  else
+    fail "iOS C $name (シミュレーター) のリンク"
+  fi
+  if xcrun --sdk iphoneos clang -target "arm64-apple-ios$IOS_MIN" -O1 -Wall -I"$n" "$src" "$n/ios-arm64/lib$lib.a" \
+       $(cat "$n/ios-arm64/$lib.libs") -lpthread -o "$TMP/iosdev_${name}"; then
+    echo "e2e: iOS C $name (実機用のリンク) ok"
+  else
+    fail "iOS C $name (実機用のリンク)"
+  fi
+}
+generated examples/core && ios_c example examples/app/c/main.c "$N" hoge_core examples/app/c/expected.txt
+for c in kinds objs inh blk blkt cb cbt thr; do
+  generated test/e2e/${c}_core || continue
+  [ -f test/e2e/${c}_c/main.c ] && ios_c "$c" test/e2e/${c}_c/main.c "$ROOT/test/e2e/${c}_core/bindings/native" "$c" test/e2e/${c}_c/expected.txt
+done
+
+# Swift: xcframework（binaryTarget）のシミュレーター用のスライスを使ってビルドし、シミュレーターで動かす
+if command -v swift > /dev/null 2>&1; then
+  for app in $SWIFT_APPS; do
+    sp="$TMP/iosbuild_$(echo "$app" | tr '/' '_')"
+    if (cd "$app" && timeout 900 swift build -q --triple "$IOS_SIM_TARGET" --sdk "$SIM_SDK" --scratch-path "$sp") > "$sp.log" 2>&1; then
+      bin=$(cd "$app" && swift build --show-bin-path --triple "$IOS_SIM_TARGET" --sdk "$SIM_SDK" --scratch-path "$sp" 2> /dev/null)
+      exe=$(find "$bin" -maxdepth 1 -type f -perm -u+x -name '*App' 2> /dev/null | head -1)
+      if [ -n "$exe" ]; then
+        check "iOS Swift $app (シミュレーター)" . "$app/expected.txt" timeout 300 xcrun simctl spawn "$UDID" "$exe"
+      else
+        echo "bin: $bin" >&2; ls "$sp" "$bin" 2>&1 | head -40 >&2
+        fail "iOS Swift $app（実行ファイルが見つからない）"
+      fi
+    else
+      echo "---- iOS Swift $app のビルドのログ" >&2; tail -60 "$sp.log" >&2
+      fail "iOS Swift $app (シミュレーター) のビルド"
+    fi
+  done
+else
+  echo "e2e: iOS の Swift の確認をスキップ（swift が無い）"
+fi
+
+# Xcode のビルドシステムで、iOS（実機・シミュレーター）向けにビルドできること（Xcode のプロジェクトから使うときと同じ経路）
+if command -v xcodebuild > /dev/null 2>&1; then
+  for dest in "generic/platform=iOS Simulator" "generic/platform=iOS"; do
+    if (cd examples/app/swift && xcodebuild build -scheme HogeApp -destination "$dest" -derivedDataPath "$TMP/dd_ios" -quiet \
+          CODE_SIGNING_ALLOWED=NO > "$TMP/xcodebuild_ios.log" 2>&1); then
+      echo "e2e: iOS Swift (xcodebuild, $dest) ok"
+    else
+      echo "---- xcodebuild ($dest) のログ" >&2; tail -60 "$TMP/xcodebuild_ios.log" >&2
+      fail "iOS Swift (xcodebuild, $dest) のビルド"
+    fi
+  done
+fi
+
+xcrun simctl shutdown "$UDID" > /dev/null 2>&1 || true
+}
+
 # C#（dylib を出力ディレクトリにコピーして DllImport で読み込む）
 stage_csharp() {
 if command -v dotnet > /dev/null 2>&1 && dotnet --list-sdks 2>/dev/null | grep -q '^10\.'; then
@@ -220,7 +323,7 @@ fi
 }
 
 pids=""
-for s in rust swift csharp; do
+for s in rust swift csharp ios; do
   (stage_$s) > "$TMP/stage_$s.log" 2>&1 &
   pids="$pids $!:$s"
 done

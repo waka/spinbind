@@ -60,10 +60,11 @@ module Spinbind
         raise Error, "[spinbind] targets の未知の値です: #{t}（rust / csharp / swift）" unless TARGETS.include?(t)
       end
 
-      # ネイティブライブラリを作るプラットフォーム（既定は linux。windows は Linux から mingw-w64 でクロスビルド。macos は macOS の上で）
+      # ネイティブライブラリを作るプラットフォーム（既定は linux。windows は Linux から mingw-w64 でクロスビルド。
+      # macos は macOS の上で。ios は macOS の上で実機用とシミュレーター用をクロスビルド）
       @platforms = toml.has?("spinbind", "platforms") ? toml.get_array("spinbind", "platforms") : ["linux"]
       @platforms.each do |pf|
-        raise Error, "[spinbind] platforms の未知の値です: #{pf}（linux / windows / macos）" unless ["linux", "windows", "macos"].include?(pf)
+        raise Error, "[spinbind] platforms の未知の値です: #{pf}（linux / windows / macos / ios）" unless ["linux", "windows", "macos", "ios"].include?(pf)
       end
 
       @lib_name = str_or(toml.get("spinbind", "lib"), @package)

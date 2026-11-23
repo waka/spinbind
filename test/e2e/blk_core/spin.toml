@@ -10,7 +10,7 @@ entries = ["Blk.each_n", "Blk.map_sum", "Blk.pick", "Blk.render", "Blk.scale", "
 classes = ["Item", "Bag"]
 out = "bindings"
 targets = ["rust", "csharp", "swift"]
-platforms = ["linux", "windows", "macos"]
+platforms = ["linux", "windows", "macos", "ios"]
 
 [spinbind.csharp]
 namespace = "BlkCore"

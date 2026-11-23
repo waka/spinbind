@@ -4,10 +4,10 @@
 
 `spin.toml` に公開したいメソッドを書いて `spin run spinbind` を実行すると、次のものがまとめて生成されます。
 
-- ネイティブライブラリ（Linux: `.so` / `.a`、Windows: `.dll`、macOS: `.dylib` / `.a`）
+- ネイティブライブラリ（Linux: `.so` / `.a`、Windows: `.dll`、macOS: `.dylib` / `.a`、iOS: `.a`）
 - Rust のクレート
 - C# のプロジェクト
-- Swift のパッケージ（SwiftPM。Linux と macOS）
+- Swift のパッケージ（SwiftPM。Linux・macOS・iOS）
 
 CRuby は使いません。spinbind 自身も Spinel でコンパイルされて動きます。
 
@@ -38,6 +38,7 @@ your-project/
 | 必須 | Spinel の PIC 版ランタイム（Spinel のソースで `make runtime-pic`）。Spinel を更新したら `make && make runtime-pic` をやり直してください（ランタイムのヘッダより古い `spinel` やランタイムがあると、spinbind が警告を出します） |
 | Windows 用 DLL | mingw-w64（`sudo apt install --no-install-recommends gcc-mingw-w64-x86-64-posix`）、`make`、`flock`（util-linux）、Spinel のソース（git リポジトリ）。clang と lld（`sudo apt install clang lld`）もあれば、それでビルドします（おすすめ。後述） |
 | macOS 用のライブラリ | macOS と Xcode のコマンドラインツール（`cc`、`ld`、`ar`）。Spinel も macOS の上でビルドしておく |
+| iOS 用のライブラリ | Apple Silicon の Mac と Xcode（iOS と iOS シミュレーターの SDK）、`make`、Spinel のソース（git リポジトリ。iOS 用のランタイムをそこからビルドします） |
 | Rust から使う | Rust（cargo） |
 | C# から使う | .NET 10 SDK |
 | Swift から使う | Swift 5.9 以降（6.4.3 で確認。Linux なら [swiftly](https://www.swift.org/install/linux/) で入れられます） |
@@ -126,7 +127,7 @@ spin run spinbind [-- OPTIONS]
 | `CC` | Linux 向けの C コンパイラ（既定: `cc`）。`make` と同じく、`ccache cc` のように引数を含めて書けます（空白を含むパスは使えません） |
 | `SPINBIND_MINGW_CC` | Windows 向けの C コンパイラ。既定では、`clang` と `ld.lld` があれば clang（`--target=x86_64-w64-mingw32`）、無ければ `x86_64-w64-mingw32-gcc-posix`。`CC` と同じく引数を含めて書けます |
 | `SPINEL_WINDOWS_RUNTIME_DIR` | Windows 用にクロスビルドした Spinel のディレクトリ。未指定なら自動でビルドしてキャッシュする（後述） |
-| `XDG_CACHE_HOME` | キャッシュの場所（既定: `~/.cache`） |
+| `XDG_CACHE_HOME` | キャッシュの場所（既定: `~/.cache`）。クロスビルドした Windows 用・iOS 用の Spinel ランタイムを `spinbind/spinel-windows/`・`spinbind/spinel-ios/` に置く |
 | `SPINBIND_VERBOSE` | 空でなければ、実行する外部コマンドを表示する |
 
 ## `[spinbind]` の設定
@@ -138,7 +139,7 @@ spin run spinbind [-- OPTIONS]
 | `entry` | `"<package name>.rb"` | spinel に渡す入口ファイル。公開するメソッドがすべて `require` で届く必要がある |
 | `out` | `"bindings"` | 出力先ディレクトリ（`spin.toml` からの相対パス） |
 | `targets` | `["rust", "csharp"]` | 生成するバインディング（`"rust"` / `"csharp"` / `"swift"`） |
-| `platforms` | `["linux"]` | ネイティブライブラリを作るプラットフォーム（`"linux"` / `"windows"` / `"macos"`）。`windows` は Linux から mingw-w64 でクロスビルドし、`macos` は macOS の上でビルドする。そのホストでビルドできないものは、警告を出して飛ばす（同じ `spin.toml` を Linux と macOS の両方で使える） |
+| `platforms` | `["linux"]` | ネイティブライブラリを作るプラットフォーム（`"linux"` / `"windows"` / `"macos"` / `"ios"`）。`windows` は Linux から mingw-w64 でクロスビルドし、`macos` は macOS の上でビルドする。`ios` は macOS の上で、実機用とシミュレーター用の静的ライブラリをクロスビルドする。そのホストでビルドできないものは、警告を出して飛ばす（同じ `spin.toml` を Linux と macOS の両方で使える） |
 | `lib` | package name | ネイティブライブラリ名（`lib<lib>.so`、`<lib>.dll`）と、C の関数名の接頭辞（`spb_<lib>_`） |
 
 | キー | 既定値 | 意味 |
@@ -519,6 +520,9 @@ bindings/
       lib<lib>.dylib          共有ライブラリ（install_name は @rpath/lib<lib>.dylib）
       lib<lib>.a              静的ライブラリ（Rust / Swift 用。ランタイム込み）
       <lib>.libs
+    ios-arm64/                iOS の実機用（iossimulator-arm64/ はシミュレーター用）
+      lib<lib>.a              静的ライブラリ（ランタイム込み。xcframework に入る）
+      <lib>.libs
   rust/
     Cargo.toml  build.rs  src/lib.rs
   csharp/
@@ -526,7 +530,7 @@ bindings/
   swift/<module>/
     Package.swift
     Sources/C<module>/        module.modulemap と <lib>.h（C のヘッダを Swift に読み込む。Linux 用）
-    C<module>.xcframework/    macOS 用の静的ライブラリ・ヘッダ・module map（macOS の上で生成したときだけ）
+    C<module>.xcframework/    macOS・iOS・iOS シミュレーター用の静的ライブラリ・ヘッダ・module map（macOS の上で生成したときだけ）
     C<module>.libs            xcframework の静的ライブラリが必要とするシステムライブラリ
     Sources/<module>/         Runtime.swift  <Module>.swift  <Class>.swift  Procs.swift
 ```
@@ -629,10 +633,11 @@ catch let e as SpinelError { print("\(e.className): \(e.message)") }
 - ブロックはエスケープしないクロージャ（`(Int) throws -> Void` など）です。クロージャが投げたエラーは Ruby の例外になり、呼び出しが失敗したときは元のエラーが投げ直されます。保存して後で呼ぶ Proc は `@escaping @Sendable` のクロージャ、Proc を返すメソッドは関数のように呼べる（`callAsFunction`）クラスを返します。
 - オブジェクトと、返した Proc を包むクラスは `Sendable` です（呼び出しはライブラリの中で直列化されます）。
 - ネイティブライブラリは静的リンクします。
-  - macOS: spinbind が macOS の上で `bindings/swift/<module>/C<module>.xcframework`（静的ライブラリ・ヘッダ・module map）を作り、`Package.swift` はそれを `binaryTarget` として使います。`unsafeFlags` を使わないので、git の URL での依存や、Xcode のプロジェクトへの追加（File > Add Package Dependencies）でも使えます。xcframework を作るには Xcode（`xcodebuild`）が必要です。
+  - macOS と iOS: spinbind が macOS の上で `bindings/swift/<module>/C<module>.xcframework`（静的ライブラリ・ヘッダ・module map。`platforms` にあるもののうち macOS・iOS の実機・iOS シミュレーターの分）を作り、`Package.swift` はそれを `binaryTarget` として使います。`unsafeFlags` を使わないので、git の URL での依存や、Xcode のプロジェクトへの追加（File > Add Package Dependencies）でも使えます。xcframework を作るには Xcode（`xcodebuild`）が必要です。
   - Linux（と xcframework の無い macOS）: `Package.swift` が `bindings/native/<rid>/lib<lib>.a` を `unsafeFlags` でリンクします。SwiftPM は `unsafeFlags` を使うパッケージを、パスでの依存（`.package(path:)`）からしか使わせないので、git の URL では依存できません。
 - git の URL で配るときは、`bindings/swift/<module>/`（xcframework を含む）をリポジトリの直下に置いてください（SwiftPM は `Package.swift` がリポジトリの直下にあることを求めます）。xcframework を zip にしてリリースに置く形（`url:` と `checksum:`）は対応予定です。
-- Linux（x64 / arm64）と macOS（arm64 / x64）で使えます。macOS 向けは `platforms` に `"macos"` を足し、macOS の上で生成してください。
+- Linux（x64 / arm64）、macOS（arm64 / x64）、iOS（実機とシミュレーター。arm64）で使えます。macOS 向けは `platforms` に `"macos"`、iOS 向けは `"ios"` を足し、macOS の上で生成してください。
+- iOS は xcframework が必須です（`Package.swift` は iOS 向けのビルドでも macOS の上で評価されるため、`bindings/native` を直接リンクする方式は使えません）。`platforms` に `"ios"` があると、`Package.swift` の最小の iOS の版は 13.0 になります。
 - Swift のモジュール名とモジュール・クラスの名前が同じだと（既定の `Kinds` と `Kinds` モジュールなど）、利用側で `Kinds.Xxx` がモジュールを指せなくなります。spinbind はこの場合に警告を出します。
 
 ### C（ほかの言語から使う場合）
@@ -672,6 +677,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - 引数を破壊的に変更するメソッドは、spinel がコンパイルを拒否します（値はコピーで渡るので、変更しても呼び出し側には届きません）。
 - C を同梱する spin パッケージ（`[package] sources`）に依存するコアは、ビルドできません（パッケージ名とファイル名を出して止まります）。spin はパッケージの C を実行ファイル向けにしかコンパイルしないので、共有ライブラリ用の位置独立コード（`-fPIC`）や Windows 向けのオブジェクトが無いためです。C を同梱しないパッケージに替えるか、その C のライブラリ（SDL など）はホスト（Rust / C#）から直接使ってください。Spinel に同梱のパッケージ（json など）は、Linux 向けなら使えます（`make runtime-pic` が位置独立版を作ります）。
 - macOS 向けのネイティブライブラリは、macOS の上でしかビルドできません（Linux からのクロスビルドはしません）。確認は GitHub Actions の macos-latest（Apple Silicon）だけで行っていて、Intel Mac では確かめていません。
+- iOS 向けは静的ライブラリだけで、対象の言語は Swift と C です（Rust と C# の iOS 向けは生成しません）。シミュレーター用は Apple Silicon の Mac の上のもの（arm64）だけで、Intel Mac の上のシミュレーター（x86_64）は対象外です。確認は GitHub Actions の iOS シミュレーターで行っていて、実機ではリンクまでしか確かめていません。iOS のアプリはサンドボックスの中で動くので、コアの中で別のプロセスを起こすもの（`system`、バッククォート、`fork` など）は失敗します。
 
 ## 開発
 
@@ -696,7 +702,7 @@ scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 
 - **Windows DLL**: mingw-w64 と WSL 相互運用が必要です。
 - **C#**: .NET 10 SDK が必要です。WSL に無ければ、Windows 側の `dotnet.exe` を使います。
-- **macOS**: `scripts/e2e-macos.sh` が同じことを macOS で確かめます（C の静的ライブラリ / dylib / dlopen、Rust、Swift、C#）。CI の `.github/workflows/macos.yml` で実行しています。
+- **macOS**: `scripts/e2e-macos.sh` が同じことを macOS で確かめます（C の静的ライブラリ / dylib / dlopen、Rust、Swift、C#。iOS は C と Swift のアプリを iOS シミュレーターで動かし、実機用はリンクまで）。CI の `.github/workflows/macos.yml` で実行しています。
 - **Swift**: `swift` が PATH にあるか、swiftly で `~/.local/share/swiftly` に入れてあれば、Linux で `swift run` して確かめます。
 
 | ディレクトリ | 内容 |

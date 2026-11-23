@@ -58,6 +58,16 @@ module Spinbind
       s.downcase
     end
 
+    # ロックファイル lock の排他ロックを取ってから cmd を実行するコマンドを作る（同時に走る spinbind どうしで 1 つずつにする）。
+    # macOS には flock コマンドが無いので、perl の flock を使う。perl は子の終了を待つ間ロックを持ち続ける
+    # （exec にしないのは、perl が 3 番以降のファイル記述子を exec で閉じ、ロックが外れるため）
+    def self.locked(lock, cmd)
+      return "flock " + shq(lock) + " " + cmd if which("flock") != ""
+      "perl -MFcntl=:flock -e " +
+        shq('open(my $f, ">>", shift) or die "$!\n"; flock($f, LOCK_EX) or die "$!\n"; system(@ARGV); exit($? == 0 ? 0 : 1)') +
+        " " + shq(lock) + " " + cmd
+    end
+
     # PATH 上の実行ファイルを探す。見つからなければ ""
     def self.which(name)
       ENV["PATH"].to_s.split(":", -1).each do |dir|

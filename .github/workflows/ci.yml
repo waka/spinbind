@@ -66,7 +66,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/spinbind
-          key: spinbind-windows-rt-${{ env.SPINEL_COMMIT }}-${{ hashFiles('spinbind/spinbind/platform/windows.rb') }}
+          key: spinbind-windows-rt-${{ env.SPINEL_COMMIT }}-${{ hashFiles('spinbind/spinbind/platform/windows.rb', 'spinbind/spinbind/platform/cross_runtime.rb') }}
 
       - name: Add Spinel to PATH
         run: echo "$GITHUB_WORKSPACE/spinel/bin" >> "$GITHUB_PATH"

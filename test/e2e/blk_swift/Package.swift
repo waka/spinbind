@@ -3,6 +3,8 @@ import PackageDescription
 
 let package = Package(
     name: "BlkApp",
+    // iOS 向けのバインディングは iOS 13.0 以上（spinbind の Platform::Ios::MIN_VERSION）
+    platforms: [.iOS("13.0")],
     dependencies: [.package(path: "../blk_core/bindings/swift/BlkCore")],
     targets: [.executableTarget(name: "BlkApp", dependencies: [.product(name: "BlkCore", package: "BlkCore")])]
 )

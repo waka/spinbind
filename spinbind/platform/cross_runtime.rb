@@ -36,7 +36,10 @@ module Spinbind
         # 失敗したら HEAD で代わりにしない（未コミットの変更を含まないランタイムになってしまう）
         Util.mkdir_p(File.join(cache, "spinbind"))
         lock = File.join(cache, "spinbind", "spinel-stash.lock")
-        commit = Util.capture(Util.locked(lock, "git -C " + Util.shq(src) + " stash create"), @scratch)
+        # 先に index のファイルの情報を更新する。CI のキャッシュから戻したリポジトリのように、ファイルの時刻が index と食い違っていると、
+        # 最初の git stash create が何も出さずに失敗する（終了コード 1）。更新は、変更のあるファイルがあると 1 を返すので結果は見ない
+        git = "git -C " + Util.shq(src)
+        commit = Util.capture(Util.locked(lock, "sh -c " + Util.shq(git + " update-index -q --refresh > /dev/null 2>&1; " + git + " stash create")), @scratch)
         raise Error, "Spinel のソースのスナップショットを作れませんでした（git -C #{src} stash create）" if commit.nil?
         commit = "HEAD" if commit == ""
         tree = Util.capture("git -C " + Util.shq(src) + " rev-parse " + Util.shq(commit + "^{tree}"), @scratch)
@@ -58,12 +61,15 @@ module Spinbind
           "git -C " + Util.shq(src) + " archive " + Util.shq(commit) + " > " + Util.shq(tmp + ".tar"),
           "tar -x -C " + Util.shq(tmp) + " -f " + Util.shq(tmp + ".tar") + " && rm -f " + Util.shq(tmp + ".tar"),
         ]
+        # name はサブディレクトリを含んでよい（netinet/tcp_fsm.h など）
         files.each do |name, body|
-          f = File.join(@scratch, name)
+          f = File.join(@scratch, name.gsub("/", "__"))
           File.write(f, body)
-          lines.push("cp " + Util.shq(f) + " " + Util.shq(File.join(tmp_lib, name)))
+          dest = File.join(tmp_lib, name)
+          lines.push("mkdir -p " + Util.shq(File.dirname(dest)) + " && cp " + Util.shq(f) + " " + Util.shq(dest))
         end
-        lines.push("make -C " + Util.shq(tmp) + " -j4 NO_CCACHE=1 CC=" + Util.shq(cc.gsub("@LIB@", Util.shq(tmp_lib))) +
+        # -k: 失敗しても続けて、コンパイルできないファイルをまとめてログに出す（CI の 1 回の実行でなるべく多く分かるように）
+        lines.push("make -C " + Util.shq(tmp) + " -k -j4 NO_CCACHE=1 CC=" + Util.shq(cc.gsub("@LIB@", Util.shq(tmp_lib))) +
                    " " + runtimes.map { |r| "lib/" + r }.join(" ") + " > " + Util.shq(log) + " 2>&1")
         # 使うのはランタイムのアーカイブとヘッダ（lib/）だけなので、それ以外は消して容量を抑える
         lines.push("find " + Util.shq(tmp) + " -mindepth 1 -maxdepth 1 ! -name lib -exec rm -rf {} +")
@@ -73,8 +79,11 @@ module Spinbind
         File.write(script, lines.join("\n") + "\n")
         unless Util.run(Util.locked(File.join(File.dirname(dir), ".lock"), "sh " + Util.shq(script)), true)
           Util.run("rm -rf " + Util.shq(tmp) + " " + Util.shq(tmp + ".tar"), true)
-          # CI のログだけで原因が分かるよう、ビルドのログの末尾を出す
-          Util.run("tail -40 " + Util.shq(log) + " >&2", false) if File.exist?(log)
+          # CI のログだけで原因が分かるよう、ビルドのログのエラーの行と末尾を出す
+          if File.exist?(log)
+            Util.run("grep -E 'error:' " + Util.shq(log) + " | sort -u | head -60 >&2", false)
+            Util.run("tail -20 " + Util.shq(log) + " >&2", false)
+          end
           raise Error, "#{@label}用ランタイムのビルドに失敗しました（ログ: #{log}）"
         end
         prune(dir, legacy)

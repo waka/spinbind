@@ -637,7 +637,7 @@ catch let e as SpinelError { print("\(e.className): \(e.message)") }
   - Linux（と xcframework の無い macOS）: `Package.swift` が `bindings/native/<rid>/lib<lib>.a` を `unsafeFlags` でリンクします。SwiftPM は `unsafeFlags` を使うパッケージを、パスでの依存（`.package(path:)`）からしか使わせないので、git の URL では依存できません。
 - git の URL で配るときは、`bindings/swift/<module>/`（xcframework を含む）をリポジトリの直下に置いてください（SwiftPM は `Package.swift` がリポジトリの直下にあることを求めます）。xcframework を zip にしてリリースに置く形（`url:` と `checksum:`）は対応予定です。
 - Linux（x64 / arm64）、macOS（arm64 / x64）、iOS（実機とシミュレーター。arm64）で使えます。macOS 向けは `platforms` に `"macos"`、iOS 向けは `"ios"` を足し、macOS の上で生成してください。
-- iOS は xcframework が必須です（`Package.swift` は iOS 向けのビルドでも macOS の上で評価されるため、`bindings/native` を直接リンクする方式は使えません）。`platforms` に `"ios"` があると、`Package.swift` の最小の iOS の版は 13.0 になります。
+- iOS は xcframework が必須です（`Package.swift` は iOS 向けのビルドでも macOS の上で評価されるため、`bindings/native` を直接リンクする方式は使えません）。`platforms` に `"ios"` があると、`Package.swift` の最小の iOS の版は 13.0 になります。使う側のアプリ（や Package.swift の `platforms`）も iOS 13.0 以上にしてください。
 - Swift のモジュール名とモジュール・クラスの名前が同じだと（既定の `Kinds` と `Kinds` モジュールなど）、利用側で `Kinds.Xxx` がモジュールを指せなくなります。spinbind はこの場合に警告を出します。
 
 ### C（ほかの言語から使う場合）

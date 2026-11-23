@@ -3,6 +3,8 @@ import PackageDescription
 
 let package = Package(
     name: "ObjsApp",
+    // iOS 向けのバインディングは iOS 13.0 以上（spinbind の Platform::Ios::MIN_VERSION）
+    platforms: [.iOS("13.0")],
     dependencies: [.package(path: "../objs_core/bindings/swift/ObjsCore")],
     targets: [.executableTarget(name: "ObjsApp", dependencies: [.product(name: "ObjsCore", package: "ObjsCore")])]
 )

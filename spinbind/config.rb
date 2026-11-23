@@ -24,8 +24,11 @@ module Spinbind
       @root = root
       @package = toml.get("package", "name")
       raise Error, "spin.toml に [package] name がありません" if @package == ""
+      # 生成するコード（gemspec の文字列リテラル、Rust のドキュメントなど）に入るので、書式を確かめる
+      check_chars(@package, "[package] name", "_-")
       # 生成する gem の版（Ruby）。無ければ 0.0.0
       @version = str_or(toml.get("package", "version"), "0.0.0")
+      check_chars(@version, "[package] version", ".+-")
       unless toml.table?("spinbind")
         raise Error, "spin.toml に [spinbind] セクションがありません（entries = [\"Mod.method\"] を書いてください）"
       end
@@ -142,6 +145,15 @@ module Spinbind
       if e.include?("::")
         raise Error, "[spinbind] entries の `#{e}`: ネストしたモジュールは spinel --ext-entry が未対応です。トップレベルのモジュールに置いてください"
       end
+    end
+
+    # 英数字と extra の文字だけでできているか
+    def check_chars(s, what, extra)
+      ok = s.length > 0
+      s.each_char do |c|
+        ok = false unless (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || extra.include?(c)
+      end
+      raise Error, "#{what} `#{s}` には英数字と次の記号だけが使えます: #{extra}" unless ok
     end
 
     def check_ident(name, what)

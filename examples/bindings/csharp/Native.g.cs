@@ -6,6 +6,12 @@ using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
+// ネイティブライブラリは、このアセンブリと同じディレクトリ（csproj が出力ディレクトリにコピーする）からだけ読む。
+// Windows の既定の探索順（PATH やカレントディレクトリ）に置かれた同じ名前の DLL を読み込まないため（DLL の乗っ取りを防ぐ）。
+// System32 はその先の探索を Windows のシステムのディレクトリだけにするための指定（Linux / macOS では無視される）。
+// この属性はクラスには付けられないので、アセンブリに付ける（このアセンブリの DllImport すべてに効く）
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
+
 namespace HogeCore
 {
     /// <summary>Ruby 側で raise された例外</summary>

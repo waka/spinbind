@@ -168,16 +168,30 @@ let rid = "osx-x64"
 let rid = "unsupported"
 #endif
 
-func readLibs(_ path: String) -> [String] {
-    ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").split(whereSeparator: { $0.isWhitespace }).map(String.init)
+// <lib>.libs（静的ライブラリが必要とするシステムライブラリ）から、ライブラリ（-l<名前>）とフレームワーク（-framework <名前>）だけを取り出す。
+// それ以外の語はリンカに渡さない（依存パッケージの ffi_lib から来る値なので、任意のリンカの指定を混ぜさせない）
+func readLibs(_ path: String) -> (libs: [String], frameworks: [String]) {
+    let ws = ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").split(whereSeparator: { $0.isWhitespace }).map(String.init)
+    var libs: [String] = [], frameworks: [String] = []
+    var i = 0
+    while i < ws.count {
+        if ws[i].hasPrefix("-l") && ws[i].count > 2 {
+            libs.append(String(ws[i].dropFirst(2)))
+        } else if ws[i] == "-framework" && i + 1 < ws.count {
+            frameworks.append(ws[i + 1])
+            i += 1
+        }
+        i += 1
+    }
+    return (libs, frameworks)
 }
 
 let cTarget: Target = useXCFramework
     ? .binaryTarget(name: "C#{mod}", path: "C#{mod}.xcframework")
     : .systemLibrary(name: "C#{mod}", path: "Sources/C#{mod}")
-let linker: [LinkerSetting] = useXCFramework
-    ? readLibs(here.appendingPathComponent("C#{mod}.libs").path).filter { $0.hasPrefix("-l") }.map { .linkedLibrary(String($0.dropFirst(2))) }
-    : [.unsafeFlags([native + "/" + rid + "/lib#{lib}.a"] + readLibs(native + "/" + rid + "/#{lib}.libs"))]
+let sys = readLibs(useXCFramework ? here.appendingPathComponent("C#{mod}.libs").path : native + "/" + rid + "/#{lib}.libs")
+let linker: [LinkerSetting] = sys.libs.map { .linkedLibrary($0) } + sys.frameworks.map { .linkedFramework($0) } +
+    (useXCFramework ? [] : [.unsafeFlags([native + "/" + rid + "/lib#{lib}.a"])])
 
 let package = Package(
     name: "#{mod}",#{platforms}

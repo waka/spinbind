@@ -192,6 +192,7 @@ C
 #include <pthread.h>
 #include <time.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -395,8 +396,9 @@ static const char *spb__intern(const char *s) {
 #endif
 static SPB__TLS char spb__hostcls[128];
 static void spb__raise_host(spb_error *e) {
-  snprintf(spb__hostcls, sizeof spb__hostcls, "%.*s", e->cls.ptr ? (int)e->cls.len : 0, e->cls.ptr ? (const char *)e->cls.ptr : "");
-  snprintf(spb__msgbuf, sizeof spb__msgbuf, "%.*s", e->msg.ptr ? (int)e->msg.len : 0, e->msg.ptr ? (const char *)e->msg.ptr : "");
+  /* 長さは領域の大きさで切り詰めてから int にする（巨大な長さが負の値になると、%.*s が終端の無い領域を読み進める） */
+  snprintf(spb__hostcls, sizeof spb__hostcls, "%.*s", e->cls.ptr ? (int)(e->cls.len < sizeof spb__hostcls ? e->cls.len : sizeof spb__hostcls) : 0, e->cls.ptr ? (const char *)e->cls.ptr : "");
+  snprintf(spb__msgbuf, sizeof spb__msgbuf, "%.*s", e->msg.ptr ? (int)(e->msg.len < sizeof spb__msgbuf ? e->msg.len : sizeof spb__msgbuf) : 0, e->msg.ptr ? (const char *)e->msg.ptr : "");
   free(e->cls.ptr);
   free(e->msg.ptr);
 #ifdef SPB_CONCURRENT
@@ -412,6 +414,8 @@ static SPB__TLS char *spb__strbuf;
 static SPB__TLS size_t spb__strcap;
 static const char *spb__host_str(spb_bytes *o) {
   size_t n = o->len;
+  /* Spinel に渡す長さは int。それを超える長さは、切り詰めて負の値にせず例外にする */
+  if (n > (size_t)INT_MAX - 1) { free(o->ptr); sp_raise_cls("ArgumentError", "spinbind: string returned from the host is too long"); }
   if (n + 1 > spb__strcap) {
     char *p = (char *)realloc(spb__strbuf, n + 1);
     if (!p) { free(o->ptr); sp_raise_cls("NoMemoryError", "spinbind: failed to allocate memory"); }
@@ -1086,8 +1090,9 @@ static void *spb__alloc(size_t n) {
 
 /* ---- ホストの値 → Spinel の値 ---- */
 
+/* ポインタが NULL なら空文字列（長さは見ない。C から NULL と正の長さを渡されても、空文字列の外を読まない） */
 static sp_String *spb__mk_str(const uint8_t *p, size_t len) {
-  return sp_String_new_len(p ? (const char *)p : "", (int64_t)len);
+  return p ? sp_String_new_len((const char *)p, (int64_t)len) : sp_String_new_len("", 0);
 }
 
 /* ---- Spinel の値 → ホストの値（コピー） ---- */

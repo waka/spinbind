@@ -39,7 +39,7 @@ module Spinbind
       # -ftls-model=initial-exec は Linux と同じ理由で外す（dlopen されるライブラリには使えない）。-fno-common は冒頭のコメント
       def compile_flags(info)
         cflags = info.cflags.reject { |f| f.start_with?("-ftls-model=") }
-        ["-O2", "-fPIC", "-fvisibility=hidden", "-fno-common"] + cflags + info.defines +
+        ["-O2", "-fPIC", "-fvisibility=hidden", "-fno-common"] + Util.shq_all(cflags + info.defines) +
           info.includes.map { |i| "-I" + Util.shq(i) }
       end
 
@@ -78,7 +78,7 @@ module Spinbind
         # 共有ライブラリ。未解決シンボルはリンク時に検出する（macOS の ld の既定で、-undefined error）
         shared = File.join(out_dir, "lib" + lib + ".dylib")
         cmd = cc + " -dynamiclib -o " + Util.shq(shared) + " " + objs.map { |o| Util.shq(o) }.join(" ") + " " +
-              info.libs.join(" ") + " -install_name @rpath/lib" + lib + ".dylib" +
+              Util.shq_all(info.libs).join(" ") + " -install_name @rpath/lib" + lib + ".dylib" +
               " -Wl,-exported_symbols_list," + Util.shq(syms)
         raise Error, "共有ライブラリのリンクに失敗しました" unless Util.run(cmd, true)
 

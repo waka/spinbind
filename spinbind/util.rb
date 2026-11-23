@@ -10,6 +10,11 @@ module Spinbind
       "'" + s.gsub("'", "'\\\\''") + "'"
     end
 
+    # 配列の要素を 1 つずつシェルの引数として引用する（Spinel や spin の出力など、外から来る語をコマンドに入れるとき）
+    def self.shq_all(list)
+      list.map { |x| shq(x) }
+    end
+
     # コマンドを実行し、成功したかを返す。quiet なら標準出力を捨てる（標準エラーは残す）
     def self.run(cmd, quiet)
       $stderr.puts "+ " + cmd if ENV["SPINBIND_VERBOSE"].to_s != ""

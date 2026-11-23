@@ -35,14 +35,16 @@ module Spinbind
       @runtime_dir = find_runtime_dir
     end
 
-    # プロジェクトの依存関係から決まる spinel のフラグ（-I など）を `spin flags` で得る
+    # プロジェクトの依存関係から決まる spinel のフラグ（-I など）を `spin flags` で得る。
+    # spin は空白で区切った語の並びで出力する（Makefile の $(shell spin flags) と同じく、空白を含むパスには対応しない）。
+    # 依存パッケージから来る値なので、語ごとに引用してからコマンドに入れる（シェルの記号を解釈させない）
     def spin_flags(root, scratch)
       tmp = File.join(scratch, "spin_flags.txt")
       cmd = "cd " + Util.shq(root) + " && " + Util.shq(@spin) + " flags > " + Util.shq(tmp)
       raise Error, "`spin flags` に失敗しました（spin.toml の依存関係を確認してください）" unless Util.run(cmd, false)
       out = File.read(tmp).strip
       File.delete(tmp)
-      out
+      Util.shq_all(out.split(" ").reject { |w| w == "" }).join(" ")
     end
 
     # Spinel を更新した後に再ビルドを忘れていないか。ランタイムのヘッダ（spinel_rt.h）より古い

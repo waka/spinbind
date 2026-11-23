@@ -103,7 +103,7 @@ A
         # clang は Spinel のランタイムのヘッダに多くの警告（コメント中の /* など）を出す。spinbind では
         # 直せないものなので出さない（GCC は既定の警告が少なく、これまでも出ていない）
         cflags = cflags + ["-w"] if @clang
-        ["-O2", "-include", Util.shq(File.join(lib, SETJMP_HEADER))] + cflags + info.defines + DEFINES +
+        ["-O2", "-include", Util.shq(File.join(lib, SETJMP_HEADER))] + Util.shq_all(cflags + info.defines) + DEFINES +
           ["-I" + Util.shq(File.join(lib, "win32")), "-I" + Util.shq(lib), "-I" + Util.shq(File.join(lib, "regexp"))]
       end
 
@@ -147,7 +147,7 @@ A
         libs = info.libs.reject { |l| DROP_LIBS.include?(l) }
         cmd = @cc + crt + " -shared -o " + Util.shq(dll) + " " +
               (objs + [compat_o, def_file]).map { |o| Util.shq(o) }.join(" ") + " " +
-              (libs + LIBS).join(" ") + (@clang ? " -lucrt" : "") + " -Wl,--out-implib," + Util.shq(implib)
+              (Util.shq_all(libs) + LIBS).join(" ") + (@clang ? " -lucrt" : "") + " -Wl,--out-implib," + Util.shq(implib)
         raise Error, "DLL のリンクに失敗しました" unless Util.run(cmd, true)
         [dll, implib]
       end

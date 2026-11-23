@@ -54,7 +54,7 @@ module Spinbind
       def compile_flags(info)
         lib = File.join(@spinel_dir, "lib")
         cflags = info.cflags.reject { |f| f.start_with?("-ftls-model=") }
-        ["-O2", "-fPIC", "-fvisibility=hidden", "-fno-common", "-w"] + cflags + info.defines +
+        ["-O2", "-fPIC", "-fvisibility=hidden", "-fno-common", "-w"] + Util.shq_all(cflags + info.defines) +
           ["-I" + Util.shq(lib), "-I" + Util.shq(File.join(lib, "regexp")), "-I" + Util.shq(File.join(lib, COMPAT_DIR))]
       end
 

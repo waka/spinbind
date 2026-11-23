@@ -157,6 +157,8 @@ spin run spinbind [-- OPTIONS]
 
 spin 自体は `[spinbind]` セクションを読まずに無視するので、`spin build` や `spin test` には影響しません。
 
+`[package]` の `name` には英数字と `_` `-`、`version` には英数字と `.` `+` `-` だけが使えます（生成するコードに埋め込むため）。
+
 ## 型の対応
 
 公開するメソッドには inline RBS（`#: (引数の型) -> 戻り値の型`）が必須です。注釈は `def` の直前のコメント行に書いてください。
@@ -659,7 +661,7 @@ catch (SpinelException e) { Console.WriteLine($"{e.ClassName}: {e.RubyMessage}")
 - Ruby のモジュールごとに `public static class` ができ、メソッド名は PascalCase になります（`find_index` は `FindIndex`、`positive?` は `IsPositive`）。
 - `raise` は `SpinelException`（`ClassName`、`RubyMessage`）として投げられます。
 - null 非許容の引数に null を渡すと、`ArgumentNullException` になります。
-- ネイティブライブラリ（`<lib>.dll` / `lib<lib>.so` / `lib<lib>.dylib`）は、実行する OS と CPU のものが、参照しているアプリの出力ディレクトリへ自動でコピーされます。
+- ネイティブライブラリ（`<lib>.dll` / `lib<lib>.so` / `lib<lib>.dylib`）は、実行する OS と CPU のものが、参照しているアプリの出力ディレクトリへ自動でコピーされます。読み込むのは、バインディングのアセンブリと同じディレクトリからだけです（Windows で、`PATH` やカレントディレクトリに置かれた同じ名前の別の DLL を読み込まないため）。
 - 名前空間にモジュール名と同じ部分があると（`Hoge.Core` と `Hoge` など）、利用側で `Hoge.Add` が名前空間として解釈されてしまいます。spinbind はこの場合に警告を出します。
 
 ### Swift

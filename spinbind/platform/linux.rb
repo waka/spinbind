@@ -31,7 +31,7 @@ module Spinbind
       # libspinel_rt_mt_pic.a も同じ理由でこの指定なしでビルドされている（Spinel の docs/spin.md）
       def compile_flags(info)
         cflags = info.cflags.reject { |f| f.start_with?("-ftls-model=") }
-        ["-O2", "-fPIC", "-fvisibility=hidden"] + cflags + info.defines +
+        ["-O2", "-fPIC", "-fvisibility=hidden"] + Util.shq_all(cflags + info.defines) +
           info.includes.map { |i| "-I" + Util.shq(i) }
       end
 
@@ -65,7 +65,7 @@ module Spinbind
         vs = File.join(scratch, "exports.map")
         File.write(vs, "{\n  global:\n" + exports.map { |e| "    #{e};\n" }.join + "  local: *;\n};\n")
         cmd = cc + " -shared -o " + Util.shq(shared) + " " + objs.map { |o| Util.shq(o) }.join(" ") + " " +
-              info.libs.join(" ") + " -Wl,--version-script=" + Util.shq(vs) + " -Wl,--exclude-libs,ALL -Wl,-z,defs" + nodelete
+              Util.shq_all(info.libs).join(" ") + " -Wl,--version-script=" + Util.shq(vs) + " -Wl,--exclude-libs,ALL -Wl,-z,defs" + nodelete
         raise Error, "共有ライブラリのリンクに失敗しました" unless Util.run(cmd, true)
 
         # 静的ライブラリ: ランタイムごと 1 つの再配置可能オブジェクトにまとめ、

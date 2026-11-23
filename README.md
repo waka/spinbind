@@ -677,7 +677,7 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - 引数を破壊的に変更するメソッドは、spinel がコンパイルを拒否します（値はコピーで渡るので、変更しても呼び出し側には届きません）。
 - C を同梱する spin パッケージ（`[package] sources`）に依存するコアは、ビルドできません（パッケージ名とファイル名を出して止まります）。spin はパッケージの C を実行ファイル向けにしかコンパイルしないので、共有ライブラリ用の位置独立コード（`-fPIC`）や Windows 向けのオブジェクトが無いためです。C を同梱しないパッケージに替えるか、その C のライブラリ（SDL など）はホスト（Rust / C#）から直接使ってください。Spinel に同梱のパッケージ（json など）は、Linux 向けなら使えます（`make runtime-pic` が位置独立版を作ります）。
 - macOS 向けのネイティブライブラリは、macOS の上でしかビルドできません（Linux からのクロスビルドはしません）。確認は GitHub Actions の macos-latest（Apple Silicon）だけで行っていて、Intel Mac では確かめていません。
-- iOS 向けは静的ライブラリだけで、対象の言語は Swift と C です（Rust と C# の iOS 向けは生成しません）。シミュレーター用は Apple Silicon の Mac の上のもの（arm64）だけで、Intel Mac の上のシミュレーター（x86_64）は対象外です。確認は GitHub Actions の iOS シミュレーターで行っていて、実機ではリンクまでしか確かめていません。iOS のアプリはサンドボックスの中で動くので、コアの中で別のプロセスを起こすもの（`system`、バッククォート、`fork` など）は失敗します。
+- iOS 向けは静的ライブラリだけで、対象の言語は Swift と C です（Rust と C# の iOS 向けは生成しません）。シミュレーター用は Apple Silicon の Mac の上のもの（arm64）だけで、Intel Mac の上のシミュレーター（x86_64）は対象外です。Xcode でシミュレーターを選んで実行する（Debug）ぶんには問題ありませんが、x86_64 も含めてビルドする指定（`xcodebuild -destination 'generic/platform=iOS Simulator'` や、シミュレーター向けの Release のビルド）ではリンクに失敗します。その場合はアプリのビルド設定で `EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64` にしてください。確認は GitHub Actions の iOS シミュレーターで行っていて、実機ではリンクまでしか確かめていません。iOS のアプリはサンドボックスの中で動くので、コアの中で別のプロセスを起こすもの（`system`、バッククォート、`fork` など）は失敗します。
 
 ## 開発
 

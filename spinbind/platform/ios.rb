@@ -74,10 +74,11 @@ module Spinbind
         File.write(syms, exports.map { |e| "_" + e }.join("\n") + "\n")
         static = File.join(out_dir, "lib" + lib + ".a")
         combined = File.join(scratch, "combined.o")
-        # clang 経由で ld -r を呼ぶ（-target から CPU とプラットフォームが決まる）。-r ではシステムライブラリはつながない
+        # clang 経由で ld -r を呼ぶ（-target から CPU とプラットフォームが決まる）。-r ではシステムライブラリはつながない。
+        # -d は macOS と同じく、C の仮定義（common シンボル）を実体にして、公開シンボルの指定で隠れるようにする
         [
           @cc + " -r -nostdlib -o " + Util.shq(combined) + " " + objs.map { |o| Util.shq(o) }.join(" ") +
-            " -Wl,-exported_symbols_list," + Util.shq(syms),
+            " -Wl,-d -Wl,-exported_symbols_list," + Util.shq(syms),
           "rm -f " + Util.shq(static) + " && xcrun ar rcs " + Util.shq(static) + " " + Util.shq(combined)
         ].each do |c|
           raise Error, "#{@label} 向けの静的ライブラリの作成に失敗しました" unless Util.run(c, true)

@@ -72,7 +72,9 @@ module Spinbind
         static = File.join(out_dir, "lib" + lib + ".a")
         combined = File.join(scratch, "combined.o")
         [
-          "ld -r -o " + Util.shq(combined) + " " + objs.map { |o| Util.shq(o) }.join(" ") +
+          # -d: C の仮定義（common シンボル。Spinel のランタイムの _sp_proc_blk など）を実体の定義にする。
+          # common のままだと -exported_symbols_list で隠れずに公開され、2 つの Spinel 製ライブラリを静的リンクしたとき黙って共有されてしまう
+          "ld -r -d -o " + Util.shq(combined) + " " + objs.map { |o| Util.shq(o) }.join(" ") +
             " -exported_symbols_list " + Util.shq(syms),
           "rm -f " + Util.shq(static) + " && ar rcs " + Util.shq(static) + " " + Util.shq(combined)
         ].each do |c|

@@ -33,6 +33,19 @@ case "$(uname -m)" in
   *) echo "e2e: 未対応の CPU: $(uname -m)" >&2; exit 1 ;;
 esac
 
+# 静的ライブラリが spb_ 以外のシンボルを公開していたら失敗にする（C の仮定義（common シンボル）も含めて。
+# 公開されたままだと、2 つの Spinel 製ライブラリを静的リンクしたときに衝突したり、黙って共有されたりする）
+leak_check() {
+  local a=$1 leaked
+  leaked=$(nm -gU "$a" | grep -E '^[0-9a-f]+ [A-Z] ' | grep -v ' _spb_')
+  if [ -n "$leaked" ]; then
+    echo "$leaked" | head -20
+    fail "$a が spb_ 以外のシンボルを公開している"
+  else
+    echo "e2e: $(basename "$(dirname "$a")")/$(basename "$a") の公開シンボルは spb_ だけ ok"
+  fi
+}
+
 # 生成したネイティブライブラリの診断
 diag() {
   local n=$1 lib=$2
@@ -40,7 +53,7 @@ diag() {
   ls -l "$n/$RID" || true
   otool -L "$n/$RID/lib$lib.dylib" || true
   echo "dylib の公開シンボル:"; nm -gU "$n/$RID/lib$lib.dylib" | head -40 || true
-  echo "静的ライブラリの公開シンボル（spb_ 以外があれば隠し忘れ）:"; nm -gU "$n/$RID/lib$lib.a" | grep -v ' _spb_' | head -20 || true
+  leak_check "$n/$RID/lib$lib.a"
   echo "$lib.libs: $(cat "$n/$RID/$lib.libs" 2>/dev/null | tr '\n' ' ')"
 }
 
@@ -246,7 +259,7 @@ for d in "$N" "$ROOT"/test/e2e/*_core/bindings/native; do
       echo "---- $a"
       lipo -info "$a" || true
       otool -l "$a" | grep -A4 LC_BUILD_VERSION | grep -E 'platform|minos' | sort -u || true
-      echo "静的ライブラリの公開シンボル（spb_ 以外があれば隠し忘れ）:"; nm -gU "$a" | grep -v ' _spb_' | grep -v ':$' | grep -v '^$' | head -20 || true
+      leak_check "$a"
     done
   done
 done
@@ -295,9 +308,11 @@ else
   echo "e2e: iOS の Swift の確認をスキップ（swift が無い）"
 fi
 
-# Xcode のビルドシステムで、iOS（実機・シミュレーター）向けにビルドできること（Xcode のプロジェクトから使うときと同じ経路）
+# Xcode のビルドシステムで、iOS（実機・シミュレーター）向けにビルドできること（Xcode のプロジェクトから使うときと同じ経路）。
+# シミュレーターは起動したものを指定する（Xcode でシミュレーターを選んで実行するときと同じく、この Mac の CPU（arm64）向けだけをビルドする）。
+# generic/platform=iOS Simulator は x86_64 も作ろうとするが、シミュレーター用のライブラリは arm64 だけなのでリンクできない（README の制限事項）
 if command -v xcodebuild > /dev/null 2>&1; then
-  for dest in "generic/platform=iOS Simulator" "generic/platform=iOS"; do
+  for dest in "platform=iOS Simulator,id=$UDID" "generic/platform=iOS"; do
     if (cd examples/app/swift && xcodebuild build -scheme HogeApp -destination "$dest" -derivedDataPath "$TMP/dd_ios" -quiet \
           CODE_SIGNING_ALLOWED=NO > "$TMP/xcodebuild_ios.log" 2>&1); then
       echo "e2e: iOS Swift (xcodebuild, $dest) ok"

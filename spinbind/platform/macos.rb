@@ -30,10 +30,13 @@ module Spinbind
       end
 
       # spinel --print-build の材料から、コンパイルフラグを作る。公開シンボル以外は隠す。
-      # -ftls-model=initial-exec は Linux と同じ理由で外す（dlopen されるライブラリには使えない）
+      # -ftls-model=initial-exec は Linux と同じ理由で外す（dlopen されるライブラリには使えない）。
+      # -fno-common: C の仮定義（spinel_rt.h が生成 C に置く _sp_proc_blk など）を common シンボルにしない。common のままだと
+      # ld -r の -exported_symbols_list で隠れずに公開され、2 つの Spinel 製ライブラリを静的リンクしたとき黙って共有されてしまう
+      # （Apple の新しいリンカには、common を実体にする ld -r -d が無い）
       def compile_flags(info)
         cflags = info.cflags.reject { |f| f.start_with?("-ftls-model=") }
-        ["-O2", "-fPIC", "-fvisibility=hidden"] + cflags + info.defines +
+        ["-O2", "-fPIC", "-fvisibility=hidden", "-fno-common"] + cflags + info.defines +
           info.includes.map { |i| "-I" + Util.shq(i) }
       end
 
@@ -72,9 +75,7 @@ module Spinbind
         static = File.join(out_dir, "lib" + lib + ".a")
         combined = File.join(scratch, "combined.o")
         [
-          # -d: C の仮定義（common シンボル。Spinel のランタイムの _sp_proc_blk など）を実体の定義にする。
-          # common のままだと -exported_symbols_list で隠れずに公開され、2 つの Spinel 製ライブラリを静的リンクしたとき黙って共有されてしまう
-          "ld -r -d -o " + Util.shq(combined) + " " + objs.map { |o| Util.shq(o) }.join(" ") +
+          "ld -r -o " + Util.shq(combined) + " " + objs.map { |o| Util.shq(o) }.join(" ") +
             " -exported_symbols_list " + Util.shq(syms),
           "rm -f " + Util.shq(static) + " && ar rcs " + Util.shq(static) + " " + Util.shq(combined)
         ].each do |c|

@@ -29,9 +29,10 @@ module Spinbind
           raise Error, "#{@label} 向けのビルドには Xcode（#{sdk} の SDK）が必要です（xcrun --sdk #{sdk} --show-sdk-path が失敗しました）"
         end
         @cc = "xcrun --sdk " + sdk + " clang -target arm64-apple-ios" + MIN_VERSION + (simulator ? "-simulator" : "")
-        # key の末尾の c1 は代わりのヘッダの版（COMPAT_FILES を変えたら上げる）
-        cr = CrossRuntime.new(tc, scratch, "ios", @label + " ", @rid + "-" + MIN_VERSION + "-c1")
-        @spinel_dir = cr.build(@cc + " -I@LIB@/" + COMPAT_DIR, COMPAT_FILES, RUNTIMES, "")
+        # ランタイムも -fno-common でビルドする（compile_flags と同じ理由。sp_cold.c の sp_sig_async_ok など）。
+        # key の末尾の c2 はビルド方法の版（代わりのヘッダや指定を変えたら上げる）
+        cr = CrossRuntime.new(tc, scratch, "ios", @label + " ", @rid + "-" + MIN_VERSION + "-c2")
+        @spinel_dir = cr.build(@cc + " -fno-common -I@LIB@/" + COMPAT_DIR, COMPAT_FILES, RUNTIMES, "")
       end
 
       # 出力先ディレクトリ名（.NET の RID と同じ表記）
@@ -53,7 +54,7 @@ module Spinbind
       def compile_flags(info)
         lib = File.join(@spinel_dir, "lib")
         cflags = info.cflags.reject { |f| f.start_with?("-ftls-model=") }
-        ["-O2", "-fPIC", "-fvisibility=hidden", "-w"] + cflags + info.defines +
+        ["-O2", "-fPIC", "-fvisibility=hidden", "-fno-common", "-w"] + cflags + info.defines +
           ["-I" + Util.shq(lib), "-I" + Util.shq(File.join(lib, "regexp")), "-I" + Util.shq(File.join(lib, COMPAT_DIR))]
       end
 
@@ -74,11 +75,10 @@ module Spinbind
         File.write(syms, exports.map { |e| "_" + e }.join("\n") + "\n")
         static = File.join(out_dir, "lib" + lib + ".a")
         combined = File.join(scratch, "combined.o")
-        # clang 経由で ld -r を呼ぶ（-target から CPU とプラットフォームが決まる）。-r ではシステムライブラリはつながない。
-        # -d は macOS と同じく、C の仮定義（common シンボル）を実体にして、公開シンボルの指定で隠れるようにする
+        # clang 経由で ld -r を呼ぶ（-target から CPU とプラットフォームが決まる）。-r ではシステムライブラリはつながない
         [
           @cc + " -r -nostdlib -o " + Util.shq(combined) + " " + objs.map { |o| Util.shq(o) }.join(" ") +
-            " -Wl,-d -Wl,-exported_symbols_list," + Util.shq(syms),
+            " -Wl,-exported_symbols_list," + Util.shq(syms),
           "rm -f " + Util.shq(static) + " && xcrun ar rcs " + Util.shq(static) + " " + Util.shq(combined)
         ].each do |c|
           raise Error, "#{@label} 向けの静的ライブラリの作成に失敗しました" unless Util.run(c, true)

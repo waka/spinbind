@@ -69,9 +69,14 @@ do {
     let before = fast.value.allSatisfy { $0.0 < slowDone.value }
     print("fast calls finished during the slow one: \(before ? "yes" : "no"), mismatches \(fast.value.reduce(0) { $0 + $1.1 })")
 
-    // 同時の遅い呼び出しが重なって進む
+    // 同時の遅い呼び出しが重なって進む（concurrentPerform は同時に動かすのを CPU の数までに絞るので、スレッドを直接作る）
     let t1 = now()
-    DispatchQueue.concurrentPerform(iterations: 16) { _ in _ = try? Conc.work(ms: 200) }
+    let g16 = DispatchGroup()
+    for _ in 0..<16 {
+        g16.enter()
+        Thread { _ = try? Conc.work(ms: 200); g16.leave() }.start()
+    }
+    g16.wait()
     let el = now() - t1
     err("16 x work(200): \(Int(el)) ms")
     print("16 slow calls overlapped: \(el < 1600 ? "yes" : "no")")

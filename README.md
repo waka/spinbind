@@ -34,7 +34,7 @@ your-project/
 | 用途 | 必要なもの |
 |---|---|
 | 必須 | Spinel（`spinel` と `spin`）、C コンパイラ（`cc`）、`objcopy` / `ar`（binutils） |
-| 必須 | Spinel の版: `spinel 2026.10.25+7269`（コミット [a74a14fa2](https://github.com/matz/spinel/commit/a74a14fa24c37570f75d90002f44e88b65fc9aab)。#12379 の取り込み）以降。CI はこのコミットで確認しています（`.github/workflows/ci.yml` の `SPINEL_COMMIT`）。それより前の Spinel は確認していません |
+| 必須 | Spinel の版: `spinel 2026.10.25+7269`（コミット [a74a14fa2](https://github.com/matz/spinel/commit/a74a14fa24c37570f75d90002f44e88b65fc9aab)。#12379 の取り込み）以降。CI は `2026.10.25+7371`（コミット [0f6b64241](https://github.com/matz/spinel/commit/0f6b64241dc028c4da88f4aef6dffe67a7740d9e)）で確認しています（`.github/workflows/ci.yml` の `SPINEL_COMMIT`）。それより前の Spinel は確認していません |
 | 必須 | Spinel の PIC 版ランタイム（Spinel のソースで `make runtime-pic`）。Spinel を更新したら `make && make runtime-pic` をやり直してください（ランタイムのヘッダより古い `spinel` やランタイムがあると、spinbind が警告を出します） |
 | Windows 用 DLL | mingw-w64（`sudo apt install --no-install-recommends gcc-mingw-w64-x86-64-posix`）、`make`、`flock`（util-linux）、Spinel のソース（git リポジトリ）。clang と lld（`sudo apt install clang lld`）もあれば、それでビルドします（おすすめ。後述） |
 | macOS 用のライブラリ | macOS と Xcode のコマンドラインツール（`cc`、`ld`、`ar`）。Spinel も macOS の上でビルドしておく |

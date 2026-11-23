@@ -16,7 +16,7 @@ concurrency:
 
 env:
   # ci.yml と同じ Spinel のコミット
-  SPINEL_COMMIT: a74a14fa24c37570f75d90002f44e88b65fc9aab
+  SPINEL_COMMIT: 0f6b64241dc028c4da88f4aef6dffe67a7740d9e
 
 jobs:
   macos:

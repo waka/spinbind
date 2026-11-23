@@ -45,7 +45,7 @@ your-project/
 | Rust から使う | Rust（cargo） |
 | C# から使う | .NET 10 SDK |
 | Swift から使う | Swift 5.9 以降（6.4.3 で確認。Linux なら [swiftly](https://www.swift.org/install/linux/) で入れられます） |
-| Ruby から使う | CRuby 3.1 以降と ffi gem 1.15 以降（3.2 と 4.0、ffi 1.17 で確認） |
+| Ruby から使う | CRuby 3.1 以降と ffi gem 1.15 以降（確認は最新の安定版の Ruby（4.0）と ffi 1.17 だけ） |
 
 ## セットアップ
 

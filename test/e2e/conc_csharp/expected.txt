@@ -1,0 +1,7 @@
+add: 42
+fast calls finished during the slow one: yes, mismatches 0
+16 slow calls overlapped: yes
+blocks on the calling threads with nested calls: ok
+shared counter: 4000
+procs: on the calling thread 1, from a core thread 1, sum 12
+async: two slow calls overlapped yes, counter 5, error ArgumentError

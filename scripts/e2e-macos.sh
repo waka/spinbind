@@ -86,7 +86,7 @@ gen_all() {
   bin="$ROOT/examples/core/build/bin/spinbind"
   pids=""
   for c in examples/core test/e2e/kinds_core test/e2e/objs_core test/e2e/inh_core test/e2e/blk_core test/e2e/blkt_core \
-           test/e2e/cb_core test/e2e/cbt_core test/e2e/thr_core; do
+           test/e2e/cb_core test/e2e/cbt_core test/e2e/thr_core test/e2e/conc_core; do
     (cd "$c" && "$bin") > "$TMP/gen_$(echo "$c" | tr '/' '_').log" 2>&1 &
     pids="$pids $!:$c"
   done
@@ -132,7 +132,7 @@ if generated examples/core; then
   c_host example examples/app/c/main.c "$N" hoge_core examples/app/c/expected.txt
 fi
 
-for c in kinds objs inh blk blkt cb cbt thr; do
+for c in kinds objs inh blk blkt cb cbt thr conc; do
   generated test/e2e/${c}_core || continue
   CN="$ROOT/test/e2e/${c}_core/bindings/native"
   diag "$CN" "$c"
@@ -281,7 +281,7 @@ ios_c() {
   fi
 }
 generated examples/core && ios_c example examples/app/c/main.c "$N" hoge_core examples/app/c/expected.txt
-for c in kinds objs inh blk blkt cb cbt thr; do
+for c in kinds objs inh blk blkt cb cbt thr conc; do
   generated test/e2e/${c}_core || continue
   [ -f test/e2e/${c}_c/main.c ] && ios_c "$c" test/e2e/${c}_c/main.c "$ROOT/test/e2e/${c}_core/bindings/native" "$c" test/e2e/${c}_c/expected.txt
 done

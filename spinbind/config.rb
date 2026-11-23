@@ -6,11 +6,13 @@ module Spinbind
     DEFAULT_TARGETS = ["rust", "csharp"]
     # Rust の組み込みクレートと衝突する名前
     RUST_RESERVED = ["core", "std", "alloc", "proc_macro", "test"]
-    KNOWN_KEYS = ["entry", "entries", "classes", "out", "targets", "lib", "platforms"]
+    KNOWN_KEYS = ["entry", "entries", "classes", "out", "targets", "lib", "platforms", "concurrent"]
+    # concurrent = true のときの pool の Thread の数の上限
+    CONCURRENT_DEFAULT = 64
 
     attr_reader :root, :package, :entry, :entries, :out_dir, :targets,
                 :lib_name, :platforms, :rust_crate, :csharp_namespace, :classes, :swift_module,
-                :version, :ruby_module, :ruby_gem
+                :version, :ruby_module, :ruby_gem, :concurrent
 
     def self.load(root)
       path = File.join(root, "spin.toml")
@@ -68,6 +70,21 @@ module Spinbind
       @platforms = toml.has?("spinbind", "platforms") ? toml.get_array("spinbind", "platforms") : ["linux"]
       @platforms.each do |pf|
         raise Error, "[spinbind] platforms の未知の値です: #{pf}（linux / windows / macos / ios）" unless ["linux", "windows", "macos", "ios"].include?(pf)
+      end
+
+      # ホストからの呼び出しを並行に実行するか（0 なら 1 本ずつ。正の数なら、実行する Spinel の Thread の数の上限）
+      @concurrent = 0
+      cv = toml.get("spinbind", "concurrent")
+      if cv == "true"
+        @concurrent = CONCURRENT_DEFAULT
+      elsif cv != "" && cv != "false"
+        n = 0
+        cv.each_char do |c|
+          raise Error, "[spinbind] concurrent は true / false か、Thread の数の上限（2 以上の整数）で書いてください: #{cv}" unless c >= "0" && c <= "9"
+          n = n * 10 + (c.ord - "0".ord)
+        end
+        raise Error, "[spinbind] concurrent の Thread の数の上限は 2 から 1024 までです: #{cv}" if n < 2 || n > 1024
+        @concurrent = n
       end
 
       @lib_name = str_or(toml.get("spinbind", "lib"), @package)

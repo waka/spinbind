@@ -1,0 +1,8 @@
+add: 42
+fast calls finished during the slow one: yes, mismatches 0
+16 slow calls overlapped: yes
+blocks on the calling threads with nested calls: ok
+calls during a slow call with a block: 1000 ok, block ran 5 times, finished first: yes
+shared counter: 4000
+objects created and released on 8 threads: ok
+procs: on the calling thread 1, from a core thread 1, sum 12

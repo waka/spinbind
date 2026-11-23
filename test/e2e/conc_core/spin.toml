@@ -1,0 +1,27 @@
+[package]
+name = "conc"
+version = "0.1.0"
+
+[dependencies]
+spinbind = { path = "../../.." }
+
+[spinbind]
+entries = ["Conc.work", "Conc.add", "Conc.boom", "Conc.map_sum", "Conc.slow_each", "Conc.on", "Conc.emit", "Conc.emit_later", "Conc.fired"]
+classes = ["Counter"]
+out = "bindings"
+targets = ["rust", "csharp", "swift", "ruby"]
+platforms = ["linux", "windows", "macos", "ios"]
+# ホストからの呼び出しを並行に実行する（コアの中の Spinel の Thread の組で。上限 64 本）
+concurrent = true
+
+[spinbind.rust]
+crate = "conc_core"
+
+[spinbind.csharp]
+namespace = "ConcCore"
+
+[spinbind.swift]
+module = "ConcCore"
+
+[spinbind.ruby]
+module = "ConcCore"

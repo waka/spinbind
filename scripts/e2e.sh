@@ -28,7 +28,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
 # 生成するコア
-CORES="examples/core test/e2e/kinds_core test/e2e/objs_core test/e2e/inh_core test/e2e/thr_core test/e2e/blk_core test/e2e/blkt_core test/e2e/cb_core test/e2e/cbt_core"
+CORES="examples/core test/e2e/kinds_core test/e2e/objs_core test/e2e/inh_core test/e2e/thr_core test/e2e/blk_core test/e2e/blkt_core test/e2e/cb_core test/e2e/cbt_core test/e2e/conc_core"
 RID="linux-$(uname -m | sed 's/x86_64/x64/; s/aarch64/arm64/')"
 MINGW=$(command -v x86_64-w64-mingw32-gcc-posix || true)
 WSL=""
@@ -106,7 +106,7 @@ c_win() {
 stage_c() {
   N="$ROOT/examples/bindings/native"
   c_both example examples/app/c/main.c "$N" hoge_core examples/app/c/expected.txt
-  for c in objs inh blk blkt cb cbt thr; do
+  for c in objs inh blk blkt cb cbt thr conc; do
     c_both "$c" test/e2e/${c}_c/main.c "$ROOT/test/e2e/${c}_core/bindings/native" "$c" test/e2e/${c}_c/expected.txt
   done
   # スレッドを使うコアを、C# と同じく実行時に dlopen で読み込む（static TLS に頼らないビルドになっていること、
@@ -117,6 +117,7 @@ stage_c() {
   if [ -n "$MINGW" ] && [ -n "$WSL" ] && [ -f "$N/win-x64/hoge_core.dll" ]; then
     c_win example examples/app/c/main.c "$N" hoge_core examples/app/c/expected.txt
     c_win thr test/e2e/thr_c/main.c "$TN" thr test/e2e/thr_c/expected.txt
+    c_win conc test/e2e/conc_c/main.c "$ROOT/test/e2e/conc_core/bindings/native" conc test/e2e/conc_c/expected.txt
     # C# と同じく実行時に LoadLibrary で読み込み、FreeLibrary しても外れないこと
     "$MINGW" -O1 -Wall -I"$TN" test/e2e/thr_c/loadlib.c -static -o "$TMP/win_thr/loadlib.exe"
     check "C threads (Windows LoadLibrary)" "$TMP/win_thr" test/e2e/thr_c/expected_loadlib.txt timeout 120 ./loadlib.exe

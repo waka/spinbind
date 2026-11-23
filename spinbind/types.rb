@@ -164,7 +164,7 @@ module Spinbind
       errors = []
       names.each do |name|
         # ファサードの内部の関数（shim だけが呼ぶ）は IR に入れない
-        next if name.start_with?(Facade::SLOT_MODULE + ".")
+        next if name.start_with?(Facade::SLOT_MODULE + ".") || name.start_with?(Facade::POOL_MODULE + ".")
         fn = fns.find { |x| x.entry == name }
         label = name
         unless fn.nil?

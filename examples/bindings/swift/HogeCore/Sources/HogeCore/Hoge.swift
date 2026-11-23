@@ -13,6 +13,12 @@ public enum Hoge {
         return Int(spbOut)
     }
 
+    /// `Hoge.add` の async 版（裏のスレッドで呼んで待つ）
+    @available(macOS 10.15, iOS 13.0, *)
+    public static func add(a: Int, b: Int) async throws -> Int {
+        try await spbAsync { try Self.add(a: a, b: b) }
+    }
+
     /// `Hoge.greet`: `(String) -> String`
     /// - Throws: Ruby 側で例外が raise されたとき `SpinelError`
     public static func greet(name: String) throws -> String {
@@ -24,6 +30,12 @@ public enum Hoge {
         let spbRc = spb_hoge_core_hoge_greet(spb_name, spb_nameLen, &spbOut, &spbErr)
         try spbCheck(spbRc, &spbErr)
         return try spbTakeString(spbOut)
+    }
+
+    /// `Hoge.greet` の async 版（裏のスレッドで呼んで待つ）
+    @available(macOS 10.15, iOS 13.0, *)
+    public static func greet(name: String) async throws -> String {
+        try await spbAsync { try Self.greet(name: name) }
     }
 
     /// `Hoge.find_index`: `(Array[Integer], Integer) -> Integer?`
@@ -41,6 +53,12 @@ public enum Hoge {
         return Int(spbOut)
     }
 
+    /// `Hoge.find_index` の async 版（裏のスレッドで呼んで待つ）
+    @available(macOS 10.15, iOS 13.0, *)
+    public static func findIndex(list: [Int], v: Int) async throws -> Int? {
+        try await spbAsync { try Self.findIndex(list: list, v: v) }
+    }
+
     /// `Hoge.half`: `(Integer?) -> Float?`
     /// - Throws: Ruby 側で例外が raise されたとき `SpinelError`
     public static func half(n: Int?) throws -> Double? {
@@ -53,6 +71,12 @@ public enum Hoge {
         return spbOut
     }
 
+    /// `Hoge.half` の async 版（裏のスレッドで呼んで待つ）
+    @available(macOS 10.15, iOS 13.0, *)
+    public static func half(n: Int?) async throws -> Double? {
+        try await spbAsync { try Self.half(n: n) }
+    }
+
     /// `Hoge.positive?`: `(Integer) -> bool`
     /// - Throws: Ruby 側で例外が raise されたとき `SpinelError`
     public static func isPositive(n: Int) throws -> Bool {
@@ -61,6 +85,12 @@ public enum Hoge {
         let spbRc = spb_hoge_core_hoge_positive_p(Int64(n), &spbOut, &spbErr)
         try spbCheck(spbRc, &spbErr)
         return spbOut != 0
+    }
+
+    /// `Hoge.positive?` の async 版（裏のスレッドで呼んで待つ）
+    @available(macOS 10.15, iOS 13.0, *)
+    public static func isPositive(n: Int) async throws -> Bool {
+        try await spbAsync { try Self.isPositive(n: n) }
     }
 
     /// `Hoge.lengths`: `(Array[String]) -> Array[Integer]`
@@ -76,6 +106,12 @@ public enum Hoge {
         return spbTakeInts(spbOut)
     }
 
+    /// `Hoge.lengths` の async 版（裏のスレッドで呼んで待つ）
+    @available(macOS 10.15, iOS 13.0, *)
+    public static func lengths(words: [String]) async throws -> [Int] {
+        try await spbAsync { try Self.lengths(words: words) }
+    }
+
     /// `Hoge.sum`: `(Array[Float]) -> Float`
     /// - Throws: Ruby 側で例外が raise されたとき `SpinelError`
     public static func sum(xs: [Double]) throws -> Double {
@@ -87,6 +123,12 @@ public enum Hoge {
         let spbRc = spb_hoge_core_hoge_sum(spb_xs, spb_xsLen, &spbOut, &spbErr)
         try spbCheck(spbRc, &spbErr)
         return spbOut
+    }
+
+    /// `Hoge.sum` の async 版（裏のスレッドで呼んで待つ）
+    @available(macOS 10.15, iOS 13.0, *)
+    public static func sum(xs: [Double]) async throws -> Double {
+        try await spbAsync { try Self.sum(xs: xs) }
     }
 
     /// `Hoge.word_count`: `(String) -> Hash[String, Integer]`
@@ -104,6 +146,12 @@ public enum Hoge {
         return spbDict(try spbTakeStrings(spbOutKeys), spbVals)
     }
 
+    /// `Hoge.word_count` の async 版（裏のスレッドで呼んで待つ）
+    @available(macOS 10.15, iOS 13.0, *)
+    public static func wordCount(text: String) async throws -> [String: Int] {
+        try await spbAsync { try Self.wordCount(text: text) }
+    }
+
     /// `Hoge.check`: `(Integer) -> Integer`
     /// - Throws: Ruby 側で例外が raise されたとき `SpinelError`
     public static func check(n: Int) throws -> Int {
@@ -112,5 +160,11 @@ public enum Hoge {
         let spbRc = spb_hoge_core_hoge_check(Int64(n), &spbOut, &spbErr)
         try spbCheck(spbRc, &spbErr)
         return Int(spbOut)
+    }
+
+    /// `Hoge.check` の async 版（裏のスレッドで呼んで待つ）
+    @available(macOS 10.15, iOS 13.0, *)
+    public static func check(n: Int) async throws -> Int {
+        try await spbAsync { try Self.check(n: n) }
     }
 }

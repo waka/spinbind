@@ -69,22 +69,22 @@ module Spinbind
 
     def self.rust(model, errors)
       mods = model.functions.map { |e| e.mod }.uniq
-      dups(mods.map { |m| [GenRust.ident(Names.snake(m)), m] }, "Rust のモジュール名", errors)
+      dups(mods.map { |m| [Generator::Rust.ident(Names.snake(m)), m] }, "Rust のモジュール名", errors)
       mods.each do |m|
-        rm = GenRust.ident(Names.snake(m))
+        rm = Generator::Rust.ident(Names.snake(m))
         errors.push("#{m}: Rust のモジュール名 `#{rm}` は生成物が使う名前です（別のモジュール名にしてください）") if RUST_ROOT_MODULES.include?(rm)
         fns = model.functions.select { |e| e.mod == m }
-        dups(fns.map { |e| [GenRust.fn_name(e.meth), label(e)] }, "Rust の #{rm} モジュール", errors)
+        dups(fns.map { |e| [Generator::Rust.fn_name(e.meth), label(e)] }, "Rust の #{rm} モジュール", errors)
       end
       model.classes.each do |c|
         errors.push("#{c}: Rust の型名 `#{c}` は生成物が使う名前です（別のクラス名にしてください）") if RUST_ROOT_TYPES.include?(c)
         # インスタンスメソッドとクラスメソッドは同じ impl に並ぶ
         ms = model.members(c).select { |e| e.role == "method" || e.role == "cmethod" }
         ms.each do |e|
-          n = GenRust.fn_name(e.rmeth)
+          n = Generator::Rust.fn_name(e.rmeth)
           errors.push("#{label(e)}: Rust のメソッド名 `#{n}` は生成物が使う名前です") if RUST_CLASS_MEMBERS.include?(n)
         end
-        dups(ms.map { |e| [GenRust.fn_name(e.rmeth), label(e)] }, "Rust の #{c}", errors)
+        dups(ms.map { |e| [Generator::Rust.fn_name(e.rmeth), label(e)] }, "Rust の #{c}", errors)
       end
     end
 
@@ -98,20 +98,20 @@ module Spinbind
       mods.each do |m|
         fns = model.functions.select { |e| e.mod == m }
         fns.each do |e|
-          n = GenCsharp.method_name(e.meth)
+          n = Generator::Csharp.method_name(e.meth)
           errors.push("#{label(e)}: C# のメソッド名 `#{n}` が型名と同じです") if n == m
         end
-        dups(fns.map { |e| [GenCsharp.method_name(e.meth), label(e)] }, "C# の #{m}", errors)
+        dups(fns.map { |e| [Generator::Csharp.method_name(e.meth), label(e)] }, "C# の #{m}", errors)
       end
       model.classes.each do |c|
         # インスタンスメソッドとクラスメソッドは同じクラスに並ぶ
         ms = model.members(c).select { |e| e.role == "method" || e.role == "cmethod" }
         ms.each do |e|
-          n = GenCsharp.method_name(e.rmeth)
+          n = Generator::Csharp.method_name(e.rmeth)
           errors.push("#{label(e)}: C# のメソッド名 `#{n}` は生成物が使う名前です") if CS_CLASS_MEMBERS.include?(n)
           errors.push("#{label(e)}: C# のメソッド名 `#{n}` が型名と同じです") if n == c
         end
-        dups(ms.map { |e| [GenCsharp.method_name(e.rmeth), label(e)] }, "C# の #{c}", errors)
+        dups(ms.map { |e| [Generator::Csharp.method_name(e.rmeth), label(e)] }, "C# の #{c}", errors)
       end
     end
 
@@ -127,17 +127,17 @@ module Spinbind
       end
       mods.each do |m|
         fns = model.functions.select { |e| e.mod == m }
-        dups(fns.map { |e| [GenSwift.func_name(e.meth), label(e)] }, "Swift の #{m}", errors)
+        dups(fns.map { |e| [Generator::Swift.func_name(e.meth), label(e)] }, "Swift の #{m}", errors)
       end
       model.classes.each do |c|
         # インスタンスメソッドとクラスメソッドは同じクラスに並ぶ（同じ名前でも引数が違えば Swift では書けるが、
         # Ruby の名前が違うのに同じ名前になるのは分かりにくいので止める）
         ms = model.members(c).select { |e| e.role == "method" || e.role == "cmethod" }
         ms.each do |e|
-          n = GenSwift.func_name(e.rmeth)
+          n = Generator::Swift.func_name(e.rmeth)
           errors.push("#{label(e)}: Swift のメソッド名 `#{n}` は生成物が使う名前です") if SWIFT_CLASS_MEMBERS.include?(n)
         end
-        dups(ms.map { |e| [GenSwift.func_name(e.rmeth) + (e.role == "cmethod" ? " (class)" : ""), label(e)] }, "Swift の #{c}", errors)
+        dups(ms.map { |e| [Generator::Swift.func_name(e.rmeth) + (e.role == "cmethod" ? " (class)" : ""), label(e)] }, "Swift の #{c}", errors)
       end
     end
 

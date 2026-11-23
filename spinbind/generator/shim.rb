@@ -10,7 +10,7 @@
 #   - 引数は shim 内で Spinel の値に組み立て、呼び出し中は GC root に登録する
 #   - 戻り値は GC ヒープから malloc 領域へコピーして返す（ホストが <lib>_free で解放）
 module Spinbind
-  module GenShim
+  module Generator::Shim
     # 引数の C 宣言（ホスト側 ABI）
     def self.in_params(p)
       n = p.name

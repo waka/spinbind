@@ -53,9 +53,9 @@ TXT
     return unless build
     outs = Native.build(config, tc, model, an.info, an.core_c)
     outs.each { |o| puts "spinbind: #{o}" }
-    puts "spinbind: " + GenRust.generate(config, model) if config.targets.include?("rust")
-    puts "spinbind: " + GenSwift.generate(config, model, an.info) if config.targets.include?("swift")
-    puts "spinbind: " + GenRuby.generate(config, model) if config.targets.include?("ruby")
+    puts "spinbind: " + Generator::Rust.generate(config, model) if config.targets.include?("rust")
+    puts "spinbind: " + Generator::Swift.generate(config, model, an.info) if config.targets.include?("swift")
+    puts "spinbind: " + Generator::Ruby.generate(config, model) if config.targets.include?("ruby")
     if config.targets.include?("csharp")
       # 名前空間の一部がモジュール名と同じだと、利用側で `Hoge.Add` が名前空間として解決されてしまう
       segs = config.csharp_namespace.split(".")
@@ -64,7 +64,7 @@ TXT
           $stderr.puts "spinbind: 警告: C# の名前空間 #{config.csharp_namespace} にモジュール名 #{m} が含まれています。利用側で #{m}.Xxx が名前空間として解釈されるので、[spinbind.csharp] namespace の変更をおすすめします"
         end
       end
-      puts "spinbind: " + GenCsharp.generate(config, model)
+      puts "spinbind: " + Generator::Csharp.generate(config, model)
     end
   rescue Error => e
     $stderr.puts "spinbind: " + e.message

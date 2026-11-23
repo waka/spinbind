@@ -6,7 +6,7 @@
 # - 引数は呼び出しごとにアンマネージドメモリへコピーし（ArgBuffer）、呼び出し後に解放する
 # - ネイティブライブラリ（bindings/native/<rid>/）は参照するアプリの出力ディレクトリへコピーされる
 module Spinbind
-  module GenCsharp
+  module Generator::Csharp
     KEYWORDS = ["abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked",
                 "class", "const", "continue", "decimal", "default", "delegate", "do", "double", "else",
                 "enum", "event", "explicit", "extern", "false", "finally", "fixed", "float", "for",
@@ -76,7 +76,7 @@ module Spinbind
     end
 
     def self.ffi_param(decl, e = nil)
-      name = GenShim.param_name(decl)
+      name = Generator::Shim.param_name(decl)
       ctype = decl[0, decl.length - name.length].strip
       # ブロック・Proc の関数（spb_<lib>_<func>_block / _proc）は、C の関数ポインタ型にする
       ct = ctype.end_with?("_block") && !e.nil? ? block_fp_type(e) : C2CS[ctype]
@@ -159,7 +159,7 @@ XML
       ns = config.csharp_namespace
       decls = ""
       model.entries.each do |e|
-        params = GenShim.all_params(lib, e).map { |d| ffi_param(d, e) }
+        params = Generator::Shim.all_params(lib, e).map { |d| ffi_param(d, e) }
         decls += "        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]\n"
         decls += "        internal static extern int #{Names.shim_func(lib, e)}(#{params.join(", ")});\n\n"
       end
@@ -996,7 +996,7 @@ CS
     end
 
     def self.sig_fp_type(bsig)
-      ps = GenShim.sig_c_params(bsig).map { |d| ffi_param(d).split(" ")[0] }
+      ps = Generator::Shim.sig_c_params(bsig).map { |d| ffi_param(d).split(" ")[0] }
       "delegate* unmanaged[Cdecl]<#{(ps + ["int"]).join(", ")}>"
     end
 

@@ -5,7 +5,7 @@
 # - raise は `Result<T, Error>`、nil 許容は `Option<T>`
 # - ネイティブライブラリは静的リンクする（bindings/native の lib<lib>.a）
 module Spinbind
-  module GenRust
+  module Generator::Rust
     KEYWORDS = ["as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum",
                 "extern", "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod",
                 "move", "mut", "pub", "ref", "return", "self", "Self", "static", "struct", "super",
@@ -40,7 +40,7 @@ module Spinbind
     }
 
     def self.ffi_param(decl)
-      name = GenShim.param_name(decl)
+      name = Generator::Shim.param_name(decl)
       ctype = decl[0, decl.length - name.length].strip
       # ブロック・Proc の関数の型（spb_<lib>_<func>_block / _proc）は、ffi モジュールに同じ名前の型を置く
       rt = ctype.end_with?("_block") ? ctype : C2RUST[ctype]
@@ -223,7 +223,7 @@ pub mod ffi {
     extern "C" {
 RS
       model.entries.each do |e|
-        params = GenShim.all_params(lib, e).map { |d| ffi_param(d) }
+        params = Generator::Shim.all_params(lib, e).map { |d| ffi_param(d) }
         out += "        pub fn #{Names.shim_func(lib, e)}(#{params.join(", ")}) -> i32;\n"
       end
       out += <<RS
@@ -613,12 +613,12 @@ RS
       model.entries.each do |e|
         e.own_params.each do |p|
           next unless p.ty.proc?
-          ps = GenShim.sig_c_params(p.ty.sig).map { |d| ffi_param(d).split(": ", 2)[1] }
-          out += "\n    #[allow(non_camel_case_types)]\n    pub type #{GenShim.proc_type(lib, e, p)} = unsafe extern \"C\" fn(#{ps.join(", ")}) -> i32;\n"
+          ps = Generator::Shim.sig_c_params(p.ty.sig).map { |d| ffi_param(d).split(": ", 2)[1] }
+          out += "\n    #[allow(non_camel_case_types)]\n    pub type #{Generator::Shim.proc_type(lib, e, p)} = unsafe extern \"C\" fn(#{ps.join(", ")}) -> i32;\n"
         end
         next if e.block.nil?
-        ps = GenShim.block_c_params(e).map { |d| ffi_param(d).split(": ", 2)[1] }
-        out += "\n    #[allow(non_camel_case_types)]\n    pub type #{GenShim.block_type(lib, e)} = unsafe extern \"C\" fn(#{ps.join(", ")}) -> i32;\n"
+        ps = Generator::Shim.block_c_params(e).map { |d| ffi_param(d).split(": ", 2)[1] }
+        out += "\n    #[allow(non_camel_case_types)]\n    pub type #{Generator::Shim.block_type(lib, e)} = unsafe extern \"C\" fn(#{ps.join(", ")}) -> i32;\n"
       end
       out
     end

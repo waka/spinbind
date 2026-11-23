@@ -10,7 +10,7 @@
 #   （shim の呼び出しの途中）を飛び越えると、shim のロックや Spinel の例外の枠が壊れるため。Fiber の中で止めた break と
 #   throw は、C の呼び出しが戻ってから、生成したメソッドの側で同じ意味に戻す（break はメソッドの戻り値、throw は投げ直す）
 module Spinbind
-  module GenRuby
+  module Generator::Ruby
     # 生成先は bindings/ruby/
     def self.generate(config, model)
       dir = File.join(config.out_dir, "ruby")
@@ -80,7 +80,7 @@ RB
     # C の宣言（"const uint8_t *const *names" など）から ffi gem の型
     def self.ffi_type(decl)
       return ":pointer" if decl.include?("*")
-      t = decl[0, decl.length - GenShim.param_name(decl).length].strip
+      t = decl[0, decl.length - Generator::Shim.param_name(decl).length].strip
       t = t.sub("const ", "")
       case t
       when "int64_t" then ":int64"
@@ -97,7 +97,7 @@ RB
       lib = config.lib_name
       env = "SPINBIND_" + lib.upcase + "_NATIVE_DIR"
       attaches = model.entries.map do |e|
-        types = GenShim.all_params(lib, e).map { |d| ffi_type(d) }
+        types = Generator::Shim.all_params(lib, e).map { |d| ffi_type(d) }
         "    attach_function :#{Names.shim_func(lib, e)}, [#{types.join(", ")}], :int32, blocking: true\n"
       end.join
       unless model.classes.empty?
@@ -667,8 +667,8 @@ RB
 
     # ブロック・Proc の中継の関数（FFI::Function）。cb は Spb::Callback を持つ変数
     def self.tramp_rb(model, bsig, cb)
-      decls = GenShim.sig_c_params(bsig)
-      names = decls.map { |d| GenShim.param_name(d) }
+      decls = Generator::Shim.sig_c_params(bsig)
+      names = decls.map { |d| Generator::Shim.param_name(d) }
       types = decls.map { |d| ffi_type(d) }
       conv = []
       i = 0

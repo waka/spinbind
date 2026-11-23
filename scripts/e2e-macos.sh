@@ -66,12 +66,13 @@ check() {
     if diff -u "$expected" "$out"; then
       echo "e2e: $name ok"
     else
-      fail "$name（出力が期待と違う）"
+      echo "---- $name の標準エラー" >&2; tail -20 "$out.err" >&2
+      fail "${name}（出力が期待と違う）"
     fi
   else
     echo "---- $name の標準エラー" >&2; tail -40 "$out.err" >&2
     echo "---- $name の標準出力" >&2; tail -20 "$out.raw" >&2
-    fail "$name（終了コードが 0 でない）"
+    fail "${name}（終了コードが 0 でない）"
   fi
 }
 
@@ -297,7 +298,7 @@ if command -v swift > /dev/null 2>&1; then
         check "iOS Swift $app (シミュレーター)" . "$app/expected.txt" timeout 300 xcrun simctl spawn "$UDID" "$exe"
       else
         echo "bin: $bin" >&2; ls "$sp" "$bin" 2>&1 | head -40 >&2
-        fail "iOS Swift $app（実行ファイルが見つからない）"
+        fail "iOS Swift ${app}（実行ファイルが見つからない）"
       fi
     else
       echo "---- iOS Swift $app のビルドのログ" >&2; tail -60 "$sp.log" >&2

@@ -46,7 +46,7 @@ fn main() {
         fast.iter().map(|f| f.1).sum::<i32>()
     );
 
-    // 同時の遅い呼び出しが重なって進む
+    // 同時の遅い呼び出しが重なって進む（1 本ずつなら 16 x 200 ms で必ず 3.2 秒以上かかるので、それより短ければ重なっている）
     let t0 = Instant::now();
     let hs: Vec<_> = (0..16).map(|_| thread::spawn(|| c::work(200).unwrap())).collect();
     hs.into_iter().for_each(|h| {
@@ -54,7 +54,7 @@ fn main() {
     });
     let el = t0.elapsed();
     eprintln!("16 x work(200): {:?}", el);
-    println!("16 slow calls overlapped: {}", if el < Duration::from_millis(1600) { "yes" } else { "no" });
+    println!("16 slow calls overlapped: {}", if el < Duration::from_millis(3000) { "yes" } else { "no" });
 
     // ブロックは呼び出したスレッドで動き、中からコアを呼べる
     let hs: Vec<_> = (0..4)

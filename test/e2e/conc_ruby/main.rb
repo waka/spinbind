@@ -32,12 +32,12 @@ slow = slow.value
 warn "slow #{(slow * 1000).round} ms, fast #{fast.map { |f| (f[0] * 1000).round }.inspect} ms"
 puts "fast calls finished during the slow one: #{fast.all? { |f| f[0] < slow } ? "yes" : "no"}, mismatches #{fast.sum { |f| f[1] }}"
 
-# 同時の遅い呼び出しが重なって進む
+# 同時の遅い呼び出しが重なって進む（1 本ずつなら 16 x 200 ms で必ず 3.2 秒以上かかるので、それより短ければ重なっている）
 t0 = now
 16.times.map { Thread.new { Conc.work(200) } }.each(&:join)
 el = now - t0
 warn "16 x work(200): #{(el * 1000).round} ms"
-puts "16 slow calls overlapped: #{el < 1.6 ? "yes" : "no"}"
+puts "16 slow calls overlapped: #{el < 3.0 ? "yes" : "no"}"
 
 # ブロックは呼び出したスレッドで動き、中からコアを呼べる
 ok = 4.times.map do

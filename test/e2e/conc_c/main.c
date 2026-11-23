@@ -196,7 +196,8 @@ int main(void) {
   for (int i = 0; i < 16; i++) pthread_join(ts[i], NULL);
   double el = now_ms() - t0;
   fprintf(stderr, "16 x work(200): %.0f ms\n", el);
-  printf("16 slow calls overlapped: %s\n", el < 1600 ? "yes" : "no");
+  /* 1 本ずつなら 16 x 200 ms で必ず 3.2 秒以上かかる（混んでいても短くはならない）ので、それより短ければ重なっている */
+  printf("16 slow calls overlapped: %s\n", el < 3000 ? "yes" : "no");
 
   /* 3 */
   for (int i = 0; i < 4; i++) pthread_create(&ts[i], NULL, blocks, NULL);

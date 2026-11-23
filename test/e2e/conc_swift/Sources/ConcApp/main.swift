@@ -14,7 +14,7 @@ final class Box<T>: @unchecked Sendable {
 
 func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
 
-// async 版: 2 つの遅い呼び出しを async let で同時に待つ、オブジェクトのメソッド、例外
+// async 版: 2 つの遅い呼び出しを async let で同時に待つ（1 本ずつなら必ず 600 ms 以上かかる）、オブジェクトのメソッド、例外
 // （トップレベルを async の文脈にすると、同期版の呼び出しにも await が要るようになるので、関数に分ける）
 @available(macOS 10.15, iOS 13.0, *)
 func asyncChecks() async throws -> String {
@@ -28,7 +28,7 @@ func asyncChecks() async throws -> String {
     let v = try await counter.add(k: 5)
     var cls = "none"
     do { _ = try await Conc.boom(x: 1) } catch let e as SpinelError { cls = e.className }
-    return "async: two slow calls overlapped \(el < 550 && x == 300 && y == 300 ? "yes" : "no"), counter \(v), error \(cls)"
+    return "async: two slow calls overlapped \(el < 590 && x == 300 && y == 300 ? "yes" : "no"), counter \(v), error \(cls)"
 }
 func err(_ s: String) { FileHandle.standardError.write((s + "\n").data(using: .utf8)!) }
 
@@ -69,7 +69,7 @@ do {
     let before = fast.value.allSatisfy { $0.0 < slowDone.value }
     print("fast calls finished during the slow one: \(before ? "yes" : "no"), mismatches \(fast.value.reduce(0) { $0 + $1.1 })")
 
-    // 同時の遅い呼び出しが重なって進む（concurrentPerform は同時に動かすのを CPU の数までに絞るので、スレッドを直接作る）
+    // 同時の遅い呼び出しが重なって進む（1 本ずつなら必ず 3.2 秒以上かかるので、それより短ければ重なっている。concurrentPerform は同時に動かすのを CPU の数までに絞るので、スレッドを直接作る）
     let t1 = now()
     let g16 = DispatchGroup()
     for _ in 0..<16 {
@@ -79,7 +79,7 @@ do {
     g16.wait()
     let el = now() - t1
     err("16 x work(200): \(Int(el)) ms")
-    print("16 slow calls overlapped: \(el < 1600 ? "yes" : "no")")
+    print("16 slow calls overlapped: \(el < 3000 ? "yes" : "no")")
 
     // ブロックは呼び出したスレッドで動き、中からコアを呼べる
     let bad = Box(0)

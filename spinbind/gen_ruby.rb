@@ -371,7 +371,9 @@ module #{ns}
     # ---- ブロック・Proc ----
 
     # ブロック・Proc を実行する Fiber。break / throw / return / 例外を、C のフレームを越えさせずにこの中で止める。
-    # スレッドごとに使い回す（作るのは重いので）。実行中のものは使わない（ブロックの中からコアを呼んで、またブロックが呼ばれるとき）
+    # スレッドごとに使い回す（作るのは重いので）。実行中のものは使わない（ブロックの中からコアを呼んで、またブロックが呼ばれるとき）。
+    # 呼び出し元の Fiber ローカルな値（Thread.current[:x]）と Fiber の storage（Fiber[:x]）を、実行の前に写し、
+    # 終わったら（例外でも）写し戻す。ブロックからは、呼び出し元の Fiber の中で動いているのと同じに見える
     class Runner
       attr_accessor :busy
 
@@ -379,22 +381,60 @@ module #{ns}
         @busy = false
         @fiber = Fiber.new do |job|
           loop do
+            f, args, ctx = job
+            Spb.restore(ctx)
             res = begin
-              [true, job[0].call(*job[1])]
+              [true, f.call(*args)]
             rescue Exception => e # rubocop:disable Lint/RescueException
               [false, e]
             end
-            job = Fiber.yield(res)
+            job = Fiber.yield([res, Spb.capture])
           end
         end
       end
 
-      def run(f, args)
-        @fiber.resume([f, args])
+      # [[成功したか, 値か例外], 実行の後の Fiber ローカルな値と storage]
+      def run(f, args, ctx)
+        @fiber.resume([f, args, ctx])
       end
     end
 
     RUNNERS_KEY = :__spinbind_#{lib}_runners
+    STORAGE = Fiber.respond_to?(:[]) && Fiber.current.respond_to?(:storage)
+
+    # 今の Fiber の Fiber ローカルな値と storage（無ければ nil。写すものが無いときに手間をかけない）
+    def self.capture
+      t = Thread.current
+      keys = t.keys
+      locals = keys.empty? ? nil : keys.map { |k| [k, t[k]] }
+      storage = nil
+      if STORAGE
+        st = Fiber.current.storage
+        storage = st unless st.nil? || st.empty?
+      end
+      locals.nil? && storage.nil? ? nil : [locals, storage]
+    end
+
+    # 今の Fiber の Fiber ローカルな値と storage を ctx（capture の結果）と同じにする（ctx に無いものは消す）
+    def self.restore(ctx)
+      locals = ctx && ctx[0]
+      storage = ctx && ctx[1]
+      t = Thread.current
+      keys = t.keys
+      unless locals.nil? && keys.empty?
+        keep = {}
+        (locals || []).each do |k, v|
+          t[k] = v
+          keep[k] = true
+        end
+        keys.each { |k| t[k] = nil unless keep.key?(k) }
+      end
+      return unless STORAGE
+      cur = Fiber.current.storage
+      return if storage.nil? && (cur.nil? || cur.empty?)
+      (storage || {}).each { |k, v| Fiber[k] = v }
+      (cur || {}).each_key { |k| Fiber[k] = nil unless storage&.key?(k) }
+    end
 
     def self.guarded(f, args)
       t = Thread.current
@@ -407,10 +447,12 @@ module #{ns}
       end
       r.busy = true
       begin
-        r.run(f, args)
+        res, after = r.run(f, args, capture)
       ensure
         r.busy = false
       end
+      restore(after)
+      res
     end
 
     def self.put_int(out, v)
@@ -675,19 +717,19 @@ RB
           pre.push("#{v}, #{v}_len = Spb.#{t.kind == "int_array" ? "ints" : "floats"}(#{n}, #{q(n)}#{nl})")
           args.push(v, "#{v}_len")
         when "str_array"
-          pre.push("#{v}, #{v}_lens, #{v}_len, #{v}_keep = Spb.strs(#{n}, #{q(n)}#{nl})")
+          pre.push("#{v}, #{v}_lens, #{v}_len, _#{v}_keep = Spb.strs(#{n}, #{q(n)}#{nl})")
           args.push(v, "#{v}_lens", "#{v}_len")
         when "str_int_hash", "str_str_hash", "int_int_hash", "int_str_hash", "str_obj_hash", "int_obj_hash"
           pre.push("#{v}_k, #{v}_v = Spb.pairs(#{n}, #{q(n)}#{nl})")
           if t.kind.start_with?("str_")
-            pre.push("#{v}_kp, #{v}_kl, #{v}_len, #{v}_kk = Spb.strs(#{v}_k, #{q(n + " (key)")})")
+            pre.push("#{v}_kp, #{v}_kl, #{v}_len, _#{v}_kk = Spb.strs(#{v}_k, #{q(n + " (key)")})")
             args.push("#{v}_kp", "#{v}_kl")
           else
             pre.push("#{v}_kp, #{v}_len = Spb.ints(#{v}_k, #{q(n + " (key)")})")
             args.push("#{v}_kp")
           end
           if t.kind.end_with?("_str_hash")
-            pre.push("#{v}_vp, #{v}_vl, _, #{v}_vk = Spb.strs(#{v}_v, #{q(n + " (value)")})")
+            pre.push("#{v}_vp, #{v}_vl, _, _#{v}_vk = Spb.strs(#{v}_v, #{q(n + " (value)")})")
             args.push("#{v}_vp", "#{v}_vl")
           elsif t.kind.end_with?("_obj_hash")
             pre.push("#{v}_vp, _ = Spb.handles(#{v}_v, #{t.cls}, #{q(n + " (value)")})")

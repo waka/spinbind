@@ -55,7 +55,7 @@ module HogeCore
 
     # `Hoge.lengths`: `(Array[String]) -> Array[Integer]`
     def self.lengths(words)
-      spb_words, spb_words_lens, spb_words_len, spb_words_keep = Spb.strs(words, "words")
+      spb_words, spb_words_lens, spb_words_len, _spb_words_keep = Spb.strs(words, "words")
       spb_out = Native::List.new
       spb_err = Native::Error.new
       spb_rc = Native.spb_hoge_core_hoge_lengths(spb_words, spb_words_lens, spb_words_len, spb_out, spb_err)

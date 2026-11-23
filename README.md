@@ -680,7 +680,7 @@ end
 - 引数の型が違うと `TypeError`、64 ビットに入らない Integer は `RangeError` です。`bool` の引数は Ruby の真偽のとおりに扱います（`nil` は false）。String は UTF-8 にして渡し（UTF-8・US-ASCII・ASCII-8BIT の文字列はそのまま）、返った String は UTF-8 です。UTF-8 として不正なバイト列も、例外にせずにそのまま返します（`valid_encoding?` が false）。
 - クラスは Ruby のクラスで、Ruby の継承もそのままです。親の型で返ったものも実際のクラスのオブジェクトです。参照が無くなると（GC で）コア側でも GC の対象になります。同じコアのオブジェクトを指すものどうしは `==` / `eql?` / `hash` が等しくなります（包みは別のオブジェクトなので `equal?` は偽）。`new` を公開しないクラスは `new` が private です。
 - ブロックはふつうのブロックです。`break`・`next`・`throw`・例外も Ruby と同じ意味になります。ブロックを書いたメソッドから抜ける `return` だけは使えません（`LocalJumpError`）。保存して後で呼ぶ Proc の引数には、`call` に応えるもの（Proc、lambda、`Method` など）を渡せます。Proc を返すメソッドは、`call`（`[]`、`to_proc` も）で呼べるオブジェクトを返します。
-- ブロックと Proc は、C の関数の途中を `break` や例外で飛び越えないよう、別の Fiber の中で実行します。そのため、ブロックの中からは呼び出し元の Fiber ローカルな値（`Thread.current[:x]`）が見えません（`Thread#thread_variable_get` の値は見えます）。コアの Thread から呼ばれた Proc は、ffi gem のコールバック用のスレッドで動きます。
+- ブロックと Proc は、C の関数の途中を `break` や例外で飛び越えないよう、別の Fiber の中で実行します。呼び出し元の Fiber ローカルな値（`Thread.current[:x]`）と Fiber の storage（`Fiber[:x]`）は、実行の前に写し、終わったら（例外で終わっても）呼び出し元に写し戻すので、ブロックからは呼び出し元の Fiber の中で動いているのと同じに見えます（写す分、値が多いほどブロック 1 回あたりの時間が少し増えます。値が 3 つと storage で 1 µs → 3 µs ほど）。コアの Thread から呼ばれた Proc は、ffi gem のコールバック用のスレッドで動きます。
 - Linux と macOS で確かめています。Windows の DLL も同じ仕組みで読めるはずですが、確かめていません。iOS は対象外です。
 
 ### C（ほかの言語から使う場合）

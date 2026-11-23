@@ -93,3 +93,30 @@ puts "plain: #{Blk.plain(41)}"
 # 深い入れ子（ブロックの中からコアを呼び、その中でまたブロック）
 def deep(n) = n == 0 ? 1 : BlkCore::Blk.map_sum(1) { deep(n - 1) }
 puts "deep: #{deep(50)}"
+# ブロックは別の Fiber で動くが、呼び出し元の Fiber ローカルな値（Thread.current[:x]）と Fiber の storage（Fiber[:x]）は
+# ブロックの中から読め、ブロックの中で書いたものは呼び出し元に戻る（例外で終わっても）
+Thread.current[:locale] = "ja"
+Fiber[:request_id] = 42
+seen = []
+Blk.each_n(2) do |i|
+  seen << [Thread.current[:locale], Fiber[:request_id]]
+  Thread.current[:locale] = "en" if i == 1
+  Fiber[:request_id] = 43 if i == 1
+  Thread.current[:from_block] = i
+end
+puts "locals: seen=#{seen.inspect} after=#{[Thread.current[:locale], Fiber[:request_id], Thread.current[:from_block]].inspect}"
+begin
+  Blk.each_n(1) do
+    Thread.current[:on_error] = "set"
+    raise KeyError, "x"
+  end
+rescue KeyError
+  puts "locals after error: #{Thread.current[:on_error].inspect}"
+end
+Thread.current[:locale] = nil
+Blk.each_n(1) { Thread.current[:from_block] = nil }
+puts "locals cleared: #{[Thread.current[:locale], Thread.current[:from_block]].inspect}"
+# 入れ子のブロックでも同じ
+Thread.current[:depth] = 0
+Blk.each_n(1) { Thread.current[:depth] += 1; Blk.each_n(1) { Thread.current[:depth] += 1 } }
+puts "nested locals: #{Thread.current[:depth]}"

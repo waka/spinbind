@@ -17,3 +17,7 @@ nested error: KeyError: inner
 nested break: 2
 plain: 42
 deep: 1
+locals: seen=[["ja", 42], ["ja", 42]] after=["en", 43, 1]
+locals after error: "set"
+locals cleared: [nil, nil]
+nested locals: 2

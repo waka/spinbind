@@ -274,7 +274,9 @@ module HogeCore
     # ---- ブロック・Proc ----
 
     # ブロック・Proc を実行する Fiber。break / throw / return / 例外を、C のフレームを越えさせずにこの中で止める。
-    # スレッドごとに使い回す（作るのは重いので）。実行中のものは使わない（ブロックの中からコアを呼んで、またブロックが呼ばれるとき）
+    # スレッドごとに使い回す（作るのは重いので）。実行中のものは使わない（ブロックの中からコアを呼んで、またブロックが呼ばれるとき）。
+    # 呼び出し元の Fiber ローカルな値（Thread.current[:x]）と Fiber の storage（Fiber[:x]）を、実行の前に写し、
+    # 終わったら（例外でも）写し戻す。ブロックからは、呼び出し元の Fiber の中で動いているのと同じに見える
     class Runner
       attr_accessor :busy
 
@@ -282,22 +284,60 @@ module HogeCore
         @busy = false
         @fiber = Fiber.new do |job|
           loop do
+            f, args, ctx = job
+            Spb.restore(ctx)
             res = begin
-              [true, job[0].call(*job[1])]
+              [true, f.call(*args)]
             rescue Exception => e # rubocop:disable Lint/RescueException
               [false, e]
             end
-            job = Fiber.yield(res)
+            job = Fiber.yield([res, Spb.capture])
           end
         end
       end
 
-      def run(f, args)
-        @fiber.resume([f, args])
+      # [[成功したか, 値か例外], 実行の後の Fiber ローカルな値と storage]
+      def run(f, args, ctx)
+        @fiber.resume([f, args, ctx])
       end
     end
 
     RUNNERS_KEY = :__spinbind_hoge_core_runners
+    STORAGE = Fiber.respond_to?(:[]) && Fiber.current.respond_to?(:storage)
+
+    # 今の Fiber の Fiber ローカルな値と storage（無ければ nil。写すものが無いときに手間をかけない）
+    def self.capture
+      t = Thread.current
+      keys = t.keys
+      locals = keys.empty? ? nil : keys.map { |k| [k, t[k]] }
+      storage = nil
+      if STORAGE
+        st = Fiber.current.storage
+        storage = st unless st.nil? || st.empty?
+      end
+      locals.nil? && storage.nil? ? nil : [locals, storage]
+    end
+
+    # 今の Fiber の Fiber ローカルな値と storage を ctx（capture の結果）と同じにする（ctx に無いものは消す）
+    def self.restore(ctx)
+      locals = ctx && ctx[0]
+      storage = ctx && ctx[1]
+      t = Thread.current
+      keys = t.keys
+      unless locals.nil? && keys.empty?
+        keep = {}
+        (locals || []).each do |k, v|
+          t[k] = v
+          keep[k] = true
+        end
+        keys.each { |k| t[k] = nil unless keep.key?(k) }
+      end
+      return unless STORAGE
+      cur = Fiber.current.storage
+      return if storage.nil? && (cur.nil? || cur.empty?)
+      (storage || {}).each { |k, v| Fiber[k] = v }
+      (cur || {}).each_key { |k| Fiber[k] = nil unless storage&.key?(k) }
+    end
 
     def self.guarded(f, args)
       t = Thread.current
@@ -310,10 +350,12 @@ module HogeCore
       end
       r.busy = true
       begin
-        r.run(f, args)
+        res, after = r.run(f, args, capture)
       ensure
         r.busy = false
       end
+      restore(after)
+      res
     end
 
     def self.put_int(out, v)

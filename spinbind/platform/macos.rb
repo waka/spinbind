@@ -2,12 +2,8 @@
 #
 # - 共有ライブラリは lib<lib>.dylib。install_name は @rpath/lib<lib>.dylib にして、
 #   使う側（C# の出力ディレクトリ、アプリのバンドルなど）が置き場所を決められるようにする
-# - 公開シンボルは spb_<lib>_* だけにする（-exported_symbols_list。Mach-O の C のシンボルは先頭に _ が付く）
-# - 静的ライブラリは、ランタイムごと ld -r で 1 つの再配置可能オブジェクトにまとめ、公開するもの以外を
-#   ローカルにする（Linux の objcopy --keep-global-symbols に当たる。ld -r は -exported_symbols_list に無い
-#   シンボルを private extern にし、それをローカルにする）。複数の Spinel 製ライブラリを 1 つのアプリに
-#   静的リンクしてもランタイムのシンボルが衝突しない
-# - そのため、生成 C・shim・ランタイムのすべてを -fno-common でコンパイルする。Apple の clang は C の仮定義
+# - 公開シンボルの制御と静的ライブラリの作り方は iOS と共通（platform/apple.rb）
+# - 静的ライブラリからランタイムのシンボルを隠せるよう、生成 C・shim・ランタイムのすべてを -fno-common でコンパイルする。Apple の clang は C の仮定義
 #   （初期値の無いグローバル変数。spinel_rt.h が生成 C に置く _sp_proc_blk、ランタイムの _sp_class_name_fn など）を
 #   common シンボルにし、common は ld -r の -exported_symbols_list で隠れない（Apple の新しいリンカには、common を
 #   実体にする ld -r -d も無い）。公開されたままだと、2 つの Spinel 製ライブラリを静的リンクしたときに黙って共有される。
@@ -77,8 +73,7 @@ module Spinbind
 
       # 共有ライブラリと静的ライブラリを作る。作ったファイルのパスを返す
       def link(lib, objs, info, exports, out_dir, scratch)
-        syms = File.join(scratch, "exports.txt")
-        File.write(syms, exports.map { |e| "_" + e }.join("\n") + "\n")
+        syms = Apple.exports_file(exports, scratch)
 
         # 共有ライブラリ。未解決シンボルはリンク時に検出する（macOS の ld の既定で、-undefined error）
         shared = File.join(out_dir, "lib" + lib + ".dylib")
@@ -87,19 +82,8 @@ module Spinbind
               " -Wl,-exported_symbols_list," + Util.shq(syms)
         raise Error, "共有ライブラリのリンクに失敗しました" unless Util.run(cmd, true)
 
-        # 静的ライブラリ
-        static = File.join(out_dir, "lib" + lib + ".a")
-        combined = File.join(scratch, "combined.o")
-        [
-          "ld -r -o " + Util.shq(combined) + " " + objs.map { |o| Util.shq(o) }.join(" ") +
-            " -exported_symbols_list " + Util.shq(syms),
-          "rm -f " + Util.shq(static) + " && ar rcs " + Util.shq(static) + " " + Util.shq(combined)
-        ].each do |c|
-          raise Error, "静的ライブラリの作成に失敗しました" unless Util.run(c, true)
-        end
-
-        # 静的リンクする側が追加でリンクすべきシステムライブラリ（1 行 1 フラグ）
-        File.write(File.join(out_dir, lib + ".libs"), info.libs.join("\n") + "\n")
+        static = Apple.static_lib(cc, lib, objs, syms, out_dir, scratch, "macOS 向け")
+        Native.write_libs(out_dir, lib, info)
         [shared, static]
       end
     end

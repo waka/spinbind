@@ -42,18 +42,27 @@ module Spinbind
       "spb_" + lib + "_" + snake(entry.mod) + "_" + meth_ident(entry.meth)
     end
 
-    # "valid?" -> "Valid"、"todo_list" -> "TodoList"（英数字以外は落とす）
+    # "todo_list" -> "TodoList"、"hoge-core" -> "HogeCore"、"valid?" -> "Valid"（_ - ? ! を区切りにして落とす）
     def self.pascal(name)
       out = ""
       up = true
       name.each_char do |c|
-        if c == "_" || c == "?" || c == "!"
+        if c == "_" || c == "-" || c == "?" || c == "!"
           up = true
           next
         end
         out += up ? c.upcase : c
         up = false
       end
+      out
+    end
+
+    # "find_index" -> "findIndex"（引数名。Swift のラベルと C# の引数名）
+    def self.camel(name)
+      parts = name.split("_").reject { |w| w == "" }
+      return name if parts.empty?
+      out = parts[0]
+      parts[1, parts.length - 1].each { |w| out += w[0, 1].upcase + w[1, w.length - 1] }
       out
     end
 

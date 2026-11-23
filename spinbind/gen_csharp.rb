@@ -30,20 +30,11 @@ module Spinbind
       KEYWORDS.include?(name) ? "@" + name : name
     end
 
-    # snake_case -> camelCase（引数名）
-    def self.camel(name)
-      parts = name.split("_").reject { |w| w == "" }
-      return name if parts.empty?
-      out = parts[0]
-      parts[1, parts.length - 1].each { |w| out += w[0, 1].upcase + w[1, w.length - 1] }
-      out
-    end
-
     # Ruby のメソッド名 -> C# のメソッド名
     def self.method_name(meth)
-      return "Is" + Util.pascal(meth[0, meth.length - 1]) if meth.end_with?("?")
-      return Util.pascal(meth[0, meth.length - 1]) + "Bang" if meth.end_with?("!")
-      Util.pascal(meth)
+      return "Is" + Names.pascal(meth[0, meth.length - 1]) if meth.end_with?("?")
+      return Names.pascal(meth[0, meth.length - 1]) + "Bang" if meth.end_with?("!")
+      Names.pascal(meth)
     end
 
     def self.cs_type(t)
@@ -666,8 +657,8 @@ CS
       # 返した Proc の番号（Dispose 済みなら ObjectDisposedException）
       args.push("Id()") if e.role == "proc_call"
       e.host_params.each do |p|
-        n = ident(camel(p.name))
-        x = camel(p.name)
+        n = ident(Names.camel(p.name))
+        x = Names.camel(p.name)
         t = p.ty
         if t.proc?
           procs_cs += proc_param(e, p, n, ns, sig, pre, late, args)
@@ -877,7 +868,7 @@ CS
       body = lines.map { |l| "            " + l }.join("\n")
       if e.role == "ctor"
         # コンストラクタ: ハンドルを作る静的メソッドと、それを包む public コンストラクタ
-        names = e.host_params.map { |p| ident(camel(p.name)) }
+        names = e.host_params.map { |p| ident(Names.camel(p.name)) }
         return doc + "        public #{e.cls}(#{sig.join(", ")}) : this(new SpbHandle(SpbNew(#{names.join(", ")}))) { }\n\n" \
                "        private static IntPtr SpbNew(#{sig.join(", ")})\n        {\n#{body}\n        }\n\n" + procs_cs
       end
@@ -893,7 +884,7 @@ CS
         return out
       end
       task = "global::System.Threading.Tasks.Task"
-      names = e.host_params.map { |p| ident(camel(p.name)) }
+      names = e.host_params.map { |p| ident(Names.camel(p.name)) }
       out + "        /// <summary><c>#{e.ruby_name}</c> の async 版（スレッドプールで <see cref=\"#{name}\"/> を呼ぶ）</summary>\n" \
             "        #{mod} #{rtype == "void" ? task : "#{task}<#{rtype}>"} #{name}Async(#{sig.join(", ")}) => #{task}.Run(() => #{name}(#{names.join(", ")}));\n\n"
     end
@@ -964,8 +955,8 @@ CS
     def self.proc_param(e, p, n, ns, sig, pre, late, args)
       del = sig_delegate(p.ty.sig)
       kind = e.role == "cmethod" ? "S" : ""
-      tname = "SpbProc" + kind + method_name(e.role == "fn" ? e.meth : e.rmeth) + "_" + camel(p.name)
-      x = camel(p.name)
+      tname = "SpbProc" + kind + method_name(e.role == "fn" ? e.meth : e.rmeth) + "_" + Names.camel(p.name)
+      x = Names.camel(p.name)
       if p.ty.nullable
         # null なら、関数ポインタ・状態・解放の関数をすべて null にする（Ruby の nil）
         sig.push("#{del}? #{n}")
@@ -1012,7 +1003,7 @@ CS
     # ブロックの引数。デリゲートを BlockState に入れ（GCHandle で ctx にする）、中継のメソッドの関数ポインタと渡す。
     # 中継のメソッド（private static）のコードを返す
     def self.block_param(lib, e, ns, sig, pre, args)
-      n = e.host_params.any? { |p| camel(p.name) == "block" } ? "spbBlock" : "block"
+      n = e.host_params.any? { |p| Names.camel(p.name) == "block" } ? "spbBlock" : "block"
       del = block_delegate(e)
       sig.push("#{del} #{n}")
       pre.push("ArgumentNullException.ThrowIfNull(#{n});", "using var spbBlk = new BlockState(#{n});")

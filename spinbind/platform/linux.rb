@@ -83,8 +83,7 @@ module Spinbind
           raise Error, "静的ライブラリの作成に失敗しました" unless Util.run(c, true)
         end
 
-        # 静的リンクする側が追加でリンクすべきシステムライブラリ（1 行 1 フラグ）
-        File.write(File.join(out_dir, lib + ".libs"), info.libs.join("\n") + "\n")
+        Native.write_libs(out_dir, lib, info)
         [shared, static]
       end
     end

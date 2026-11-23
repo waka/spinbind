@@ -19,19 +19,11 @@ module Spinbind
       KEYWORDS.include?(name) ? "`" + name + "`" : name
     end
 
-    def self.camel(name)
-      parts = name.split("_").reject { |w| w == "" }
-      return name if parts.empty?
-      out = parts[0]
-      parts[1, parts.length - 1].each { |w| out += w[0, 1].upcase + w[1, w.length - 1] }
-      out
-    end
-
     # Ruby のメソッド名 -> Swift の関数名（valid? -> isValid、save! -> saveBang）
     def self.func_name(meth)
-      return ident("is" + Util.pascal(meth[0, meth.length - 1])) if meth.end_with?("?")
-      return ident(camel(meth[0, meth.length - 1]) + "Bang") if meth.end_with?("!")
-      ident(camel(meth))
+      return ident("is" + Names.pascal(meth[0, meth.length - 1])) if meth.end_with?("?")
+      return ident(Names.camel(meth[0, meth.length - 1]) + "Bang") if meth.end_with?("!")
+      ident(Names.camel(meth))
     end
 
     def self.module_name(config)
@@ -583,7 +575,7 @@ SW
       needs_args = false
       e.host_params.each do |p|
         t = p.ty
-        label = camel(p.name)
+        label = Names.camel(p.name)
         n = ident(label)
         v = "spb_" + label
         sig.push("#{n}: #{sw_type(t)}")
@@ -676,7 +668,7 @@ SW
 
       # ブロック: エスケープしないクロージャ。呼び出しの間だけ SpbBlockState に入れて ctx にする
       if e.block
-        bn = e.host_params.any? { |p| camel(p.name) == "block" } ? "spbBlock" : "block"
+        bn = e.host_params.any? { |p| Names.camel(p.name) == "block" } ? "spbBlock" : "block"
         bft = proc_fn_type(e.block, false)
         sig.push("#{bn}: #{bft}")
         args.push(tramp_closure(e.block, "SpbBlockState<#{bft}>", "run"), "Unmanaged.passUnretained(spbBlk).toOpaque()")
@@ -791,7 +783,7 @@ SW
       code = lines.map { |l| "        " + l }.join("\n") + "\n    }\n"
       if e.role == "ctor"
         # new: ハンドルを作る private な static func と、それを包む convenience init
-        labels = e.host_params.map { |p| l = camel(p.name); "#{ident(l)}: #{ident(l)}" }
+        labels = e.host_params.map { |p| l = Names.camel(p.name); "#{ident(l)}: #{ident(l)}" }
         return doc + "    public convenience init(#{sig.join(", ")}) throws {\n" \
                      "        self.init(spb#{e.cls}: try #{e.cls}.spbNew(#{labels.join(", ")}))\n    }\n\n" \
                      "    private static func spbNew(#{sig.join(", ")}) throws -> UnsafeMutableRawPointer {\n" + code
@@ -812,7 +804,7 @@ SW
       # async 版: 同じ名前で async throws。裏のスレッドで同期版を呼んで待つ（async の文脈では Swift がこちらを選ぶ）。
       # ブロックを取るものは作らない（ブロックは呼び出したスレッドで動く約束なので、裏のスレッドで動かす async 版と合わない）
       return out if e.block
-      labels = e.host_params.map { |p| l = camel(p.name); "#{ident(l)}: #{ident(l)}" }
+      labels = e.host_params.map { |p| l = Names.camel(p.name); "#{ident(l)}: #{ident(l)}" }
       recv = e.role == "method" ? "self." : "Self."
       out + "\n    /// `#{e.ruby_name}` の async 版（裏のスレッドで呼んで待つ）\n" \
             "    @available(macOS 10.15, iOS 13.0, *)\n" \

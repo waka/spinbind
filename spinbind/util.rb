@@ -96,14 +96,5 @@ module Spinbind
       mkdir_p(parent) if parent != dir
       Dir.mkdir(dir) unless File.directory?(dir)
     end
-
-    # snake_case / kebab-case を PascalCase にする
-    def self.pascal(name)
-      out = ""
-      name.split(/[_\-]/).each do |w|
-        out += w[0, 1].upcase + w[1, w.length - 1] if w.length > 0
-      end
-      out
-    end
   end
 end

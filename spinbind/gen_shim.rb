@@ -195,7 +195,10 @@ C
 #include <stdio.h>
 #include <string.h>
 
+/* 呼び出しを 1 本ずつにするロック（concurrent では使わない） */
+#ifndef SPB_CONCURRENT
 static pthread_mutex_t spb__lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
 static int spb__state;            /* 0: 未初期化, 1: 初期化済み, 2: 初期化で例外 */
 static char *spb__init_cls, *spb__init_msg;
 
@@ -465,59 +468,83 @@ static int32_t spb__run(void (*body)(void *), void *ctx, spb_error *err) {
   return rc;
 }
 
-#ifdef SP_THREADS
+#{threads_source(lib)}#{proc_runtime(lib, model)}
+#{convert_source.chomp}
+C
+      model.entries.each { |e| out += entry_source(lib, e) }
+      out += <<C
+
+SPB_API void spb_#{lib}_free(void *ptr) { free(ptr); }
+
+SPB_API void *spb_#{lib}_alloc(size_t n) { return malloc(n ? n : 1); }
+
+/* ハンドル表は GC の mark から読まれるので、書き換えは呼び出しと同じ経路で行う
+   （スレッドを使うコアでは、ディスパッチスレッドが world の中にいる間だけ書き換わる）。
+   retain / release は void なので spb__call のエラーは捨てる。本体が実行されないのは次の場合だけで、
+   どれも困らない:
+   - ディスパッチスレッドの起動や init に失敗した: それまでの呼び出しも失敗しているので、
+     ハンドルを 1 つも受け取っていない
+   - 呼び出しの中からの再入: ディスパッチスレッドの上でホストのコードは動かない（コールバックが無い）
+   - fork した子プロセス: 親から受け継いだハンドルの release が何もしないだけ。子ではもともと
+     コアを呼べず、子が終われば片付く */
+static void spb__retain_body(void *h) { spb__hretain_known(h); }
+static void spb__release_body(void *h) { spb__hrelease(h); }
+
+SPB_API void spb_#{lib}_retain(void *handle) {
+  if (!handle) return;
+  spb__call(spb__retain_body, handle, NULL);
+}
+
+SPB_API void spb_#{lib}_release(void *handle) {
+  if (!handle) return;
+  spb__call(spb__release_body, handle, NULL);
+}
+
+#{class_source(lib, model)}
+SPB_API void spb_#{lib}_error_free(spb_error *err) {
+  if (!err) return;
+  free(err->cls.ptr);
+  free(err->msg.ptr);
+  memset(err, 0, sizeof *err);
+}
+C
+      out
+    end
+
+    # スレッドを使うコア（SP_THREADS）なら、1 本ずつ（ディスパッチスレッドで実行）か concurrent（pool で並行に実行）。
+    # そうでなければ、呼び出し元のスレッドで mutex で直列化して実行する
+    def self.threads_source(lib)
+      "#ifdef SP_THREADS\n" + thread_common_source + "#ifdef SPB_CONCURRENT\n" + concurrent_source(lib) +
+        "#else\n" + serial_source + "#endif /* SPB_CONCURRENT */\n#else\n" + single_source + "#endif\n"
+    end
+
+    def self.thread_common_source
+      <<C
 #ifdef _WIN32
 #include <windows.h>
 #endif
 #ifdef __APPLE__
 #include <dlfcn.h>
 #endif
-#ifdef SPB_CONCURRENT
-/* ---- concurrent: ホストからの呼び出しを、コアの中の Spinel の Thread の組（ファサードの SpinbindPool）で並行に実行する ----
-   ホストのスレッドは依頼を待ち行列に積んで、終わるのを待つ。pool の Thread は spb__take_<lib>（blocking: worker の上で、
-   world の外で待つ）で依頼を受け取り、spb__exec_<lib>（world の中）で実行する。待ち行列を spin で見張るのは 1 本だけにし、
-   依頼を終えた Thread が見張りの役を先に押さえる（続けて来る依頼を、眠っている Thread を起こさずに拾う）。
-   ディスパッチスレッドは init と pool の起動だけをして、あとは world の外で眠る（Spinel の worker 0 は init を
-   実行した OS スレッドに縛られるので、このスレッドは残しておく） */
+/* ---- スレッドを使うコア: 1 本ずつ（ディスパッチスレッド）と concurrent（pool）に共通の部品 ---- */
+
+/* ブロックのホストの関数の実行の依頼。コアの側から、呼び出したホストのスレッドに渡して実行してもらう
+   （ブロックは呼び出したスレッドで動く。Rust のクロージャに Send が要らず、C# の UI スレッドなどの前提も崩れない） */
 typedef struct {
   void (*run)(void *);
   void *arg;
   void *done;                    /* atomic: 終わったら非 NULL */
 } spb__hostcb;
 
-typedef struct spb__req {
-  void (*body)(void *);
-  void *ctx;
-  spb_error *err;
-  int32_t rc;
-  void *done;                    /* atomic: 終わったら非 NULL */
-  spb__hostcb *cb;               /* atomic: ホストのスレッドに実行してほしいブロック（無ければ NULL） */
-  struct spb__req *next;
-} spb__req;
-
+/* 相手を待つときは、まずこの時間だけスピンしてから眠る。回数ではなく時間で区切るのは、pause 命令の
+   長さが CPU によって 10 倍ほど違うため（約 10 ns から約 40 ns）。短すぎると連続した呼び出しのたびに
+   相手が眠って起こす手間（数十 µs）がかかり、長すぎると間隔を空けた呼び出しのたびに CPU を空費する。
+   10 µs にすると、連続した呼び出しの速さはほぼ変えずに（1 本から約 0.5 µs/回）、1 ms おきの呼び出しで
+   余分に使う CPU が 4000 回スピン（このときの pause 約 10 ns で約 40 µs）の半分以下（約 60 µs/回）になった。
+   5 µs では連続した呼び出しでも相手が眠り始め、20 µs では空費が 80 µs/回を超えた */
 #ifndef SPB__SPIN_NS
 #define SPB__SPIN_NS 10000
 #endif
-/* pool の Thread の数の下限（ファサードの SpinbindPool.start に渡す数と同じ） */
-#define SPB__POOL_MIN 2
-/* 依頼が無いまま待つのはこの時間まで。過ぎたら Thread.pass で同じ worker のほかの Thread に順番を譲る。
-   長くすると、同じ worker に乗った Thread（足したばかりの pool の Thread も）が動き出すまでの遅れが延びる */
-#define SPB__TAKE_WAIT_NS 1000000
-
-static pthread_mutex_t spb__qlock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t spb__qcv = PTHREAD_COND_INITIALIZER;   /* 依頼が積まれた（pool の Thread が待つ） */
-static pthread_cond_t spb__hcv = PTHREAD_COND_INITIALIZER;   /* 依頼が終わった / ブロックの依頼が来た（ホストが待つ） */
-static pthread_cond_t spb__bcv = PTHREAD_COND_INITIALIZER;   /* ブロックが終わった（pool の Thread が待つ） */
-static spb__req *spb__qhead, *spb__qtail; /* qlock の下で（qhead は見張りの Thread がロックなしでも読む） */
-static int spb__spinner;         /* atomic: 待ち行列を spin で見張っている Thread がいるか */
-static int spb__qsleepers;       /* qlock の下で: 依頼を眠って待っている pool の Thread の数 */
-static int spb__hsleepers;       /* atomic: spb__hcv で眠っているホストのスレッドの数 */
-static int spb__bsleepers;       /* atomic: spb__bcv で眠っている pool の Thread の数 */
-static int spb__total, spb__busy;    /* qlock の下で: pool の Thread の数と、依頼を実行中の数 */
-static pthread_once_t spb__once = PTHREAD_ONCE_INIT;
-static pthread_t spb__thread;
-static int spb__start_failed;
-static int spb__forked;          /* atomic: fork した子プロセスの中（ディスパッチスレッドがいない） */
 
 static inline void spb__pause(void) {
 #if defined(__x86_64__) || defined(__i386__)
@@ -533,8 +560,11 @@ static int64_t spb__now_ns(void) {
   return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
-/* cv で眠っているもの（*sleepers が非 0）がいれば起こす。値を書いた後に呼ぶ（どちらも seq_cst） */
-static void spb__wake_all(int *sleepers, pthread_cond_t *cv) {
+/* 待ち合わせの条件変数はすべてこのロックで使う */
+static pthread_mutex_t spb__qlock = PTHREAD_MUTEX_INITIALIZER;
+
+/* cv で眠っているもの（*sleepers が非 0）がいれば起こす。値を書いた後に呼ぶ（どちらも seq_cst にして取りこぼさない） */
+static void spb__wake(int *sleepers, pthread_cond_t *cv) {
   if (__atomic_load_n(sleepers, __ATOMIC_SEQ_CST)) {
     pthread_mutex_lock(&spb__qlock);
     pthread_cond_broadcast(cv);
@@ -542,7 +572,8 @@ static void spb__wake_all(int *sleepers, pthread_cond_t *cv) {
   }
 }
 
-/* *a か *b（b は NULL 可）が非 NULL になるまで待つ。まず SPB__SPIN_NS だけスピンし、来なければ cv で眠る */
+/* *a か *b（b は NULL 可）が非 NULL になるまで待つ。まず最大 SPB__SPIN_NS だけスピンし、来なければ cv で眠る。
+   眠る間は *sleepers を 1 つ増やす。起こす側は値を書いてから *sleepers を見るので、どちらも seq_cst にして取りこぼさない */
 static void spb__wait2(void *const *a, void *const *b, int *sleepers, pthread_cond_t *cv) {
   int64_t until = 0;
   for (int i = 0;; i++) {
@@ -561,6 +592,84 @@ static void spb__wait2(void *const *a, void *const *b, int *sleepers, pthread_co
   __atomic_sub_fetch(sleepers, 1, __ATOMIC_SEQ_CST);
   pthread_mutex_unlock(&spb__qlock);
 }
+
+static pthread_once_t spb__once = PTHREAD_ONCE_INIT;
+static pthread_t spb__thread;
+static int spb__start_failed;
+static int spb__forked;          /* atomic: fork した子プロセスの中（ディスパッチスレッドがいない） */
+
+/* ディスパッチスレッドの本体（1 本ずつ / concurrent のそれぞれで定義する） */
+static void *spb__dispatch_main(void *arg);
+
+#ifndef _WIN32
+/* 子プロセスには fork したスレッドしか残らない。ディスパッチスレッドを待つと戻らないので、呼び出しを断る */
+static void spb__atfork_child(void) { __atomic_store_n(&spb__forked, 1, __ATOMIC_RELAXED); }
+#endif
+
+/* 初回の呼び出しで、ディスパッチスレッドを起こす */
+static void spb__start(void) {
+#ifdef _WIN32
+  /* DLL を FreeLibrary で外させない（Linux はリンク時の -z nodelete）。ディスパッチスレッドとコアの
+     Thread（concurrent では pool の Thread も）は止められないので、外すと解放されたコードの上で動き続けてしまう。
+     UCRT の _beginthreadex もスレッドが動いている間はモジュールの参照を持つが、CRT の内部の
+     ふるまいに頼らないよう、ここで明示的に固定する */
+  HMODULE self;
+  GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                     (LPCWSTR)(void *)spb__start, &self);
+#else
+#ifdef __APPLE__
+  /* macOS のリンカには -z nodelete が無いので、自分自身を RTLD_NODELETE で開き直して dlclose で外させない */
+  Dl_info di;
+  if (dladdr((const void *)spb__start, &di) && di.dli_fname) dlopen(di.dli_fname, RTLD_NOW | RTLD_NODELETE);
+#endif
+  pthread_atfork(NULL, NULL, spb__atfork_child);
+#endif
+  pthread_attr_t a;
+  if (pthread_attr_init(&a) != 0) { spb__start_failed = 1; return; }
+  /* プロセスのメインスレッドと同じ程度のスタックを持たせる */
+  pthread_attr_setstacksize(&a, (size_t)8 << 20);
+  pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+  if (pthread_create(&spb__thread, &a, spb__dispatch_main, NULL) != 0) spb__start_failed = 1;
+  pthread_attr_destroy(&a);
+}
+C
+    end
+
+    def self.concurrent_source(lib)
+      <<C
+/* ---- concurrent: ホストからの呼び出しを、コアの中の Spinel の Thread の組（ファサードの SpinbindPool）で並行に実行する ----
+   ホストのスレッドは依頼を待ち行列に積んで、終わるのを待つ。pool の Thread は spb__take_<lib>（blocking: worker の上で、
+   world の外で待つ）で依頼を受け取り、spb__exec_<lib>（world の中）で実行する。待ち行列を spin で見張るのは 1 本だけにし、
+   依頼を終えた Thread が見張りの役を先に押さえる（続けて来る依頼を、眠っている Thread を起こさずに拾う）。
+   ディスパッチスレッドは init と pool の起動だけをして、あとは world の外で眠る（Spinel の worker 0 は init を
+   実行した OS スレッドに縛られるので、このスレッドは残しておく） */
+typedef struct spb__req {
+  void (*body)(void *);
+  void *ctx;
+  spb_error *err;
+  int32_t rc;
+  void *done;                    /* atomic: 終わったら非 NULL */
+  spb__hostcb *cb;               /* atomic: ホストのスレッドに実行してほしいブロック（無ければ NULL） */
+  struct spb__req *next;
+} spb__req;
+
+/* pool の Thread の数の下限（spinbind の Facade::POOL_MIN。ファサードの SpinbindPool.start にこの数を渡す） */
+#define SPB__POOL_MIN #{Facade::POOL_MIN}
+/* 依頼が無いまま待つのはこの時間まで。過ぎたら Thread.pass で同じ worker のほかの Thread に順番を譲る。
+   長くすると、同じ worker に乗った Thread（足したばかりの pool の Thread も）が動き出すまでの遅れが延びる */
+#define SPB__TAKE_WAIT_NS 1000000
+
+static pthread_cond_t spb__qcv = PTHREAD_COND_INITIALIZER;   /* 依頼が積まれた（pool の Thread が待つ） */
+static pthread_cond_t spb__hcv = PTHREAD_COND_INITIALIZER;   /* 依頼が終わった / ブロックの依頼が来た（ホストが待つ） */
+static pthread_cond_t spb__bcv = PTHREAD_COND_INITIALIZER;   /* ブロックが終わった（pool の Thread が待つ） */
+static spb__req *spb__qhead, *spb__qtail; /* qlock の下で（qhead は見張りの Thread がロックなしでも読む） */
+static int spb__spinner;         /* atomic: 待ち行列を spin で見張っている Thread がいるか */
+static int spb__qsleepers;       /* qlock の下で: 依頼を眠って待っている pool の Thread の数 */
+static int spb__hsleepers;       /* atomic: spb__hcv で眠っているホストのスレッドの数 */
+static int spb__bsleepers;       /* atomic: spb__bcv で眠っている pool の Thread の数 */
+static int spb__total, spb__busy;    /* qlock の下で: pool の Thread の数と、依頼を実行中の数 */
+
+
 
 /* ---- Spinel の Thread -> 実行中の依頼（ブロックを、依頼を出したホストのスレッドに渡すため）----
    同じ worker の上で複数の Thread が入れ替わって動くので、OS スレッドごとの変数ではなく、Thread で引く */
@@ -685,7 +794,7 @@ size_t spb__exec_#{lib}(size_t p) {
   size_t hold = __atomic_compare_exchange_n(&spb__spinner, &e, 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
   /* done を立てた後の r はホストのスタックから消えうるので触らない */
   __atomic_store_n(&r->done, (void *)r, __ATOMIC_SEQ_CST);
-  spb__wake_all(&spb__hsleepers, &spb__hcv);
+  spb__wake(&spb__hsleepers, &spb__hcv);
   return hold;
 }
 
@@ -706,7 +815,7 @@ static void spb__post(spb__hostcb *job, void (*run)(void *), void *arg) {
     return;
   }
   __atomic_store_n(&r->cb, job, __ATOMIC_SEQ_CST);
-  spb__wake_all(&spb__hsleepers, &spb__hcv);
+  spb__wake(&spb__hsleepers, &spb__hcv);
 }
 
 /* spb__post で頼んだものが終わるのを待つ（ファサードから FFI で。blocking: world の外）。最大 SPB__TAKE_WAIT_NS だけ待ち、
@@ -743,7 +852,7 @@ static void spb__host_wait(spb__req *r) {
       cb->run(cb->arg);
       /* done を立てた後の cb は pool の Thread のスタックから消えうるので触らない */
       __atomic_store_n(&cb->done, (void *)cb, __ATOMIC_SEQ_CST);
-      spb__wake_all(&spb__bsleepers, &spb__bcv);
+      spb__wake(&spb__bsleepers, &spb__bcv);
       continue;
     }
     if (__atomic_load_n(&r->done, __ATOMIC_ACQUIRE)) return;
@@ -782,30 +891,6 @@ static void *spb__dispatch_main(void *arg) {
   return NULL;
 }
 
-#ifndef _WIN32
-static void spb__atfork_child(void) { __atomic_store_n(&spb__forked, 1, __ATOMIC_RELAXED); }
-#endif
-
-static void spb__start(void) {
-#ifdef _WIN32
-  /* DLL を FreeLibrary で外させない（ディスパッチスレッドと pool・コアの Thread は止められない） */
-  HMODULE self;
-  GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-                     (LPCWSTR)(void *)spb__start, &self);
-#else
-#ifdef __APPLE__
-  Dl_info di;
-  if (dladdr((const void *)spb__start, &di) && di.dli_fname) dlopen(di.dli_fname, RTLD_NOW | RTLD_NODELETE);
-#endif
-  pthread_atfork(NULL, NULL, spb__atfork_child);
-#endif
-  pthread_attr_t a;
-  if (pthread_attr_init(&a) != 0) { spb__start_failed = 1; return; }
-  pthread_attr_setstacksize(&a, (size_t)8 << 20);
-  pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
-  if (pthread_create(&spb__thread, &a, spb__dispatch_main, NULL) != 0) spb__start_failed = 1;
-  pthread_attr_destroy(&a);
-}
 
 /* 依頼を待ち行列に積んで終わるのを待つ。ほかのスレッドの呼び出しとは並行に進む（全体のロックは無い）。
    ブロックの中からの再入も、ふつうの依頼として積む（空いている pool の Thread が実行する） */
@@ -831,20 +916,16 @@ static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
   spb__host_wait(&r);
   return r.rc;
 }
-#else
+C
+    end
+
+    def self.serial_source
+      <<C
 /* ---- スレッドを使うコア: ディスパッチスレッド ----
    Spinel の worker 0 は init を実行した OS スレッドに縛られ、GC の stop-the-world は
    その worker が safepoint に来るか world の外に出るのを待つ。そこで shim 専用の
    スレッドを 1 本立てて init もすべての呼び出しもそこで実行し、ホストのスレッドは
    依頼を置いて完了を待つだけにする。ディスパッチスレッドは依頼を待つ間 world の外に出る */
-/* ブロックのホストの関数の実行の依頼。ディスパッチスレッドから、呼び出したホストのスレッドに渡して実行してもらう
-   （ブロックは呼び出したスレッドで動く。Rust のクロージャに Send が要らず、C# の UI スレッドなどの前提も崩れない） */
-typedef struct {
-  void (*run)(void *);
-  void *arg;
-  void *done;                    /* atomic: 終わったら非 NULL */
-} spb__hostcb;
-
 typedef struct {
   void (*body)(void *);
   void *ctx;
@@ -857,69 +938,13 @@ typedef struct {
 /* 依頼の受け渡しは 1 件のスロット。待つ側はまず短くスピンし、来なければ条件変数で眠る。
    通知は相手が眠っているときだけ送る（眠る前に立てるフラグと、スロットへの書き込みを
    どちらも seq_cst にして、取りこぼしを防ぐ） */
-static pthread_mutex_t spb__qlock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t spb__qcv = PTHREAD_COND_INITIALIZER;   /* 依頼が置かれた */
 static pthread_cond_t spb__dcv = PTHREAD_COND_INITIALIZER;   /* 依頼が終わった */
 static spb__req *spb__pending;   /* atomic */
 static int spb__disp_sleeping;   /* atomic: ディスパッチスレッドが qcv で眠っている */
 static int spb__host_sleeping;   /* atomic: ホストのスレッドが dcv で眠っている */
-static pthread_once_t spb__once = PTHREAD_ONCE_INIT;
-static pthread_t spb__thread;
-static int spb__start_failed;
-static int spb__forked;          /* atomic: fork した子プロセスの中（ディスパッチスレッドがいない） */
-/* 相手を待つときは、まずこの時間だけスピンしてから眠る。回数ではなく時間で区切るのは、pause 命令の
-   長さが CPU によって 10 倍ほど違うため（約 10 ns から約 40 ns）。短すぎると連続した呼び出しのたびに
-   相手が眠って起こす手間（数十 µs）がかかり、長すぎると間隔を空けた呼び出しのたびに CPU を空費する。
-   10 µs にすると、連続した呼び出しの速さはほぼ変えずに（1 本から約 0.5 µs/回）、1 ms おきの呼び出しで
-   余分に使う CPU が 4000 回スピン（このときの pause 約 10 ns で約 40 µs）の半分以下（約 60 µs/回）になった。
-   5 µs では連続した呼び出しでも相手が眠り始め、20 µs では空費が 80 µs/回を超えた */
-#ifndef SPB__SPIN_NS
-#define SPB__SPIN_NS 10000
-#endif
 
-static inline void spb__pause(void) {
-#if defined(__x86_64__) || defined(__i386__)
-  __builtin_ia32_pause();
-#elif defined(__aarch64__)
-  __asm__ __volatile__("yield");
-#endif
-}
 
-static int64_t spb__now_ns(void) {
-  struct timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
-}
-
-/* 相手が眠っていれば起こす */
-static void spb__wake(int *sleeping, pthread_cond_t *cv) {
-  if (__atomic_load_n(sleeping, __ATOMIC_SEQ_CST)) {
-    pthread_mutex_lock(&spb__qlock);
-    pthread_cond_broadcast(cv);
-    pthread_mutex_unlock(&spb__qlock);
-  }
-}
-
-/* *a か *b（b は NULL 可）が非 NULL になるまで待つ。まず最大 SPB__SPIN_NS だけスピンし、来なければ cv で眠る。
-   眠る前に *sleeping を立てる。起こす側は値を書いてから *sleeping を見るので、どちらも seq_cst にして取りこぼさない */
-static void spb__wait2(void *const *a, void *const *b, int *sleeping, pthread_cond_t *cv) {
-  int64_t until = 0;
-  for (int i = 0;; i++) {
-    if (__atomic_load_n(a, __ATOMIC_ACQUIRE) || (b && __atomic_load_n(b, __ATOMIC_ACQUIRE))) return;
-    spb__pause();
-    if ((i & 31) == 31) {
-      int64_t t = spb__now_ns();
-      if (!until) until = t + SPB__SPIN_NS;
-      else if (t >= until) break;
-    }
-  }
-  pthread_mutex_lock(&spb__qlock);
-  __atomic_store_n(sleeping, 1, __ATOMIC_SEQ_CST);
-  while (!__atomic_load_n(a, __ATOMIC_SEQ_CST) && !(b && __atomic_load_n(b, __ATOMIC_SEQ_CST)))
-    pthread_cond_wait(cv, &spb__qlock);
-  __atomic_store_n(sleeping, 0, __ATOMIC_RELAXED);
-  pthread_mutex_unlock(&spb__qlock);
-}
 
 /* ディスパッチスレッドが待つ: 新しい依頼（spb__pending）か、*also が非 NULL になるまで（also は NULL 可） */
 static void spb__disp_wait(void *const *also) {
@@ -990,37 +1015,6 @@ static void spb__host_wait(spb__req *r) {
   }
 }
 
-#ifndef _WIN32
-/* 子プロセスには fork したスレッドしか残らない。ディスパッチスレッドを待つと戻らないので、呼び出しを断る */
-static void spb__atfork_child(void) { __atomic_store_n(&spb__forked, 1, __ATOMIC_RELAXED); }
-#endif
-
-static void spb__start(void) {
-#ifdef _WIN32
-  /* DLL を FreeLibrary で外させない（Linux はリンク時の -z nodelete）。ディスパッチスレッドとコアの
-     Thread は止められないので、外すと解放されたコードの上で動き続けてしまう。
-     UCRT の _beginthreadex もスレッドが動いている間はモジュールの参照を持つが、CRT の内部の
-     ふるまいに頼らないよう、ここで明示的に固定する */
-  HMODULE self;
-  GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-                     (LPCWSTR)(void *)spb__start, &self);
-#else
-#ifdef __APPLE__
-  /* macOS のリンカには -z nodelete が無いので、自分自身を RTLD_NODELETE で開き直して dlclose で外させない
-     （ディスパッチスレッドとコアの Thread は止められないので、外すと解放されたコードの上で動き続けてしまう） */
-  Dl_info di;
-  if (dladdr((const void *)spb__start, &di) && di.dli_fname) dlopen(di.dli_fname, RTLD_NOW | RTLD_NODELETE);
-#endif
-  pthread_atfork(NULL, NULL, spb__atfork_child);
-#endif
-  pthread_attr_t a;
-  if (pthread_attr_init(&a) != 0) { spb__start_failed = 1; return; }
-  /* プロセスのメインスレッドと同じ程度のスタックを持たせる */
-  pthread_attr_setstacksize(&a, (size_t)8 << 20);
-  pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
-  if (pthread_create(&spb__thread, &a, spb__dispatch_main, NULL) != 0) spb__start_failed = 1;
-  pthread_attr_destroy(&a);
-}
 
 /* このホストのスレッドが呼び出しの中にいる深さ（ブロックの中からの再入を見分ける） */
 static __thread int spb__host_depth;
@@ -1055,8 +1049,11 @@ static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
   if (outer) pthread_mutex_unlock(&spb__lock);
   return r.rc;
 }
-#endif /* SPB_CONCURRENT */
-#else
+C
+    end
+
+    def self.single_source
+      <<C
 /* ---- スレッドを使わないコア: 呼び出し元のスレッドで、mutex で直列化して実行する ---- */
 /* このスレッドが呼び出しの中にいる深さ。ブロックの中のホストの関数からの再入は、ロックを取らずにその場で
    実行する（ロックは自分が持っているので、取り直すとデッドロックする） */
@@ -1075,8 +1072,12 @@ static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
 
 /* ブロックのホストの関数は、呼び出したこのスレッドでそのまま実行する */
 static void spb__host_run(void (*run)(void *), void *arg) { run(arg); }
-#endif
-#{proc_runtime(lib, model)}
+C
+    end
+
+    # ホストの値と Spinel の値の変換（引数の組み立てと、戻り値のコピー）
+    def self.convert_source
+      <<'C'
 static void *spb__alloc(size_t n) {
   void *p = malloc(n ? n : 1);
   if (!p) sp_raise_cls("NoMemoryError", "spinbind: failed to allocate memory");
@@ -1206,44 +1207,6 @@ static void spb__out_obj_array(sp_PtrArray *a, spb_list *o, const char *nil_msg)
   o->len = n;
 }
 C
-      model.entries.each { |e| out += entry_source(lib, e) }
-      out += <<C
-
-SPB_API void spb_#{lib}_free(void *ptr) { free(ptr); }
-
-SPB_API void *spb_#{lib}_alloc(size_t n) { return malloc(n ? n : 1); }
-
-/* ハンドル表は GC の mark から読まれるので、書き換えは呼び出しと同じ経路で行う
-   （スレッドを使うコアでは、ディスパッチスレッドが world の中にいる間だけ書き換わる）。
-   retain / release は void なので spb__call のエラーは捨てる。本体が実行されないのは次の場合だけで、
-   どれも困らない:
-   - ディスパッチスレッドの起動や init に失敗した: それまでの呼び出しも失敗しているので、
-     ハンドルを 1 つも受け取っていない
-   - 呼び出しの中からの再入: ディスパッチスレッドの上でホストのコードは動かない（コールバックが無い）
-   - fork した子プロセス: 親から受け継いだハンドルの release が何もしないだけ。子ではもともと
-     コアを呼べず、子が終われば片付く */
-static void spb__retain_body(void *h) { spb__hretain_known(h); }
-static void spb__release_body(void *h) { spb__hrelease(h); }
-
-SPB_API void spb_#{lib}_retain(void *handle) {
-  if (!handle) return;
-  spb__call(spb__retain_body, handle, NULL);
-}
-
-SPB_API void spb_#{lib}_release(void *handle) {
-  if (!handle) return;
-  spb__call(spb__release_body, handle, NULL);
-}
-
-#{class_source(lib, model)}
-SPB_API void spb_#{lib}_error_free(spb_error *err) {
-  if (!err) return;
-  free(err->cls.ptr);
-  free(err->msg.ptr);
-  memset(err, 0, sizeof *err);
-}
-C
-      out
     end
 
     def self.entry_source(lib, e)

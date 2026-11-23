@@ -71,20 +71,8 @@ module Spinbind
 
       # 静的ライブラリを作る。作ったファイルのパスを返す
       def link(lib, objs, info, exports, out_dir, scratch)
-        syms = File.join(scratch, "exports.txt")
-        File.write(syms, exports.map { |e| "_" + e }.join("\n") + "\n")
-        static = File.join(out_dir, "lib" + lib + ".a")
-        combined = File.join(scratch, "combined.o")
-        # clang 経由で ld -r を呼ぶ（-target から CPU とプラットフォームが決まる）。-r ではシステムライブラリはつながない
-        [
-          @cc + " -r -nostdlib -o " + Util.shq(combined) + " " + objs.map { |o| Util.shq(o) }.join(" ") +
-            " -Wl,-exported_symbols_list," + Util.shq(syms),
-          "rm -f " + Util.shq(static) + " && xcrun ar rcs " + Util.shq(static) + " " + Util.shq(combined)
-        ].each do |c|
-          raise Error, "#{@label} 向けの静的ライブラリの作成に失敗しました" unless Util.run(c, true)
-        end
-        # 静的リンクする側が追加でリンクすべきシステムライブラリ（1 行 1 フラグ）
-        File.write(File.join(out_dir, lib + ".libs"), info.libs.join("\n") + "\n")
+        static = Apple.static_lib(@cc, lib, objs, Apple.exports_file(exports, scratch), out_dir, scratch, "#{@label} 向け")
+        Native.write_libs(out_dir, lib, info)
         [static]
       end
     end

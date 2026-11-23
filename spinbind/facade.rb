@@ -58,7 +58,7 @@ module Spinbind
     PROCS_MODULE = "SpinbindProcs"
     # concurrent: ホストからの依頼を実行する Spinel の Thread の組（shim の待ち行列から受け取って実行する）
     POOL_MODULE = "SpinbindPool"
-    # pool の Thread の数の下限（依頼が無い間もこれだけは残る。shim の SPB__POOL_MIN と同じ）
+    # pool の Thread の数の下限（依頼が無い間もこれだけは残る。shim の SPB__POOL_MIN はこの値から生成する）
     POOL_MIN = 2
     FILE = "spinbind_facade.rb"
 

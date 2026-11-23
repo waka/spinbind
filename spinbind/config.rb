@@ -96,16 +96,16 @@ module Spinbind
         raise Error, "Rust のクレート名 `#{@rust_crate}` は組み込みクレートと衝突します。[spinbind.rust] crate で別の名前を指定してください"
       end
 
-      @csharp_namespace = str_or(toml.get("spinbind.csharp", "namespace"), Util.pascal(@package))
+      @csharp_namespace = str_or(toml.get("spinbind.csharp", "namespace"), Names.pascal(@package))
       # 名前空間は C# のコードと csproj のファイル名（<namespace>.csproj）にそのまま入る
       @csharp_namespace.split(".", -1).each { |seg| check_ident(seg, "[spinbind.csharp] namespace の `#{@csharp_namespace}` の") }
 
       # Swift のモジュール名（C のヘッダを読み込むモジュールは C<module>）。パッケージとディレクトリの名前にも使う
-      @swift_module = str_or(toml.get("spinbind.swift", "module"), Util.pascal(@package))
+      @swift_module = str_or(toml.get("spinbind.swift", "module"), Names.pascal(@package))
       check_ident(@swift_module, "[spinbind.swift] module")
 
       # Ruby: 公開するモジュール・クラスを入れる名前空間のモジュール（HogeCore::Hoge.add）と、gem の名前（require する名前）
-      @ruby_module = str_or(toml.get("spinbind.ruby", "module"), Util.pascal(@package))
+      @ruby_module = str_or(toml.get("spinbind.ruby", "module"), Names.pascal(@package))
       check_ident(@ruby_module, "[spinbind.ruby] module")
       unless @ruby_module[0] >= "A" && @ruby_module[0] <= "Z"
         raise Error, "[spinbind.ruby] module `#{@ruby_module}` は大文字で始めてください（Ruby の定数名）"

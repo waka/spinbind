@@ -44,6 +44,11 @@ module Spinbind
     # macos は macOS の上だけ。ios は macOS の上で Xcode の clang でクロスビルドする）
     BUILD_HOSTS = { "linux" => ["linux"], "windows" => ["linux"], "macos" => ["macos"], "ios" => ["macos"] }
 
+    # 静的リンクする側が追加でリンクすべきシステムライブラリ（<lib>.libs。1 行 1 フラグ）を書く
+    def self.write_libs(out_dir, lib, info)
+      File.write(File.join(out_dir, lib + ".libs"), info.libs.join("\n") + "\n")
+    end
+
     # 非 PIC のアーカイブ / オブジェクトのパスを PIC 版に変える（foo.a -> foo_pic.a）
     def self.pic_path(path)
       dot = path.rindex(".")

@@ -4,3 +4,4 @@
 /examples/bindings/native/*/
 /examples/bindings/swift/*/C*.xcframework/
 /examples/bindings/swift/*/C*.libs
+/examples/bindings/kotlin/jniLibs/

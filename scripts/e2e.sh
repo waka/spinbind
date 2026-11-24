@@ -7,12 +7,14 @@
 # rustup に x86_64-pc-windows-gnu ターゲットがあれば、Linux から Windows 向けにクロスビルドして実行する。
 # Swift は swift（swiftly で入れたものなら ~/.local/share/swiftly）があれば実行する。
 # Ruby は ruby があれば実行する（ffi gem が無ければ ~/.cache/spinbind/ruby-gems に入れる）。
+# Kotlin は kotlinc と java があれば、JVM で実行する（生成には JDK の jni.h が要る。JAVA_HOME か PATH の javac から探す）。
+# Android は NDK（ANDROID_NDK_HOME か ANDROID_NDK_ROOT）があれば、examples/core を Android 向けに生成してリンクまで確かめる。
 #
 #   scripts/e2e.sh              全部（gen → c → 残りの段階を並列に）
 #   scripts/e2e.sh STAGE...     指定した段階だけを順に（CI はジョブごとに 1 つずつ）
 #
-# 段階: gen（全部のコアを並列に生成）、c、rust、rust-win、rust-xgnu、csharp、swift、ruby。
-# gen 以外は、生成済みのバインディングを使う。
+# 段階: gen（全部のコアを並列に生成）、c、rust、rust-win、rust-xgnu、csharp、swift、ruby、kotlin、android。
+# gen と android 以外は、生成済みのバインディングを使う（android は Spinel のソースと spinbind の実行ファイルが要る）。
 #
 # spinel / spin が PATH に無い場合は SPINEL_PATH で場所を指定する。
 set -eu
@@ -218,6 +220,63 @@ stage_swift() {
   done
 }
 
+# ---- kotlin: Linux の共有ライブラリ（JNI のグルー入り）を、JVM の Kotlin のアプリから読み込んで実行する ----
+KOTLIN_APPS="examples/app/kotlin test/e2e/kinds_kotlin test/e2e/objs_kotlin test/e2e/inh_kotlin test/e2e/thr_kotlin"
+stage_kotlin() {
+  KOTLINC=${KOTLINC:-$(command -v kotlinc || true)}
+  JAVA=java
+  [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ] && JAVA="$JAVA_HOME/bin/java"
+  if [ -z "$KOTLINC" ] || ! command -v "$JAVA" > /dev/null 2>&1; then
+    echo "e2e: Kotlin の確認をスキップ（kotlinc か java が無い）"
+    return 0
+  fi
+  for app in $KOTLIN_APPS; do
+    case "$app" in
+      examples/*) b="$ROOT/examples/bindings" ;;
+      *) b="$ROOT/$(dirname "$app")/$(basename "$app" _kotlin)_core/bindings" ;;
+    esac
+    jar="$TMP/kotlin_$(basename "$app").jar"
+    if ! "$KOTLINC" -nowarn "$app/Main.kt" "$b"/kotlin/src/*/*.kt -include-runtime -d "$jar" > "$jar.log" 2>&1; then
+      cat "$jar.log" >&2
+      echo "e2e: Kotlin $app のコンパイルに失敗しました" >&2
+      exit 1
+    fi
+    check "Kotlin $app" . "$app/expected.txt" timeout 600 "$JAVA" -Djava.library.path="$b/native/$RID" -jar "$jar"
+  done
+}
+
+# ---- android: examples/core を Android 向け（Kotlin のグルー入り）に生成し、NDK で C のアプリをリンクする ----
+# Android の上での実行は確かめない（エミュレーターが要る）。gen で作った spinbind の実行ファイルを使う
+stage_android() {
+  ndk=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}
+  if [ -z "$ndk" ]; then
+    echo "e2e: Android の確認をスキップ（ANDROID_NDK_HOME も ANDROID_NDK_ROOT も無い）"
+    return 0
+  fi
+  case "$(uname -s)" in Darwin) host=darwin-x86_64 ;; *) host=linux-x86_64 ;; esac
+  bin="$ndk/toolchains/llvm/prebuilt/$host/bin"
+  d="$TMP/android"
+  rm -rf "$d" && mkdir -p "$d"
+  cp -R examples/core "$d/core"
+  rm -rf "$d/core/build/spinbind"
+  sed -i.bak -e "s#path = \"../..\"#path = \"$ROOT\"#" -e 's#^targets = .*#targets = ["kotlin"]#' -e 's#^platforms = .*#platforms = ["android"]#' "$d/core/spin.toml"
+  (cd "$d/core" && "$ROOT/examples/core/build/bin/spinbind")
+  n="$d/bindings/native"
+  for p in android-arm64:aarch64:arm64-v8a android-x64:x86_64:x86_64; do
+    rid=${p%%:*}; rest=${p#*:}; triple=${rest%%:*}; abi=${rest#*:}
+    so="$n/$rid/libhoge_core.so"
+    "$bin/$triple-linux-android34-clang" -O1 -Wall -I"$n" examples/app/c/main.c -L"$n/$rid" -lhoge_core -o "$TMP/android_$rid"
+    # 公開するのは spb_* と JNI のグルー（Java_*）だけ
+    bad=$("$bin/llvm-nm" -D --defined-only "$so" | awk '{print $3}' | grep -v -e '^spb_hoge_core_' -e '^Java_hogecore_SpbNative_' || true)
+    [ -z "$bad" ] || { echo "e2e: Android $rid が余計なシンボルを公開しています: $bad" >&2; exit 1; }
+    "$bin/llvm-nm" -D --defined-only "$so" | grep -q ' Java_hogecore_SpbNative_f0$' || { echo "e2e: Android $rid に JNI のグルーがありません" >&2; exit 1; }
+    # 16 KB のページサイズの端末でも読み込める（LOAD のアラインメントが 16 KB）
+    "$bin/llvm-readelf" -l "$so" | awk '$1 == "LOAD" { print $NF }' | grep -qvx 0x4000 && { echo "e2e: Android $rid の LOAD のアラインメントが 16 KB ではありません" >&2; exit 1; }
+    cmp -s "$so" "$d/bindings/kotlin/jniLibs/$abi/libhoge_core.so" || { echo "e2e: jniLibs/$abi に $rid のライブラリがありません" >&2; exit 1; }
+    echo "e2e: Android $rid ok"
+  done
+}
+
 # ---- ruby: Linux の共有ライブラリを ffi gem で読み込んで実行する ----
 stage_ruby() {
   if ! command -v ruby > /dev/null 2>&1; then
@@ -253,7 +312,9 @@ run_stage() {
     csharp) stage_csharp ;;
     swift) stage_swift ;;
     ruby) stage_ruby ;;
-    *) echo "e2e: 未知の段階: $1（gen / c / rust / rust-win / rust-xgnu / csharp / swift / ruby）" >&2; exit 2 ;;
+    kotlin) stage_kotlin ;;
+    android) stage_android ;;
+    *) echo "e2e: 未知の段階: $1（gen / c / rust / rust-win / rust-xgnu / csharp / swift / ruby / kotlin / android）" >&2; exit 2 ;;
   esac
 }
 
@@ -272,7 +333,7 @@ stage_c
 echo "e2e: c $(( $(date +%s) - t )) 秒"
 prepare_windows
 pids=""
-for s in rust rust-win rust-xgnu csharp swift ruby; do
+for s in rust rust-win rust-xgnu csharp swift ruby kotlin android; do
   (t=$(date +%s); run_stage "$s"; echo "e2e: $s $(( $(date +%s) - t )) 秒") > "$TMP/stage_$s.log" 2>&1 &
   pids="$pids $!:$s"
 done

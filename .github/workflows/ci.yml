@@ -66,7 +66,13 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.cache/spinbind
-          key: spinbind-windows-rt-${{ env.SPINEL_COMMIT }}-${{ hashFiles('spinbind/spinbind/platform/windows.rb', 'spinbind/spinbind/platform/cross_runtime.rb') }}
+          key: spinbind-windows-rt-${{ env.SPINEL_COMMIT }}-${{ hashFiles('spinbind/spinbind/platform/windows.rb', 'spinbind/spinbind/platform/android.rb', 'spinbind/spinbind/platform/cross_runtime.rb') }}
+
+      # Kotlin のグルー（JNI）のビルドに JDK の jni.h が要る
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
 
       - name: Add Spinel to PATH
         run: echo "$GITHUB_WORKSPACE/spinel/bin" >> "$GITHUB_PATH"
@@ -83,6 +89,12 @@ jobs:
         run: |
           git status --porcelain
           git diff --exit-code
+
+      # examples/core を Android 向けに生成して、NDK で C のアプリをリンクする（ランナーの ANDROID_NDK_HOME の NDK を使う）。
+      # Spinel のソースが要るので、言語ごとのジョブではなくここで行う
+      - name: Android (build and link)
+        timeout-minutes: 20
+        run: scripts/e2e.sh android
 
       - name: Upload the bindings
         uses: actions/upload-artifact@v4
@@ -102,7 +114,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stage: [c, rust, csharp, swift, ruby]
+        stage: [c, rust, csharp, swift, ruby, kotlin]
     defaults:
       run:
         working-directory: spinbind
@@ -127,6 +139,22 @@ jobs:
         with:
           ruby-version: ruby
 
+      - if: matrix.stage == 'kotlin'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # Kotlin のコンパイラ（版とハッシュを固定する）
+      - if: matrix.stage == 'kotlin'
+        name: Install kotlinc
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o kotlinc.zip https://github.com/JetBrains/kotlin/releases/download/v2.4.21/kotlin-compiler-2.4.21.zip
+          echo "7cc140e76daf416a0424a5557f99afd7ca89ebd463ea1101261e3e01c33e75cd  kotlinc.zip" | sha256sum -c
+          unzip -q kotlinc.zip
+          echo "KOTLINC=$RUNNER_TEMP/kotlinc/bin/kotlinc" >> "$GITHUB_ENV"
+
       - name: Show the toolchain
         run: |
           cc --version | head -1
@@ -135,6 +163,7 @@ jobs:
             csharp) dotnet --list-sdks ;;
             swift) swift --version ;;
             ruby) ruby -v ;;
+            kotlin) java -version; "$KOTLINC" -version ;;
           esac
 
       - name: End-to-end tests (${{ matrix.stage }})

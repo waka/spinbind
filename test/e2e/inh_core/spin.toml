@@ -9,7 +9,7 @@ spinbind = { path = "../../.." }
 entries = ["Zoo.dog", "Zoo.cat", "Zoo.hear", "Zoo.walk", "Zoo.any", "Zoo.voices", "Zoo.pets", "Zoo.all", "Zoo.chorus", "Zoo.dogs", "Zoo.walk_all", "Zoo.cats", "Zoo.numbered", "Zoo.num_voices", "Zoo.opt_chorus", "Zoo.maybe_all"]
 classes = ["Animal", "Dog", "Cat", "Puppy"]
 out = "bindings"
-targets = ["rust", "csharp", "swift", "ruby"]
+targets = ["rust", "csharp", "swift", "ruby", "kotlin"]
 platforms = ["linux", "windows", "macos", "ios"]
 
 [spinbind.csharp]

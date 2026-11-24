@@ -18,7 +18,7 @@ entries = [
   "Hoge.check",
 ]
 out = "../bindings"
-targets = ["rust", "csharp", "swift", "ruby"]
+targets = ["rust", "csharp", "swift", "ruby", "kotlin"]
 platforms = ["linux", "windows", "macos", "ios"]
 
 [spinbind.rust]

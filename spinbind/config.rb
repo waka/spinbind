@@ -1,7 +1,7 @@
 # spin.toml の [spinbind] セクションを読み、既定値を補って検証する。
 module Spinbind
   class Config
-    TARGETS = ["rust", "csharp", "swift", "ruby"]
+    TARGETS = ["rust", "csharp", "swift", "ruby", "kotlin"]
     # targets を書かなかったときに生成するもの
     DEFAULT_TARGETS = ["rust", "csharp"]
     # Rust の組み込みクレートと衝突する名前
@@ -12,7 +12,7 @@ module Spinbind
 
     attr_reader :root, :package, :entry, :entries, :out_dir, :targets,
                 :lib_name, :platforms, :rust_crate, :csharp_namespace, :classes, :swift_module,
-                :version, :ruby_module, :ruby_gem, :concurrent
+                :version, :ruby_module, :ruby_gem, :concurrent, :kotlin_package
 
     def self.load(root)
       path = File.join(root, "spin.toml")
@@ -65,7 +65,7 @@ module Spinbind
       @out_dir = File.expand_path(str_or(toml.get("spinbind", "out"), "bindings"), root)
       @targets = toml.has?("spinbind", "targets") ? toml.get_array("spinbind", "targets") : DEFAULT_TARGETS.dup
       @targets.each do |t|
-        raise Error, "[spinbind] targets の未知の値です: #{t}（rust / csharp / swift / ruby）" unless TARGETS.include?(t)
+        raise Error, "[spinbind] targets の未知の値です: #{t}（#{TARGETS.join(" / ")}）" unless TARGETS.include?(t)
       end
 
       # ネイティブライブラリを作るプラットフォーム（既定は linux。windows は Linux から mingw-w64 でクロスビルド。
@@ -118,6 +118,15 @@ module Spinbind
         unless (c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c == "_" || c == "-"
           raise Error, "[spinbind.ruby] gem `#{@ruby_gem}` には小文字の英数字と _ と - だけが使えます"
         end
+      end
+
+      # Kotlin のパッケージ（既定はパッケージ名を小文字の英数字だけにしたもの: hoge_core -> hogecore）。
+      # JNI のグルーの関数名（Java_<package>_SpbNative_...）とディレクトリにも入るので、小文字の英数字と _ だけにする
+      @kotlin_package = str_or(toml.get("spinbind.kotlin", "package"), Names.pascal(@package).downcase)
+      @kotlin_package.split(".", -1).each do |seg|
+        ok = seg.length > 0 && !(seg[0] >= "0" && seg[0] <= "9") && !Generator::Kotlin::KEYWORDS.include?(seg)
+        seg.each_char { |ch| ok = false unless (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9") || ch == "_" }
+        raise Error, "[spinbind.kotlin] package `#{@kotlin_package}` は、小文字の英数字と _ の名前を . でつないで書いてください（例: com.example.hogecore）" unless ok
       end
     end
 

@@ -124,6 +124,13 @@ module Spinbind
                 ["spb_#{lib}_free", "spb_#{lib}_alloc", "spb_#{lib}_error_free", "spb_#{lib}_retain", "spb_#{lib}_release"]
       exports += ["spb_#{lib}_class_of", "spb_#{lib}_is_a"] unless model.classes.empty?
 
+      # Kotlin のグルー（JNI）。Linux・macOS・Android 向けのライブラリに一緒にリンクする
+      jni_c = ""
+      if config.targets.include?("kotlin")
+        jni_c = File.join(config.build_dir, lib + "_jni.c")
+        File.write(jni_c, Generator::Kotlin.jni_source(config, model))
+      end
+
       outs = [header]
       # このホストでビルドできないプラットフォームは、警告を出して飛ばす（同じ spin.toml を Linux と macOS の両方で使えるように）
       host = Util.host_os(config.build_dir)
@@ -142,14 +149,22 @@ module Spinbind
         Util.mkdir_p(out_dir)
         flags = pf.compile_flags(info) + ["-I" + Util.shq(config.build_dir), "-I" + Util.shq(native_dir)]
         objs = []
-        [core_c, shim_c].each do |src|
+        srcs = [core_c, shim_c]
+        pf_exports = exports
+        if jni_c != "" && Generator::Kotlin.jni_platform?(pf.rid)
+          srcs = srcs + [jni_c]
+          pf_exports = exports + Generator::Kotlin.jni_exports(config, model)
+        end
+        srcs.each do |src|
           obj = File.join(scratch, File.basename(src, ".c") + ".o")
           # コンパイラは make の CC と同じく、引数を含むコマンドとして扱う（ccache cc なども使える）
-          cmd = pf.cc + " -c " + flags.join(" ") + " " + Util.shq(src) + " -o " + Util.shq(obj)
+          f = flags
+          f = flags + Generator::Kotlin.jni_cflags(pf.rid, scratch) if src == jni_c
+          cmd = pf.cc + " -c " + f.join(" ") + " " + Util.shq(src) + " -o " + Util.shq(obj)
           raise Error, "#{File.basename(src)} の #{pf.rid} 向けコンパイルに失敗しました" unless Util.run(cmd, true)
           objs.push(obj)
         end
-        outs.concat(pf.link(lib, objs + pf.runtime_inputs(info), info, exports, out_dir, scratch))
+        outs.concat(pf.link(lib, objs + pf.runtime_inputs(info), info, pf_exports, out_dir, scratch))
       end
       outs
     end

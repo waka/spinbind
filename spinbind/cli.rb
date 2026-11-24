@@ -50,12 +50,14 @@ TXT
     puts model.dump if dump
     puts "spinbind: #{model.entries.length} 個のメソッドを解析しました（#{config.package}）"
     NameCheck.check(config, model)
+    Generator::Kotlin.check(model) if config.targets.include?("kotlin")
     return unless build
     outs = Native.build(config, tc, model, an.info, an.core_c)
     outs.each { |o| puts "spinbind: #{o}" }
     puts "spinbind: " + Generator::Rust.generate(config, model) if config.targets.include?("rust")
     puts "spinbind: " + Generator::Swift.generate(config, model, an.info) if config.targets.include?("swift")
     puts "spinbind: " + Generator::Ruby.generate(config, model) if config.targets.include?("ruby")
+    puts "spinbind: " + Generator::Kotlin.generate(config, model) if config.targets.include?("kotlin")
     if config.targets.include?("csharp")
       # 名前空間の一部がモジュール名と同じだと、利用側で `Hoge.Add` が名前空間として解決されてしまう
       segs = config.csharp_namespace.split(".")

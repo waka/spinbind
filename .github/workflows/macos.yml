@@ -41,6 +41,12 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      # Kotlin のグルー（JNI）のビルドに JDK の jni.h が要る
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
       # macOS に付属の Ruby は古いので、最新の安定版を入れる
       - uses: ruby/setup-ruby@v1
         with:

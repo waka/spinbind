@@ -1,6 +1,6 @@
 # spinbind
 
-[Spinel](https://github.com/matz/spinel)（Ruby の AOT コンパイラ）で書いたロジックを、Rust / C# / Swift / Ruby から呼べるようにするバインディング生成ツールです。
+[Spinel](https://github.com/matz/spinel)（Ruby の AOT コンパイラ）で書いたロジックを、Rust / C# / Swift / Ruby / Kotlin から呼べるようにするバインディング生成ツールです。
 
 `spin.toml` に公開したいメソッドを書いて `spin run spinbind` を実行すると、次のものがまとめて生成されます。
 
@@ -9,8 +9,9 @@
 - C# のプロジェクト
 - Swift のパッケージ（SwiftPM. Linux・macOS・iOS）
 - Ruby の gem（CRuby から ffi gem で呼ぶ）
+- Kotlin のソース（JNI。Android と JVM。アルファ版）
 
-iOS と Android 向けは**アルファ版**です（後述の「モバイル向け（アルファ版）」）。
+iOS・Android 向けと Kotlin は**アルファ版**です（後述の「モバイル向け（アルファ版）」）。
 
 spinbind 自身は CRuby を使いません（Spinel でコンパイルされて動きます）。Ruby のバインディングは、Spinel で書いたライブラリを CRuby のアプリから使うためのものです。
 
@@ -48,6 +49,7 @@ your-project/
 | Rust から使う | Rust（cargo） |
 | C# から使う | .NET 10 SDK |
 | Swift から使う | Swift 5.9 以降（6.4.3 で確認。Linux なら [swiftly](https://www.swift.org/install/linux/) で入れられます） |
+| Kotlin から使う | 生成（Linux・macOS 向けのライブラリに入れる JNI のグルーのビルド）に JDK（`jni.h`。`JAVA_HOME` か PATH の `javac` から探す。21 で確認）。使う側は Kotlin 2.x と Java 9 以降（`java.lang.ref.Cleaner` を使う。2.4.21 で確認）。Android 向けだけなら JDK は要りません |
 | Ruby から使う | CRuby 3.1 以降と ffi gem 1.15 以降（確認は最新の安定版の Ruby（4.0）と ffi 1.17 だけ） |
 
 ## セットアップ
@@ -134,6 +136,7 @@ spin run spinbind [-- OPTIONS]
 | `CC` | Linux 向けの C コンパイラ（既定: `cc`）。`make` と同じく、`ccache cc` のように引数を含めて書けます（空白を含むパスは使えません） |
 | `SPINBIND_MINGW_CC` | Windows 向けの C コンパイラ。既定では、`clang` と `ld.lld` があれば clang（`--target=x86_64-w64-mingw32`）、無ければ `x86_64-w64-mingw32-gcc-posix`。`CC` と同じく引数を含めて書けます |
 | `SPINEL_WINDOWS_RUNTIME_DIR` | Windows 用にクロスビルドした Spinel のディレクトリ。未指定なら自動でビルドしてキャッシュする（後述） |
+| `JAVA_HOME` | JDK のディレクトリ（`targets` に `"kotlin"` があるとき、Linux・macOS 向けの JNI のグルーのビルドで `include/jni.h` を使う。未指定なら PATH の `javac` から探す） |
 | `ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT` | Android NDK のディレクトリ（`platforms` に `"android"` があるときに使う。`ANDROID_NDK_HOME` を先に見る） |
 | `XDG_CACHE_HOME` | キャッシュの場所（既定: `~/.cache`）。spinbind がビルドした Windows 用・macOS 用・iOS 用・Android 用の Spinel ランタイムを `spinbind/spinel-windows/`・`spinbind/spinel-macos/`・`spinbind/spinel-ios/`・`spinbind/spinel-android/` に置く |
 | `SPINBIND_VERBOSE` | 空でなければ、実行する外部コマンドを表示する |
@@ -146,7 +149,7 @@ spin run spinbind [-- OPTIONS]
 | `classes` | `[]` | インスタンスを受け渡すクラス。`new` と public インスタンスメソッドが公開される（後述の「クラスとオブジェクト」）。`entries` と `classes` のどちらかは必須 |
 | `entry` | `"<package name>.rb"` | spinel に渡す入口ファイル。公開するメソッドがすべて `require` で届く必要がある |
 | `out` | `"bindings"` | 出力先ディレクトリ（`spin.toml` からの相対パス） |
-| `targets` | `["rust", "csharp"]` | 生成するバインディング（`"rust"` / `"csharp"` / `"swift"` / `"ruby"`） |
+| `targets` | `["rust", "csharp"]` | 生成するバインディング（`"rust"` / `"csharp"` / `"swift"` / `"ruby"` / `"kotlin"`）。`kotlin` はアルファ版 |
 | `platforms` | `["linux"]` | ネイティブライブラリを作るプラットフォーム（`"linux"` / `"windows"` / `"macos"` / `"ios"` / `"android"`）。`windows` は Linux から mingw-w64 でクロスビルドし、`macos` は macOS の上でビルドする。`ios` は macOS の上で、実機用とシミュレーター用の静的ライブラリをクロスビルドする。`android` は Linux か macOS の上で、NDK で arm64-v8a 用と x86_64 用の共有ライブラリをクロスビルドする（`ios` と `android` はアルファ版）。そのホストでビルドできないものは、警告を出して飛ばす（同じ `spin.toml` を Linux と macOS の両方で使える） |
 | `concurrent` | `false` | ホストからの呼び出しを並行に実行する（`true` か、Thread の数の上限）。後述の「呼び出しを並行に実行する」 |
 | `lib` | package name | ネイティブライブラリ名（`lib<lib>.so`、`<lib>.dll`）と、C の関数名の接頭辞（`spb_<lib>_`） |
@@ -157,6 +160,7 @@ spin run spinbind [-- OPTIONS]
 | `[spinbind.csharp] namespace` | package name の PascalCase | 生成する C# の名前空間 |
 | `[spinbind.swift] module` | package name の PascalCase | 生成する Swift のモジュール名（パッケージ名と、`bindings/swift/<module>/` のディレクトリ名にもなる）。C のヘッダは `C<module>` というモジュールで読み込む |
 | `[spinbind.ruby] module` | package name の PascalCase | 公開するモジュールとクラスを入れる Ruby の名前空間（`HogeCore::Hoge.add`） |
+| `[spinbind.kotlin] package` | package name の英数字を小文字にしたもの（`hoge_core` → `hogecore`） | 生成する Kotlin のパッケージ（`com.example.hogecore` のように `.` でつなげる。小文字の英数字と `_` だけ） |
 | `[spinbind.ruby] gem` | package name | 生成する gem の名前（`require` する名前。`bindings/ruby/<gem>.gemspec` と `lib/<gem>.rb`） |
 
 spin 自体は `[spinbind]` セクションを読まずに無視するので、`spin build` や `spin test` には影響しません。
@@ -595,9 +599,12 @@ bindings/
     <gem>.gemspec
     lib/<gem>.rb              require するファイル
     lib/<gem>/                runtime.rb（ネイティブライブラリの読み込みと ffi の宣言）  <module>.rb  <class>.rb  procs.rb
+  kotlin/
+    src/<package>/            Runtime.kt  <Module>.kt  <Class>.kt
+    jniLibs/<ABI>/            Android 用の lib<lib>.so（arm64-v8a / x86_64。android をビルドしたときだけ）
 ```
 
-中間生成物は `core/build/spinbind/` に置かれ、`spin clean` で消えます。中身は、spinel が出力した C、shim の C、オブジェクトファイル、クラス用に生成したファサード（`spinbind_facade.rb`）です。
+中間生成物は `core/build/spinbind/` に置かれ、`spin clean` で消えます。中身は、spinel が出力した C、shim の C、Kotlin の JNI のグルーの C、オブジェクトファイル、クラス用に生成したファサード（`spinbind_facade.rb`）です。
 
 ### Rust
 
@@ -734,6 +741,41 @@ end
 - ブロックと Proc は、C の関数の途中を `break` や例外で飛び越えないよう、別の Fiber の中で実行します。呼び出し元の Fiber ローカルな値（`Thread.current[:x]`）と Fiber の storage（`Fiber[:x]`）は、実行の前に写し、終わったら（例外で終わっても）呼び出し元に写し戻すので、ブロックからは呼び出し元の Fiber の中で動いているのと同じに見えます（写す分、値が多いほどブロック 1 回あたりの時間が少し増えます。値が 3 つと storage で 1 µs → 3 µs ほど）。コアの Thread から呼ばれた Proc は、ffi gem のコールバック用のスレッドで動きます。
 - Linux と macOS で確かめています。Windows の DLL も同じ仕組みで読めるはずですが、確かめていません。iOS は対象外です。
 
+### Kotlin（アルファ版）
+
+```kotlin
+import hogecore.Hoge
+import hogecore.SpinelException
+
+Hoge.add(40, 2)                         // 42L
+Hoge.greet("Kotlin")                    // "Hello, Kotlin!"
+Hoge.findIndex(listOf(5, 7, 9), 4)      // null
+Hoge.isPositive(-3)                     // false
+try {
+    Hoge.check(0)
+} catch (e: SpinelException) {
+    e.className                         // "ArgumentError"
+    e.message                           // "n must be positive"
+}
+```
+
+- Ruby のモジュールは `object`、クラスは `class`、クラスメソッドは `companion object` の関数です（どれも `@JvmStatic` 付き）。メソッド名と引数名は camelCase（`valid?` は `isValid`、`save!` は `saveBang`）。Integer は `Long`、Float は `Double`、`bool` は `Boolean`、配列は `List`、Hash は `Map`、nil 許容は `T?` です。例外は `SpinelException`（`className` と `message`）で、不正な UTF-8 の文字列が返ると `EncodingError` になります。
+- 呼び出しは JNI です。spinbind が JNI のグルー（C）を生成して、ネイティブライブラリ（`lib<lib>.so` / `lib<lib>.dylib`）に一緒にリンクします。Kotlin 側は最初の呼び出しで `System.loadLibrary("<lib>")` を呼びます。グルーを入れるのは Linux・macOS・Android 向けのライブラリだけで、Windows と iOS 向けには入りません。
+- オブジェクトは、GC で回収されるときに（`java.lang.ref.Cleaner`）コア側の参照を手放します。`AutoCloseable` なので、`close()` や `use { }` で先に手放すこともできます。手放した後に使うと `IllegalStateException` です（別のスレッドで呼び出し中のオブジェクトを `close()` しないでください）。同じ Ruby オブジェクトかどうかは `sameObject` で調べます。Ruby の継承は Kotlin のクラスの継承になり、親の型で返ったものも実際のクラスのオブジェクトです（`is` / `as` が使えます）。
+- **ブロックと Proc にはまだ対応していません。** ブロックを取るメソッドや、Proc を受け取る・返すメソッドがあると、メソッド名を出して止まります。`async` 版の関数もありません（コルーチンから呼ぶときは `withContext(Dispatchers.IO)` などで包んでください）。
+- **JVM（Linux・macOS）**: `bindings/kotlin/src` をソースに加え、`java -Djava.library.path=bindings/native/<rid>` のように、ネイティブライブラリの場所を JVM に教えてください。
+- **Android**: `platforms` に `"android"` を足すと、`bindings/kotlin/jniLibs/<ABI>/lib<lib>.so` もできます。アプリのモジュールの `build.gradle.kts` で、ソースと jniLibs に加えてください。
+
+  ```kotlin
+  android {
+      defaultConfig { minSdk = 34 }
+      sourceSets["main"].kotlin.srcDir("../../bindings/kotlin/src")
+      sourceSets["main"].jniLibs.srcDir("../../bindings/kotlin/jniLibs")
+  }
+  ```
+
+- 確認は、Linux の JVM で e2e のアプリを動かすところまでです（`scripts/e2e.sh kotlin`）。Android の上では動かしていません（Android 向けはリンクまで）。
+
 ### C（ほかの言語から使う場合）
 
 `bindings/native/<lib>.h` の関数は、すべて次の形をしています。
@@ -781,7 +823,7 @@ iOS と Android 向けは、ビルドと一部の確認だけを行っている�
 | | 作るもの | 使える言語 | 確認していること |
 |---|---|---|---|
 | iOS | 実機用とシミュレーター用の静的ライブラリ（arm64） | Swift、C | GitHub Actions の iOS シミュレーターで C と Swift のアプリを動かす。実機はリンクまで |
-| Android | arm64-v8a 用と x86_64 用の共有ライブラリ | C（JNI から呼ぶ。Kotlin のバインディングはまだありません） | NDK で C のアプリをリンクするまで。実機やエミュレーターでは動かしていません |
+| Android | arm64-v8a 用と x86_64 用の共有ライブラリ（Kotlin の JNI のグルー入り） | Kotlin（アルファ版）、C | NDK で C のアプリをリンクするまで（Kotlin のバインディングは Linux の JVM で確認）。実機やエミュレーターでは動かしていません |
 
 Android 向けの補足:
 
@@ -798,7 +840,7 @@ Android 向けの補足:
 spin test
 
 # 結合テスト: examples/core と test/e2e/*_core から生成し、
-# C（.so / .a / dlopen / Windows DLL）・Rust・C#・Swift・Ruby のアプリで期待出力と比較する
+# C（.so / .a / dlopen / Windows DLL）・Rust・C#・Swift・Ruby・Kotlin のアプリで期待出力と比較する
 SPINEL_PATH=~/src/github.com/waka/spinel scripts/e2e.sh
 
 # 段階を指定して、その段階だけを流す（gen 以外は生成済みのバインディングを使う）
@@ -808,7 +850,7 @@ scripts/e2e.sh gen swift
 scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 ```
 
-`scripts/e2e.sh` は、段階を指定しなければ全部を流します。`gen`（全部のコアの生成。spinbind を 1 回だけビルドして、各コアのディレクトリで動かす）と `c` を順に実行し、残りの `rust` / `rust-win`（Windows の cargo）/ `rust-xgnu`（Linux から Windows 向けのクロスビルド）/ `csharp` / `swift` / `ruby` を並列に走らせます。CI（`.github/workflows/ci.yml`）は、`gen` のジョブの生成物を、言語ごとのジョブ（`c` / `rust` / `csharp` / `swift` / `ruby`）で並列に確かめます。
+`scripts/e2e.sh` は、段階を指定しなければ全部を流します。`gen`（全部のコアの生成。spinbind を 1 回だけビルドして、各コアのディレクトリで動かす）と `c` を順に実行し、残りの `rust` / `rust-win`（Windows の cargo）/ `rust-xgnu`（Linux から Windows 向けのクロスビルド）/ `csharp` / `swift` / `ruby` / `kotlin` / `android`（examples/core を Android 向けに生成して、NDK でリンクする）を並列に走らせます。CI（`.github/workflows/ci.yml`）は、`gen` のジョブの生成物を、言語ごとのジョブ（`c` / `rust` / `csharp` / `swift` / `ruby` / `kotlin`）で並列に確かめます。`android` は Spinel のソースが要るので、`gen` のジョブの中で行います。
 
 `scripts/e2e.sh` の Windows と C# の確認は、それぞれの環境があるときだけ実行されます。Windows で動かす Rust / C# のアプリの一覧は `scripts/apps.sh` にあり、`e2e.sh` と `export-windows-check.sh` の両方がこれを使います。
 
@@ -816,14 +858,16 @@ scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 - **C#**: .NET 10 SDK が必要です。WSL に無ければ、Windows 側の `dotnet.exe` を使います。
 - **macOS**: `scripts/e2e-macos.sh` が同じことを macOS で確かめます（C の静的ライブラリ / dylib / dlopen、Rust、Swift、C#。iOS は C と Swift のアプリを iOS シミュレーターで動かし、実機用はリンクまで）。CI の `.github/workflows/macos.yml` で実行しています。
 - **Ruby**: `ruby` があれば実行します。ffi gem が無ければ `~/.cache/spinbind/ruby-gems` に入れて使います（手元の Ruby の環境は変えません）。
+- **Kotlin**: 生成に JDK（`JAVA_HOME` か PATH の `javac`）が必要です。`kotlinc`（PATH か環境変数 `KOTLINC`）と `java` があれば、Linux の JVM でアプリを動かして確かめます。
+- **Android**: `ANDROID_NDK_HOME` か `ANDROID_NDK_ROOT` があれば、`examples/core` を Android 向けに生成し、C のアプリを両方の ABI でリンクして、公開シンボル・16 KB のアラインメント・jniLibs を確かめます。
 - **Swift**: `swift` が PATH にあるか、swiftly で `~/.local/share/swiftly` に入れてあれば、Linux で `swift run` して確かめます。
 
 | ディレクトリ | 内容 |
 |---|---|
 | `spinbind/` | 本体（設定、解析、shim / Rust / C# の生成、ネイティブビルド） |
 | `test/` | ユニットテスト |
-| `test/e2e/` | 結合テスト用のコアとアプリ（`kinds_*`: 全種類の型、`objs_*`: クラスとオブジェクト、`thr_*`: スレッドを使うコア、`inh_*`: 継承、`blk_*` / `blkt_*`: ブロック、`cb_*` / `cbt_*`: 保存して後で呼ぶ Proc） |
-| `examples/` | 使用例（コア、生成物、C / Rust / C# のアプリ） |
+| `test/e2e/` | 結合テスト用のコアとアプリ（`*_kotlin` は Kotlin のアプリ。`kinds_*`: 全種類の型、`objs_*`: クラスとオブジェクト、`thr_*`: スレッドを使うコア、`inh_*`: 継承、`blk_*` / `blkt_*`: ブロック、`cb_*` / `cbt_*`: 保存して後で呼ぶ Proc） |
+| `examples/` | 使用例（コア、生成物、C / Rust / C# / Swift / Ruby / Kotlin のアプリ） |
 | `scripts/` | 結合テストと補助スクリプト |
 
 ## ライセンス

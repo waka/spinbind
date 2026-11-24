@@ -16,6 +16,10 @@ module Spinbind
     SWIFT_TYPES = ["SpinelError", "SpbArgs", "SpbBlockState", "SpbProcBox"]
     # Swift: クラスに生成物が置くメンバー
     SWIFT_CLASS_MEMBERS = ["sameObject", "spbHandle", "spbNew"]
+    # Kotlin: パッケージに生成物が置く型と関数
+    KOTLIN_TYPES = ["SpinelException", "SpbNative", "SpbMark", "SpbRuntime", "SpbCell", "Runtime"]
+    # Kotlin: クラスに生成物が置くメンバー（companion の spbNew を含む）
+    KOTLIN_CLASS_MEMBERS = ["close", "sameObject", "spbHandle", "spbNew", "equals", "hashCode", "toString"]
     # Ruby: 名前空間のモジュールに生成物が置く定数
     RUBY_CONSTS = ["SpinelError", "Native", "Spb"]
 
@@ -27,6 +31,7 @@ module Spinbind
       csharp(model, errors) if config.targets.include?("csharp")
       swift(config, model, errors) if config.targets.include?("swift")
       ruby(config, model, errors) if config.targets.include?("ruby")
+      kotlin(model, errors) if config.targets.include?("kotlin")
       raise Error, "生成する名前が衝突します:\n  " + errors.join("\n  ") unless errors.empty?
     end
 
@@ -138,6 +143,27 @@ module Spinbind
           errors.push("#{label(e)}: Swift のメソッド名 `#{n}` は生成物が使う名前です") if SWIFT_CLASS_MEMBERS.include?(n)
         end
         dups(ms.map { |e| [Generator::Swift.func_name(e.rmeth) + (e.role == "cmethod" ? " (class)" : ""), label(e)] }, "Swift の #{c}", errors)
+      end
+    end
+
+    # Kotlin: モジュール（object）とクラスはパッケージ直下の型、ファイル名（<名前>.kt）にもなる
+    def self.kotlin(model, errors)
+      mods = model.functions.map { |e| e.mod }.uniq
+      dups((mods + model.classes).map { |t| [t, t] }, "Kotlin の型名", errors)
+      (mods + model.classes).each do |t|
+        errors.push("#{t}: Kotlin の型名 `#{t}` は生成物が使う名前です（別の名前にしてください）") if KOTLIN_TYPES.include?(t)
+      end
+      mods.each do |m|
+        fns = model.functions.select { |e| e.mod == m }
+        dups(fns.map { |e| [Generator::Kotlin.func_name(e.meth), label(e)] }, "Kotlin の #{m}", errors)
+      end
+      model.classes.each do |c|
+        ms = model.members(c).select { |e| e.role == "method" || e.role == "cmethod" }
+        ms.each do |e|
+          n = Generator::Kotlin.func_name(e.rmeth)
+          errors.push("#{label(e)}: Kotlin のメソッド名 `#{n}` は生成物が使う名前です") if KOTLIN_CLASS_MEMBERS.include?(n)
+        end
+        dups(ms.map { |e| [Generator::Kotlin.func_name(e.rmeth) + (e.role == "cmethod" ? " (companion)" : ""), label(e)] }, "Kotlin の #{c}", errors)
       end
     end
 

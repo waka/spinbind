@@ -1,0 +1,21 @@
+flip: false
+echo_opt: "x" "" null
+count_opt: 2 0 -1
+upcase_all: [AB, , SS]
+doubles: [3.0, -4.0]
+hsum: 7
+swap: [v1: k1, v2: k2]
+squares: [1: 9, 2: 16]
+tag: [10: <a>, 20: <b>]
+hsum_opt: 3 -1
+count_strs: 3 -1
+or_zero: 2.5 0.0
+bumped(before): 0
+bumped(after): 2
+split_opt: [a, b] null
+counts_opt: {n=3} null
+binary: EncodingError
+nil_elem: [1, 2]
+bad_key: EncodingError
+shadow: 723
+nul: 3

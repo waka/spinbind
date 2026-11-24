@@ -11,4 +11,14 @@ sum(empty): 0
 word_count: b=3 a=1 c=1
 raised ArgumentError: n must be positive
 check(5): 5
+change: added milk
+change: added bread
+change: added eggs
+change: completed milk
+pending: #2 bread
+pending: #3 eggs
+pending count: 2
+milk done?: true
+complete(99) raised KeyError: no task 99
+tasks: milk, bread, eggs
 threads: ok

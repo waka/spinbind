@@ -110,6 +110,27 @@ cd core
 spin run spinbind
 ```
 
+## 使用例
+
+`examples/` に、動く全体の例があります。`examples/core` がコアで、`examples/app/<言語>/` がそれを使うアプリです（C / Rust / C# / Swift / Ruby / Kotlin）。各アプリは同じことをするので、言語ごとの書き方を見比べられます。期待する出力は各アプリの `expected.txt` です。
+
+| コア | 使っている機能 |
+|---|---|
+| `hoge_core.rb`、`hoge_core/text.rb`（`Hoge` モジュール） | モジュール関数、Integer / Float / bool / String / nil 許容、配列、Hash、例外、複数スレッドからの呼び出し |
+| `hoge_core/todo.rb`（`TodoList` と `TodoItem`） | クラスと `new`、オブジェクトの受け渡しとその配列、ブロック（`each_pending`）、保存して後で呼ぶ Proc（`on_change`。`add` と `complete` のたびに呼ばれる）、組み込みの例外クラス（`KeyError`） |
+
+```kotlin
+// examples/app/kotlin/Main.kt から
+TodoList("home").use { list ->
+    list.onChange { event, item -> println("change: $event ${item.title()}") }
+    val milk = list.add("milk")
+    list.complete(milk.id())
+    val n = list.eachPending { item -> println("pending: #${item.id()} ${item.title()}") }
+}
+```
+
+以下の節の例は、機能ごとの細かい形を示すために、結合テスト用のコア（`test/e2e/*_core`）のものも使っています。
+
 ## コマンド
 
 ```
@@ -877,7 +898,7 @@ scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 | `spinbind/` | 本体（設定、解析、shim / Rust / C# の生成、ネイティブビルド） |
 | `test/` | ユニットテスト |
 | `test/e2e/` | 結合テスト用のコアとアプリ（`*_kotlin` は Kotlin のアプリ。`kinds_*`: 全種類の型、`objs_*`: クラスとオブジェクト、`thr_*`: スレッドを使うコア、`inh_*`: 継承、`blk_*` / `blkt_*`: ブロック、`cb_*` / `cbt_*`: 保存して後で呼ぶ Proc） |
-| `examples/` | 使用例（コア、生成物、C / Rust / C# / Swift / Ruby / Kotlin のアプリ） |
+| `examples/` | 使用例（コア、生成物、C / Rust / C# / Swift / Ruby / Kotlin のアプリ。上の「使用例」） |
 | `scripts/` | 結合テストと補助スクリプト |
 
 ## ライセンス

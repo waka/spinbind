@@ -1,5 +1,6 @@
 # hoge_core: spinbind の動作確認用コア
 require "hoge_core/text"
+require "hoge_core/todo"
 
 module Hoge
   #: (Integer, Integer) -> Integer

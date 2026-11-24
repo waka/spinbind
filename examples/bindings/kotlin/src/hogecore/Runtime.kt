@@ -25,6 +25,7 @@ internal object SpbNative {
 
     @JvmStatic external fun release(h: Long)
     @JvmStatic external fun retain(h: Long)
+    @JvmStatic external fun classOf(h: Long): Int
     @JvmStatic external fun f0(a0: Long, a1: Long): Long
     @JvmStatic external fun f1(a0: ByteArray?): ByteArray
     @JvmStatic external fun f2(a0: LongArray?, a1: Long): Long?
@@ -34,6 +35,18 @@ internal object SpbNative {
     @JvmStatic external fun f6(a0: DoubleArray?): Double
     @JvmStatic external fun f7(a0: ByteArray?): Array<Any>
     @JvmStatic external fun f8(a0: Long): Long
+    @JvmStatic external fun f9(self_: Long): ByteArray
+    @JvmStatic external fun f10(self_: Long, a0: ByteArray?): Long
+    @JvmStatic external fun f11(self_: Long, a0: Long): Long
+    @JvmStatic external fun f12(self_: Long, blk: SpbCb12_b): Long
+    @JvmStatic external fun f13(self_: Long, a0: SpbCb13_0?): Unit
+    @JvmStatic external fun f14(self_: Long): LongArray
+    @JvmStatic external fun f15(a0: ByteArray?): Long
+    @JvmStatic external fun f16(self_: Long): Long
+    @JvmStatic external fun f17(self_: Long): ByteArray
+    @JvmStatic external fun f18(self_: Long): Boolean
+    @JvmStatic external fun f19(self_: Long): Unit
+    @JvmStatic external fun f20(a0: Long, a1: ByteArray?): Long
 }
 
 /** 公開クラスの new と区別するための印（ハンドルから包むコンストラクタに付ける） */

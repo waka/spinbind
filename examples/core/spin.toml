@@ -17,6 +17,7 @@ entries = [
   "Hoge.word_count",
   "Hoge.check",
 ]
+classes = ["TodoList", "TodoItem"]
 out = "../bindings"
 targets = ["rust", "csharp", "swift", "ruby", "kotlin"]
 platforms = ["linux", "windows", "macos", "ios"]

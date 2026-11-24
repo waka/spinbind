@@ -27,6 +27,26 @@ rescue TypeError => e
   puts "add(\"1\", 2) raised #{e.class}: #{e.message}"
 end
 
+# タスク管理: クラスとオブジェクト、ブロック、保存して後で呼ぶ Proc、例外
+list = HogeCore::TodoList.new("home")
+# 保存して後で呼ぶ Proc（call に応えるもの）。add と complete のたびに呼ばれる
+list.on_change(->(event, item) { puts "change: #{event} #{item.title}" })
+milk = list.add("milk")
+list.add("bread")
+list.add("eggs")
+list.complete(milk.id)
+# ブロック
+n = list.each_pending { |item| puts "pending: ##{item.id} #{item.title}" }
+puts "pending count: #{n}"
+# 同じ Ruby オブジェクトなので、complete の結果が milk からも見える
+puts "milk done?: #{milk.done?}"
+begin
+  list.complete(99)
+rescue KeyError => e
+  puts "complete(99) raised #{e.class}: #{e.message}"
+end
+puts "tasks: #{list.tasks.map(&:title).join(", ")}"
+
 # 複数スレッドから呼ぶ（ライブラリ内で直列化される）
 ok = 4.times.map do |t|
   Thread.new { (0...2000).all? { |i| HogeCore::Hoge.greet("w#{t}-#{i}") == "Hello, w#{t}-#{i}!" } }

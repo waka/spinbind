@@ -82,6 +82,19 @@ module HogeCore
     attach_function :spb_hoge_core_hoge_sum, [:pointer, :size_t, :pointer, :pointer], :int32, blocking: true
     attach_function :spb_hoge_core_hoge_word_count, [:pointer, :size_t, :pointer, :pointer, :pointer], :int32, blocking: true
     attach_function :spb_hoge_core_hoge_check, [:int64, :pointer, :pointer], :int32, blocking: true
+    attach_function :spb_hoge_core_todo_list_name, [:pointer, :pointer, :pointer], :int32, blocking: true
+    attach_function :spb_hoge_core_todo_list_add, [:pointer, :pointer, :size_t, :pointer, :pointer], :int32, blocking: true
+    attach_function :spb_hoge_core_todo_list_complete, [:pointer, :int64, :pointer, :pointer], :int32, blocking: true
+    attach_function :spb_hoge_core_todo_list_each_pending, [:pointer, :pointer, :pointer, :pointer, :pointer], :int32, blocking: true
+    attach_function :spb_hoge_core_todo_list_on_change, [:pointer, :pointer, :pointer, :pointer, :pointer], :int32, blocking: true
+    attach_function :spb_hoge_core_todo_list_tasks, [:pointer, :pointer, :pointer], :int32, blocking: true
+    attach_function :spb_hoge_core_todo_list_new, [:pointer, :size_t, :pointer, :pointer], :int32, blocking: true
+    attach_function :spb_hoge_core_todo_item_id, [:pointer, :pointer, :pointer], :int32, blocking: true
+    attach_function :spb_hoge_core_todo_item_title, [:pointer, :pointer, :pointer], :int32, blocking: true
+    attach_function :spb_hoge_core_todo_item_done_p, [:pointer, :pointer, :pointer], :int32, blocking: true
+    attach_function :spb_hoge_core_todo_item_complete, [:pointer, :pointer], :int32, blocking: true
+    attach_function :spb_hoge_core_todo_item_new, [:int64, :pointer, :size_t, :pointer, :pointer], :int32, blocking: true
+    attach_function :spb_hoge_core_class_of, [:pointer], :int32, blocking: true
   end
 
   module Spb

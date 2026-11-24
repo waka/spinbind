@@ -23,6 +23,31 @@ do {
     }
     print("check(5): \(try Hoge.check(n: 5))")
 
+    // タスク管理: クラスとオブジェクト、ブロック、保存して後で呼ぶ Proc、例外
+    let list = try TodoList(name: "home")
+    // 保存して後で呼ぶ Proc（@escaping @Sendable のクロージャ）。add と complete のたびに呼ばれる
+    try list.onChange { event, item in print("change: \(event) \(try item.title())") }
+    let milk = try list.add(title: "milk")
+    _ = try list.add(title: "bread")
+    _ = try list.add(title: "eggs")
+    _ = try list.complete(id: try milk.id())
+    // ブロック（エスケープしないクロージャ。外の変数を書き換えてよい）
+    var seen = 0
+    let n = try list.eachPending { item in
+        print("pending: #\(try item.id()) \(try item.title())")
+        seen += 1
+    }
+    print("pending count: \(n)")
+    // 同じ Ruby オブジェクトなので、complete の結果が milk からも見える
+    print("milk done?: \(try milk.isDone())")
+    do {
+        _ = try list.complete(id: 99)
+    } catch let e as SpinelError {
+        print("complete(99) raised \(e.className): \(e.message)")
+    }
+    print("tasks: \(try list.tasks().map { try $0.title() }.joined(separator: ", "))")
+    precondition(seen == n)
+
     // 複数スレッドから呼ぶ（ライブラリ内で直列化される）
     let ok = UnsafeMutablePointer<Bool>.allocate(capacity: 4)
     DispatchQueue.concurrentPerform(iterations: 4) { t in

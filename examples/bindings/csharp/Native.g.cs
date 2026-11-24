@@ -84,6 +84,42 @@ namespace HogeCore
         internal static extern int spb_hoge_core_hoge_check(long n, long* spb_out, SpbError* spb_err);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int spb_hoge_core_todo_list_name(void* self_, SpbBytes* spb_out, SpbError* spb_err);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int spb_hoge_core_todo_list_add(void* self_, byte* title, nuint title_len, void** spb_out, SpbError* spb_err);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int spb_hoge_core_todo_list_complete(void* self_, long id, void** spb_out, SpbError* spb_err);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int spb_hoge_core_todo_list_each_pending(void* self_, delegate* unmanaged[Cdecl]<void*, void*, SpbError*, int> spb_blk, void* spb_blk_ctx, long* spb_out, SpbError* spb_err);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int spb_hoge_core_todo_list_on_change(void* self_, delegate* unmanaged[Cdecl]<void*, byte*, nuint, void*, SpbError*, int> handler, void* handler_ctx, delegate* unmanaged[Cdecl]<void*, void> handler_release, SpbError* spb_err);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int spb_hoge_core_todo_list_tasks(void* self_, SpbList* spb_out, SpbError* spb_err);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int spb_hoge_core_todo_list_new(byte* name, nuint name_len, void** spb_out, SpbError* spb_err);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int spb_hoge_core_todo_item_id(void* self_, long* spb_out, SpbError* spb_err);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int spb_hoge_core_todo_item_title(void* self_, SpbBytes* spb_out, SpbError* spb_err);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int spb_hoge_core_todo_item_done_p(void* self_, byte* spb_out, SpbError* spb_err);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int spb_hoge_core_todo_item_complete(void* self_, SpbError* spb_err);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int spb_hoge_core_todo_item_new(long id, byte* title, nuint title_len, void** spb_out, SpbError* spb_err);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern void* spb_hoge_core_alloc(nuint n);
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -97,6 +133,12 @@ namespace HogeCore
 
         [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern void spb_hoge_core_release(void* handle);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int spb_hoge_core_class_of(void* handle);
+
+        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern int spb_hoge_core_is_a(void* handle, int cls);
     }
 
     /// <summary>Ruby オブジェクトへの参照。解放されると Ruby 側で GC の対象になる（Dispose し忘れてもファイナライザで解放される）</summary>
@@ -247,6 +289,91 @@ namespace HogeCore
             var a = new TV[p.Length];
             for (int i = 0; i < p.Length; i++) a[i] = p[i].Value;
             return a;
+        }
+    }
+
+    /// <summary>ブロックとして渡したデリゲートと、その実行の状態（1 回の呼び出しの間だけ使う）</summary>
+    internal sealed unsafe class BlockState : IDisposable
+    {
+        internal readonly Delegate F;
+        internal bool Busy;
+        private ExceptionDispatchInfo? _thrown;
+        private GCHandle _self;
+
+        internal BlockState(Delegate f)
+        {
+            F = f;
+            _self = GCHandle.Alloc(this);
+        }
+
+        internal void* Ctx => (void*)GCHandle.ToIntPtr(_self);
+
+        public void Dispose()
+        {
+            if (_self.IsAllocated) _self.Free();
+        }
+
+        /// <summary>中継のメソッドの入口。呼び出し中に同じブロックがもう一度呼ばれたら断る</summary>
+        internal static BlockState? Enter(void* ctx, SpbError* err)
+        {
+            var st = (BlockState)GCHandle.FromIntPtr((IntPtr)ctx).Target!;
+            if (st.Busy)
+            {
+                SetErr(err, "RuntimeError", "spinbind: the block was called again while it was running");
+                return null;
+            }
+            st.Busy = true;
+            return st;
+        }
+
+        /// <summary>ブロックが投げた例外を Ruby の例外にする（SpinelException はそのクラス、それ以外は RuntimeError）。
+        /// 元の例外は覚えておき、呼び出しが失敗したら Done で投げ直す</summary>
+        internal int Fail(Exception ex, SpbError* err)
+        {
+            _thrown ??= ExceptionDispatchInfo.Capture(ex);
+            if (ex is SpinelException se) SetErr(err, se.ClassName, se.RubyMessage);
+            else SetErr(err, "RuntimeError", ex.GetType().FullName + ": " + ex.Message);
+            return 1;
+        }
+
+        private static void SetErr(SpbError* err, string cls, string msg)
+        {
+            err->Cls = Interop.AllocLossy(cls);
+            err->Msg = Interop.AllocLossy(msg);
+        }
+
+        /// <summary>呼び出しの後始末。失敗していて、ブロックが例外を投げていれば、その例外を投げ直す</summary>
+        internal void Done(int rc, SpbError* err)
+        {
+            if (rc == 0 || _thrown is null) return;
+            Native.spb_hoge_core_error_free(err);
+            _thrown.Throw();
+        }
+    }
+
+    /// <summary>Proc 型の引数として渡したデリゲート（コアが保存して後で呼ぶ）。GCHandle で ctx にする</summary>
+    internal static unsafe class ProcState
+    {
+        internal static void* Alloc(Delegate f) => (void*)GCHandle.ToIntPtr(GCHandle.Alloc(f));
+
+        internal static Delegate Get(void* ctx) => (Delegate)GCHandle.FromIntPtr((IntPtr)ctx).Target!;
+
+        /// <summary>コアが Proc を手放した後に、ネイティブ側から 1 回呼ばれる（どのスレッドかは決まっていない）</summary>
+        [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+        internal static void Release(void* ctx) => GCHandle.FromIntPtr((IntPtr)ctx).Free();
+
+        /// <summary>デリゲートが投げた例外を Ruby の例外にする（SpinelException はそのクラス、それ以外は RuntimeError）</summary>
+        internal static int Fail(Exception ex, SpbError* err)
+        {
+            if (ex is SpinelException se) SetErr(err, se.ClassName, se.RubyMessage);
+            else SetErr(err, "RuntimeError", ex.GetType().FullName + ": " + ex.Message);
+            return 1;
+        }
+
+        private static void SetErr(SpbError* err, string cls, string msg)
+        {
+            err->Cls = Interop.AllocLossy(cls);
+            err->Msg = Interop.AllocLossy(msg);
         }
     }
 

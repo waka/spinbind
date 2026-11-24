@@ -83,12 +83,32 @@ pub mod ffi {
         pub fn spb_hoge_core_hoge_sum(xs: *const f64, xs_len: usize, spb_out: *mut f64, spb_err: *mut SpbError) -> i32;
         pub fn spb_hoge_core_hoge_word_count(text: *const u8, text_len: usize, spb_out_keys: *mut SpbList, spb_out_vals: *mut SpbList, spb_err: *mut SpbError) -> i32;
         pub fn spb_hoge_core_hoge_check(n: i64, spb_out: *mut i64, spb_err: *mut SpbError) -> i32;
+        pub fn spb_hoge_core_todo_list_name(self_: *mut std::ffi::c_void, spb_out: *mut SpbBytes, spb_err: *mut SpbError) -> i32;
+        pub fn spb_hoge_core_todo_list_add(self_: *mut std::ffi::c_void, title: *const u8, title_len: usize, spb_out: *mut *mut std::ffi::c_void, spb_err: *mut SpbError) -> i32;
+        pub fn spb_hoge_core_todo_list_complete(self_: *mut std::ffi::c_void, id: i64, spb_out: *mut *mut std::ffi::c_void, spb_err: *mut SpbError) -> i32;
+        pub fn spb_hoge_core_todo_list_each_pending(self_: *mut std::ffi::c_void, spb_blk: spb_hoge_core_todo_list_each_pending_block, spb_blk_ctx: *mut std::ffi::c_void, spb_out: *mut i64, spb_err: *mut SpbError) -> i32;
+        pub fn spb_hoge_core_todo_list_on_change(self_: *mut std::ffi::c_void, handler: Option<spb_hoge_core_todo_list_on_change_handler_proc>, handler_ctx: *mut std::ffi::c_void, handler_release: Option<SpbReleaseFn>, spb_err: *mut SpbError) -> i32;
+        pub fn spb_hoge_core_todo_list_tasks(self_: *mut std::ffi::c_void, spb_out: *mut SpbList, spb_err: *mut SpbError) -> i32;
+        pub fn spb_hoge_core_todo_list_new(name: *const u8, name_len: usize, spb_out: *mut *mut std::ffi::c_void, spb_err: *mut SpbError) -> i32;
+        pub fn spb_hoge_core_todo_item_id(self_: *mut std::ffi::c_void, spb_out: *mut i64, spb_err: *mut SpbError) -> i32;
+        pub fn spb_hoge_core_todo_item_title(self_: *mut std::ffi::c_void, spb_out: *mut SpbBytes, spb_err: *mut SpbError) -> i32;
+        pub fn spb_hoge_core_todo_item_done_p(self_: *mut std::ffi::c_void, spb_out: *mut u8, spb_err: *mut SpbError) -> i32;
+        pub fn spb_hoge_core_todo_item_complete(self_: *mut std::ffi::c_void, spb_err: *mut SpbError) -> i32;
+        pub fn spb_hoge_core_todo_item_new(id: i64, title: *const u8, title_len: usize, spb_out: *mut *mut std::ffi::c_void, spb_err: *mut SpbError) -> i32;
         pub fn spb_hoge_core_alloc(n: usize) -> *mut std::ffi::c_void;
         pub fn spb_hoge_core_free(ptr: *mut std::ffi::c_void);
         pub fn spb_hoge_core_retain(handle: *mut std::ffi::c_void);
         pub fn spb_hoge_core_release(handle: *mut std::ffi::c_void);
         pub fn spb_hoge_core_error_free(err: *mut SpbError);
+        pub fn spb_hoge_core_class_of(handle: *mut std::ffi::c_void) -> i32;
+        pub fn spb_hoge_core_is_a(handle: *mut std::ffi::c_void, cls: i32) -> i32;
     }
+
+    #[allow(non_camel_case_types)]
+    pub type spb_hoge_core_todo_list_each_pending_block = unsafe extern "C" fn(*mut std::ffi::c_void, *mut std::ffi::c_void, *mut SpbError) -> i32;
+
+    #[allow(non_camel_case_types)]
+    pub type spb_hoge_core_todo_list_on_change_handler_proc = unsafe extern "C" fn(*mut std::ffi::c_void, *const u8, usize, *mut std::ffi::c_void, *mut SpbError) -> i32;
 }
 
 // ---- ネイティブの値 → Rust の値（コピーして解放する） ----
@@ -158,6 +178,133 @@ unsafe fn take_strings(l: ffi::SpbList) -> Result<Vec<String>> {
     }
     ffi::spb_hoge_core_free(l.ptr);
     raw.into_iter().map(utf8).collect()
+}
+
+// ---- ブロック ----
+
+/// ブロックとして渡したクロージャと、その実行の状態
+#[doc(hidden)]
+pub struct BlockCtx<F> {
+    f: F,
+    busy: bool,
+    panic: Option<Box<dyn std::any::Any + Send + 'static>>,
+}
+
+impl<F> BlockCtx<F> {
+    #[doc(hidden)]
+    pub fn new(f: F) -> Self {
+        BlockCtx { f, busy: false, panic: None }
+    }
+}
+
+/// spb_hoge_core_alloc で確保してコピーする（shim がコピーして解放する）
+unsafe fn alloc_bytes(b: &[u8]) -> ffi::SpbBytes {
+    let p = ffi::spb_hoge_core_alloc(b.len()) as *mut u8;
+    if p.is_null() {
+        return ffi::SpbBytes::empty();
+    }
+    std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len());
+    ffi::SpbBytes { ptr: p, len: b.len() }
+}
+
+unsafe fn set_block_err(err: *mut ffi::SpbError, class: &str, message: &str) {
+    (*err).cls = alloc_bytes(class.as_bytes());
+    (*err).msg = alloc_bytes(message.as_bytes());
+}
+
+/// ブロックの文字列の引数（呼び出しの間だけ有効）
+#[allow(dead_code)]
+unsafe fn block_str<'a>(p: *const u8, n: usize) -> Result<&'a str> {
+    let b: &'a [u8] = if n == 0 { &[] } else { std::slice::from_raw_parts(p, n) };
+    std::str::from_utf8(b).map_err(|e| Error {
+        class: "EncodingError".to_string(),
+        message: format!("spinbind: string passed to the block is not valid UTF-8: {}", e),
+    })
+}
+
+/// 中継の関数から呼ぶ。クロージャを実行して、結果を put で書くか、Err / panic を例外にする（0 = 成功、1 = 例外）。
+/// panic は C の境界を越えないようここで止め、呼び出しから戻った後に block_done が再開する
+#[allow(dead_code)]
+unsafe fn run_block<F, T>(
+    ctx: *mut std::ffi::c_void,
+    err: *mut ffi::SpbError,
+    call: impl FnOnce(&mut F) -> Result<T>,
+    put: impl FnOnce(T),
+) -> i32 {
+    let c = &mut *(ctx as *mut BlockCtx<F>);
+    if c.panic.is_some() {
+        set_block_err(err, "RuntimeError", "spinbind: the block panicked");
+        return 1;
+    }
+    if c.busy {
+        // コアがブロックを保存して、ブロックの実行中に呼び直した（FnMut を二重に借りないよう断る）
+        set_block_err(err, "RuntimeError", "spinbind: the block was called again while it was running");
+        return 1;
+    }
+    c.busy = true;
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(&mut c.f)));
+    c.busy = false;
+    match r {
+        Ok(Ok(v)) => {
+            put(v);
+            0
+        }
+        Ok(Err(e)) => {
+            set_block_err(err, &e.class, &e.message);
+            1
+        }
+        Err(p) => {
+            c.panic = Some(p);
+            set_block_err(err, "RuntimeError", "spinbind: the block panicked");
+            1
+        }
+    }
+}
+
+/// ブロックを渡した呼び出しの後始末。ブロックが panic していれば、その panic を再開する
+#[allow(dead_code)]
+unsafe fn block_done<F>(c: &mut BlockCtx<F>, rc: i32, err: &mut ffi::SpbError) -> Result<()> {
+    if let Some(p) = c.panic.take() {
+        if rc != 0 {
+            ffi::spb_hoge_core_error_free(err);
+        }
+        std::panic::resume_unwind(p);
+    }
+    check(rc, err)
+}
+
+// ---- Proc（コアが保存して後で呼ぶクロージャ） ----
+
+/// Proc の中継の関数から呼ぶ。クロージャを実行して、結果を put で書くか、Err を例外にする（0 = 成功、1 = 例外）。
+/// panic は C の境界を越えないようここで止め、RuntimeError にする（呼び出しの後で再開する場所が無いため）
+unsafe fn run_proc<F, T>(
+    ctx: *mut std::ffi::c_void,
+    err: *mut ffi::SpbError,
+    call: impl FnOnce(&F) -> Result<T>,
+    put: impl FnOnce(T),
+) -> i32 {
+    let f = &*(ctx as *const F);
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| call(f))) {
+        Ok(Ok(v)) => {
+            put(v);
+            0
+        }
+        Ok(Err(e)) => {
+            set_block_err(err, &e.class, &e.message);
+            1
+        }
+        Err(p) => {
+            let m = if let Some(s) = p.downcast_ref::<&str>() {
+                s.to_string()
+            } else if let Some(s) = p.downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "(no message)".to_string()
+            };
+            set_block_err(err, "RuntimeError", &format!("spinbind: the closure panicked: {}", m));
+            1
+        }
+    }
 }
 
 // ---- nil 許容の引数に渡せるコレクション ----
@@ -373,6 +520,250 @@ impl<K: Borrow<i64>, V: AsRef<str>> IntStrMap for &[(K, V)] {
         for (k, v) in self.iter() {
             f(*Borrow::<i64>::borrow(k), v.as_ref())
         }
+    }
+}
+
+/// Ruby の `TodoList` クラスのインスタンス（への参照）
+///
+/// `Clone` は同じ Ruby オブジェクトへの参照を増やす（中身は複製しない）。
+/// 最後の参照が `Drop` されると、Ruby 側で GC の対象になる。
+pub struct TodoList {
+    h: std::ptr::NonNull<std::ffi::c_void>,
+}
+
+// 呼び出しはライブラリ内部で直列化されるので、どのスレッドからでも使える
+unsafe impl Send for TodoList {}
+unsafe impl Sync for TodoList {}
+
+impl TodoList {
+    #[doc(hidden)]
+    pub(crate) fn spb_from_handle(h: *mut std::ffi::c_void) -> Self {
+        TodoList { h: std::ptr::NonNull::new(h).expect("spinbind: null object handle") }
+    }
+
+    #[doc(hidden)]
+    pub(crate) fn spb_handle(&self) -> *mut std::ffi::c_void {
+        self.h.as_ptr()
+    }
+
+    /// 同じ Ruby オブジェクトを指しているか（Ruby の `equal?`）
+    pub fn same_object(&self, other: &Self) -> bool {
+        self.h == other.h
+    }
+
+    /// `TodoList#name`: `() -> String`
+    pub fn name(&self) -> Result<String> {
+        let mut spb_out = ffi::SpbBytes::empty();
+        let mut spb_err = ffi::SpbError::empty();
+        unsafe {
+            let spb_rc = ffi::spb_hoge_core_todo_list_name(self.spb_handle(), &mut spb_out, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            crate::take_string(spb_out)
+        }
+    }
+
+    /// `TodoList#add`: `(String) -> TodoItem`
+    pub fn add(&self, title: &str) -> Result<crate::TodoItem> {
+        let mut spb_out: *mut std::ffi::c_void = std::ptr::null_mut();
+        let mut spb_err = ffi::SpbError::empty();
+        unsafe {
+            let spb_rc = ffi::spb_hoge_core_todo_list_add(self.spb_handle(), title.as_ptr(), title.len(), &mut spb_out, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            Ok(crate::TodoItem::spb_from_handle(spb_out))
+        }
+    }
+
+    /// `TodoList#complete`: `(Integer) -> TodoItem`
+    pub fn complete(&self, id: i64) -> Result<crate::TodoItem> {
+        let mut spb_out: *mut std::ffi::c_void = std::ptr::null_mut();
+        let mut spb_err = ffi::SpbError::empty();
+        unsafe {
+            let spb_rc = ffi::spb_hoge_core_todo_list_complete(self.spb_handle(), id, &mut spb_out, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            Ok(crate::TodoItem::spb_from_handle(spb_out))
+        }
+    }
+
+    /// `TodoList#each_pending`: `() { (TodoItem) -> void } -> Integer`
+    ///
+    /// ブロックはこの呼び出しの中で、呼び出したスレッドで実行される。ブロックが `Err` を返すと Ruby の例外になり、
+    /// 呼び出しはその例外で失敗する。ブロックの中の panic は、呼び出しから戻った後に再開される
+    pub fn each_pending<F: FnMut(&crate::TodoItem) -> crate::Result<()>>(&self, block: F) -> Result<i64> {
+        unsafe extern "C" fn spb_tramp<F: FnMut(&crate::TodoItem) -> crate::Result<()>>(spb_ctx: *mut std::ffi::c_void, a0: *mut std::ffi::c_void, spb_err: *mut ffi::SpbError) -> i32 {
+            crate::run_block::<F, _>(spb_ctx, spb_err, |f| { let a0 = std::mem::ManuallyDrop::new(crate::TodoItem::spb_from_handle(a0)); f(&*a0) }, |_| {})
+        }
+        let mut spb_blk = crate::BlockCtx::new(block);
+        let mut spb_out: i64 = Default::default();
+        let mut spb_err = ffi::SpbError::empty();
+        unsafe {
+            let spb_rc = ffi::spb_hoge_core_todo_list_each_pending(self.spb_handle(), spb_tramp::<F>, &mut spb_blk as *mut crate::BlockCtx<F> as *mut std::ffi::c_void, &mut spb_out, &mut spb_err);
+            crate::block_done(&mut spb_blk, spb_rc, &mut spb_err)?;
+            Ok(spb_out)
+        }
+    }
+
+    /// `TodoList#on_change`: `(^(String, TodoItem) -> void) -> void`
+    ///
+    /// Proc 型の引数のクロージャはコアが保存し、後で呼ぶ。ホストの呼び出しの中で呼ばれたら呼び出したスレッドで、
+    /// コアの Thread から呼ばれたらその Thread で実行される。`Err` は Ruby の例外に、panic は RuntimeError になる。
+    /// コアが手放すと（GC で回収されると）クロージャは drop される
+    pub fn on_change<P0: Fn(&str, &crate::TodoItem) -> crate::Result<()> + Send + Sync + 'static>(&self, handler: P0) -> Result<()> {
+        unsafe extern "C" fn spb_proc0<P: Fn(&str, &crate::TodoItem) -> crate::Result<()> + Send + Sync + 'static>(spb_ctx: *mut std::ffi::c_void, a0: *const u8, a0_len: usize, a1: *mut std::ffi::c_void, spb_err: *mut ffi::SpbError) -> i32 {
+            crate::run_proc::<P, _>(spb_ctx, spb_err, |f| { let a0 = crate::block_str(a0, a0_len)?; let a1 = std::mem::ManuallyDrop::new(crate::TodoItem::spb_from_handle(a1)); f(a0, &*a1) }, |_| {})
+        }
+        unsafe extern "C" fn spb_drop0<P>(spb_ctx: *mut std::ffi::c_void) {
+            drop(Box::from_raw(spb_ctx as *mut P));
+        }
+        let spb_p0 = Box::into_raw(Box::new(handler)) as *mut std::ffi::c_void;
+        let mut spb_err = ffi::SpbError::empty();
+        unsafe {
+            let spb_rc = ffi::spb_hoge_core_todo_list_on_change(self.spb_handle(), Some(spb_proc0::<P0>), spb_p0, Some(spb_drop0::<P0>), &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            Ok(())
+        }
+    }
+
+    /// `TodoList#tasks`: `() -> Array[TodoItem]`
+    pub fn tasks(&self) -> Result<Vec<crate::TodoItem>> {
+        let mut spb_out = ffi::SpbList::empty();
+        let mut spb_err = ffi::SpbError::empty();
+        unsafe {
+            let spb_rc = ffi::spb_hoge_core_todo_list_tasks(self.spb_handle(), &mut spb_out, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            Ok(crate::take_handles(spb_out).into_iter().map(crate::TodoItem::spb_from_handle).collect::<Vec<_>>())
+        }
+    }
+
+    /// `TodoList.new`: `(String) -> TodoList`
+    pub fn new(name: &str) -> Result<crate::TodoList> {
+        let mut spb_out: *mut std::ffi::c_void = std::ptr::null_mut();
+        let mut spb_err = ffi::SpbError::empty();
+        unsafe {
+            let spb_rc = ffi::spb_hoge_core_todo_list_new(name.as_ptr(), name.len(), &mut spb_out, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            Ok(crate::TodoList::spb_from_handle(spb_out))
+        }
+    }
+}
+
+impl Clone for TodoList {
+    fn clone(&self) -> Self {
+        unsafe { ffi::spb_hoge_core_retain(self.spb_handle()) };
+        TodoList { h: self.h }
+    }
+}
+
+impl Drop for TodoList {
+    fn drop(&mut self) {
+        unsafe { ffi::spb_hoge_core_release(self.spb_handle()) };
+    }
+}
+
+impl fmt::Debug for TodoList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "TodoList({:p})", self.h.as_ptr())
+    }
+}
+
+/// Ruby の `TodoItem` クラスのインスタンス（への参照）
+///
+/// `Clone` は同じ Ruby オブジェクトへの参照を増やす（中身は複製しない）。
+/// 最後の参照が `Drop` されると、Ruby 側で GC の対象になる。
+pub struct TodoItem {
+    h: std::ptr::NonNull<std::ffi::c_void>,
+}
+
+// 呼び出しはライブラリ内部で直列化されるので、どのスレッドからでも使える
+unsafe impl Send for TodoItem {}
+unsafe impl Sync for TodoItem {}
+
+impl TodoItem {
+    #[doc(hidden)]
+    pub(crate) fn spb_from_handle(h: *mut std::ffi::c_void) -> Self {
+        TodoItem { h: std::ptr::NonNull::new(h).expect("spinbind: null object handle") }
+    }
+
+    #[doc(hidden)]
+    pub(crate) fn spb_handle(&self) -> *mut std::ffi::c_void {
+        self.h.as_ptr()
+    }
+
+    /// 同じ Ruby オブジェクトを指しているか（Ruby の `equal?`）
+    pub fn same_object(&self, other: &Self) -> bool {
+        self.h == other.h
+    }
+
+    /// `TodoItem#id`: `() -> Integer`
+    pub fn id(&self) -> Result<i64> {
+        let mut spb_out: i64 = Default::default();
+        let mut spb_err = ffi::SpbError::empty();
+        unsafe {
+            let spb_rc = ffi::spb_hoge_core_todo_item_id(self.spb_handle(), &mut spb_out, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            Ok(spb_out)
+        }
+    }
+
+    /// `TodoItem#title`: `() -> String`
+    pub fn title(&self) -> Result<String> {
+        let mut spb_out = ffi::SpbBytes::empty();
+        let mut spb_err = ffi::SpbError::empty();
+        unsafe {
+            let spb_rc = ffi::spb_hoge_core_todo_item_title(self.spb_handle(), &mut spb_out, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            crate::take_string(spb_out)
+        }
+    }
+
+    /// `TodoItem#done?`: `() -> bool`
+    pub fn is_done(&self) -> Result<bool> {
+        let mut spb_out: u8 = 0;
+        let mut spb_err = ffi::SpbError::empty();
+        unsafe {
+            let spb_rc = ffi::spb_hoge_core_todo_item_done_p(self.spb_handle(), &mut spb_out, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            Ok(spb_out != 0)
+        }
+    }
+
+    /// `TodoItem#complete`: `() -> void`
+    pub fn complete(&self) -> Result<()> {
+        let mut spb_err = ffi::SpbError::empty();
+        unsafe {
+            let spb_rc = ffi::spb_hoge_core_todo_item_complete(self.spb_handle(), &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            Ok(())
+        }
+    }
+
+    /// `TodoItem.new`: `(Integer, String) -> TodoItem`
+    pub fn new(id: i64, title: &str) -> Result<crate::TodoItem> {
+        let mut spb_out: *mut std::ffi::c_void = std::ptr::null_mut();
+        let mut spb_err = ffi::SpbError::empty();
+        unsafe {
+            let spb_rc = ffi::spb_hoge_core_todo_item_new(id, title.as_ptr(), title.len(), &mut spb_out, &mut spb_err);
+            crate::check(spb_rc, &mut spb_err)?;
+            Ok(crate::TodoItem::spb_from_handle(spb_out))
+        }
+    }
+}
+
+impl Clone for TodoItem {
+    fn clone(&self) -> Self {
+        unsafe { ffi::spb_hoge_core_retain(self.spb_handle()) };
+        TodoItem { h: self.h }
+    }
+}
+
+impl Drop for TodoItem {
+    fn drop(&mut self) {
+        unsafe { ffi::spb_hoge_core_release(self.spb_handle()) };
+    }
+}
+
+impl fmt::Debug for TodoItem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "TodoItem({:p})", self.h.as_ptr())
     }
 }
 

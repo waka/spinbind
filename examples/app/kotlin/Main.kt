@@ -1,6 +1,7 @@
 // spinbind が生成した Kotlin バインディングの動作確認用アプリ（JVM で動かす）
 import hogecore.Hoge
 import hogecore.SpinelException
+import hogecore.TodoList
 import kotlin.concurrent.thread
 
 fun main() {
@@ -23,6 +24,32 @@ fun main() {
         println("check(0) raised ${e.className}: ${e.message}")
     }
     println("check(5): ${Hoge.check(5)}")
+
+    // タスク管理: クラスとオブジェクト、ブロック、保存して後で呼ぶ Proc、例外
+    TodoList("home").use { list ->
+        // 保存して後で呼ぶ Proc（ラムダ）。add と complete のたびに呼ばれる
+        list.onChange { event, item -> println("change: $event ${item.title()}") }
+        val milk = list.add("milk")
+        list.add("bread")
+        list.add("eggs")
+        list.complete(milk.id())
+        // ブロック（最後の引数のラムダ。外の変数を書き換えてよい）
+        var seen = 0L
+        val n = list.eachPending { item ->
+            println("pending: #${item.id()} ${item.title()}")
+            seen += 1
+        }
+        println("pending count: $n")
+        // 同じ Ruby オブジェクトなので、complete の結果が milk からも見える
+        println("milk done?: ${milk.isDone()}")
+        try {
+            list.complete(99)
+        } catch (e: SpinelException) {
+            println("complete(99) raised ${e.className}: ${e.message}")
+        }
+        println("tasks: ${list.tasks().joinToString(", ") { it.title() }}")
+        check(seen == n)
+    }
 
     // 複数スレッドから呼ぶ（ライブラリ内で直列化される）
     val ok = BooleanArray(4)

@@ -64,6 +64,58 @@ SPB_API int32_t spb_hoge_core_hoge_word_count(const uint8_t *text, size_t text_l
 /* Hoge.check: (Integer) -> Integer */
 SPB_API int32_t spb_hoge_core_hoge_check(int64_t n, int64_t *spb_out, spb_error *spb_err);
 
+/* TodoList#name: (TodoList) -> String */
+SPB_API int32_t spb_hoge_core_todo_list_name(void *self_, spb_bytes *spb_out, spb_error *spb_err);
+
+/* TodoList#add: (TodoList, String) -> TodoItem */
+SPB_API int32_t spb_hoge_core_todo_list_add(void *self_, const uint8_t *title, size_t title_len, void **spb_out, spb_error *spb_err);
+
+/* TodoList#complete: (TodoList, Integer) -> TodoItem */
+SPB_API int32_t spb_hoge_core_todo_list_complete(void *self_, int64_t id, void **spb_out, spb_error *spb_err);
+
+/* TodoList#each_pending のブロック (TodoItem) -> void。0 = 成功、1 = 例外（err の cls / msg は spb_hoge_core_alloc で確保する） */
+typedef int32_t (*spb_hoge_core_todo_list_each_pending_block)(void *ctx, void *a0, spb_error *err);
+
+/* TodoList#each_pending: (TodoList) { ... } -> Integer */
+SPB_API int32_t spb_hoge_core_todo_list_each_pending(void *self_, spb_hoge_core_todo_list_each_pending_block spb_blk, void *spb_blk_ctx, int64_t *spb_out, spb_error *spb_err);
+
+/* TodoList#on_change の引数 handler ^(String, TodoItem) -> void（コアが保存して後で呼ぶ）。0 = 成功、1 = 例外（err の cls / msg は spb_hoge_core_alloc で確保する） */
+typedef int32_t (*spb_hoge_core_todo_list_on_change_handler_proc)(void *ctx, const uint8_t *a0, size_t a0_len, void *a1, spb_error *err);
+
+/* TodoList#on_change: (TodoList, ^(String, TodoItem) -> void) -> void */
+SPB_API int32_t spb_hoge_core_todo_list_on_change(void *self_, spb_hoge_core_todo_list_on_change_handler_proc handler, void *handler_ctx, spb_release_fn handler_release, spb_error *spb_err);
+
+/* TodoList#tasks: (TodoList) -> Array[TodoItem] */
+SPB_API int32_t spb_hoge_core_todo_list_tasks(void *self_, spb_list *spb_out, spb_error *spb_err);
+
+/* TodoList.new: (String) -> TodoList */
+SPB_API int32_t spb_hoge_core_todo_list_new(const uint8_t *name, size_t name_len, void **spb_out, spb_error *spb_err);
+
+/* TodoItem#id: (TodoItem) -> Integer */
+SPB_API int32_t spb_hoge_core_todo_item_id(void *self_, int64_t *spb_out, spb_error *spb_err);
+
+/* TodoItem#title: (TodoItem) -> String */
+SPB_API int32_t spb_hoge_core_todo_item_title(void *self_, spb_bytes *spb_out, spb_error *spb_err);
+
+/* TodoItem#done?: (TodoItem) -> bool */
+SPB_API int32_t spb_hoge_core_todo_item_done_p(void *self_, uint8_t *spb_out, spb_error *spb_err);
+
+/* TodoItem#complete: (TodoItem) -> void */
+SPB_API int32_t spb_hoge_core_todo_item_complete(void *self_, spb_error *spb_err);
+
+/* TodoItem.new: (Integer, String) -> TodoItem */
+SPB_API int32_t spb_hoge_core_todo_item_new(int64_t id, const uint8_t *title, size_t title_len, void **spb_out, spb_error *spb_err);
+
+/* 公開クラスの番号（子孫が先）。spb_hoge_core_class_of / spb_hoge_core_is_a で使う */
+enum {
+  spb_hoge_core_class_TodoList = 0,
+  spb_hoge_core_class_TodoItem = 1
+};
+/* ハンドルの実際のクラスに一番近い公開クラスの番号（不正なハンドルなら -1） */
+SPB_API int32_t spb_hoge_core_class_of(void *handle);
+/* ハンドルが公開クラス cls か、その子孫のインスタンスなら 1、そうでなければ 0 */
+SPB_API int32_t spb_hoge_core_is_a(void *handle, int32_t cls);
+
 /* 戻り値として受け取った spb_bytes / spb_list の ptr を解放する */
 SPB_API void spb_hoge_core_free(void *ptr);
 /* ブロックの戻り値の文字列と、ブロックが返す例外の cls / msg を確保する（ライブラリが解放する） */

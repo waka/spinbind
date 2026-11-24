@@ -23,11 +23,11 @@ fun guard(name: String): Guard {
     return g
 }
 
-// names が全部回収されるまで GC を促して待ち、回収されたものを出す
+// names が全部回収されるまで GC を促して待ち、回収されたものを出す（ART の System.gc() は GC しないことがあるので Runtime.gc() を使う）
 fun waitReleased(names: List<String>) {
     val deadline = System.currentTimeMillis() + 30_000
     while (!released.containsAll(names) && System.currentTimeMillis() < deadline) {
-        System.gc()
+        Runtime.getRuntime().gc()
         Thread.sleep(10)
     }
     println("released ${names.filter { it in released }.sorted()}")

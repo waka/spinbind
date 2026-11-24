@@ -58,7 +58,7 @@ fun main() {
     Cbt.add(0, 0)
     val deadline = System.currentTimeMillis() + 30_000
     while (released.get() < 2 && System.currentTimeMillis() < deadline) {
-        System.gc()
+        Runtime.getRuntime().gc()
         Thread.sleep(10)
     }
     println("released ${released.get()}")

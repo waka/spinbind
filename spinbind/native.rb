@@ -44,6 +44,12 @@ module Spinbind
     # macos は macOS の上だけ。ios は macOS の上で Xcode の clang で、android は Linux か macOS の上で NDK の clang でクロスビルドする）
     BUILD_HOSTS = { "linux" => ["linux"], "windows" => ["linux"], "macos" => ["macos"], "ios" => ["macos"], "android" => ["linux", "macos"] }
 
+    # 静的ライブラリで公開するシンボル。Kotlin の JNI のグルー（Java_*）は JVM が読み込む共有ライブラリでしか使わないので、
+    # 静的ライブラリではローカルにする（静的ライブラリが公開するのは spb_<lib>_* だけ）
+    def self.static_exports(exports)
+      exports.reject { |e| e.start_with?("Java_") }
+    end
+
     # 静的リンクする側が追加でリンクすべきシステムライブラリ（<lib>.libs。1 行 1 フラグ）を書く
     def self.write_libs(out_dir, lib, info)
       File.write(File.join(out_dir, lib + ".libs"), info.libs.join("\n") + "\n")

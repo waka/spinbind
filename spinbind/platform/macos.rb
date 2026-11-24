@@ -82,7 +82,8 @@ module Spinbind
               " -Wl,-exported_symbols_list," + Util.shq(syms)
         raise Error, "共有ライブラリのリンクに失敗しました" unless Util.run(cmd, true)
 
-        static = Apple.static_lib(cc, lib, objs, syms, out_dir, scratch, "macOS 向け")
+        # 静的ライブラリは JNI のグルーを公開しない（共有ライブラリのリンクの後なので、一覧のファイルを書き直してよい）
+        static = Apple.static_lib(cc, lib, objs, Apple.exports_file(Native.static_exports(exports), scratch), out_dir, scratch, "macOS 向け")
         Native.write_libs(out_dir, lib, info)
         [shared, static]
       end

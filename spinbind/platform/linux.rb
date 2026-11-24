@@ -74,7 +74,7 @@ module Spinbind
         static = File.join(out_dir, "lib" + lib + ".a")
         combined = File.join(scratch, "combined.o")
         keep = File.join(scratch, "keep.txt")
-        File.write(keep, exports.join("\n") + "\n")
+        File.write(keep, Native.static_exports(exports).join("\n") + "\n")
         [
           cc + " -r -nostdlib -o " + Util.shq(combined) + " " + objs.map { |o| Util.shq(o) }.join(" "),
           "objcopy --keep-global-symbols=" + Util.shq(keep) + " " + Util.shq(combined),

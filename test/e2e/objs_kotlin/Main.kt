@@ -42,7 +42,7 @@ fun main() {
 
     // 大量に作って捨てる（Cleaner で手放す → GC で回収）。持っている参照は生き残る
     for (i in 0 until 100_000) Item("tmp-$i", i.toLong())
-    System.gc()
+    Runtime.getRuntime().gc()
     println("pear still alive: ${pear.name()}")
 
     // close で先に手放す。以後は使えない
@@ -70,7 +70,7 @@ fun main() {
     // コンストラクタとインスタンスメソッドでの配列。一時的な Item は Basket が持つので生き残る
     val basket = Basket(listOf(Item("x", 5), Item("y", 50)))
     for (i in 0 until 100_000) Item("t-$i", i.toLong())
-    System.gc()
+    Runtime.getRuntime().gc()
     val n = basket.addAll(listOf(Item("z", 7)))
     val names = basket.cheaperThan(10).map { it.name() }
     println("basket: $n items, cheaper_than(10): $names, items: ${basket.items().size}")

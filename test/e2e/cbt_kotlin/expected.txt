@@ -1,0 +1,5 @@
+handlers 2
+emit: a main 1 other 0, b main 1 other 0
+emit_async: finished 5, a main 1 other 5, b main 1 other 5
+sums 651 651
+released 2

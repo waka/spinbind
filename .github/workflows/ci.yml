@@ -90,11 +90,21 @@ jobs:
           git status --porcelain
           git diff --exit-code
 
-      # examples/core を Android 向けに生成して、NDK で C のアプリをリンクする（ランナーの ANDROID_NDK_HOME の NDK を使う）。
-      # Spinel のソースが要るので、言語ごとのジョブではなくここで行う
+      # Kotlin を生成するコアを Android 向けに生成して、NDK で C のアプリをリンクする（ランナーの ANDROID_NDK_HOME の NDK を使う）。
+      # Spinel のソースが要るので、言語ごとのジョブではなくここで行う。生成物は下の android ジョブがエミュレーターで動かす
       - name: Android (build and link)
         timeout-minutes: 20
         run: scripts/e2e.sh android
+
+      - name: Upload the Android bindings
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-bindings
+          path: |
+            spinbind/build/android/*/bindings
+            spinbind/build/android/*/c-*
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Upload the bindings
         uses: actions/upload-artifact@v4
@@ -168,3 +178,57 @@ jobs:
 
       - name: End-to-end tests (${{ matrix.stage }})
         run: scripts/e2e.sh ${{ matrix.stage }}
+
+  # Android のエミュレーター（API 34、x86_64）の上で、C と Kotlin のアプリを動かす。
+  # Kotlin のアプリは APK にせず、dex にして app_process で実行する（scripts/e2e.sh android-run）
+  android:
+    needs: generate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: spinbind
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: spinbind
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-bindings
+          path: spinbind/build/android
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # Kotlin のコンパイラと D8（R8 の jar）。版とハッシュを固定する
+      - name: Install kotlinc and D8
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o kotlinc.zip https://github.com/JetBrains/kotlin/releases/download/v2.4.21/kotlin-compiler-2.4.21.zip
+          echo "7cc140e76daf416a0424a5557f99afd7ca89ebd463ea1101261e3e01c33e75cd  kotlinc.zip" | sha256sum -c
+          unzip -q kotlinc.zip
+          echo "KOTLINC=$RUNNER_TEMP/kotlinc/bin/kotlinc" >> "$GITHUB_ENV"
+          curl -sSfL -o r8.jar https://dl.google.com/dl/android/maven2/com/android/tools/r8/9.5.33/r8-9.5.33.jar
+          echo "9743e95de295fb6f5490e21da26536e4d0921809511423122ff20328a572e7f5  r8.jar" | sha256sum -c
+          echo "R8_JAR=$RUNNER_TEMP/r8.jar" >> "$GITHUB_ENV"
+
+      # エミュレーターのハードウェア支援（KVM）を使えるようにする
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: End-to-end tests on the Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: default
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          working-directory: spinbind
+          script: scripts/e2e.sh android-run

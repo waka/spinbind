@@ -8,12 +8,13 @@
 # Swift は swift（swiftly で入れたものなら ~/.local/share/swiftly）があれば実行する。
 # Ruby は ruby があれば実行する（ffi gem が無ければ ~/.cache/spinbind/ruby-gems に入れる）。
 # Kotlin は kotlinc と java があれば、JVM で実行する（生成には JDK の jni.h が要る。JAVA_HOME か PATH の javac から探す）。
-# Android は NDK（ANDROID_NDK_HOME か ANDROID_NDK_ROOT）があれば、examples/core を Android 向けに生成してリンクまで確かめる。
+# Android は NDK（ANDROID_NDK_HOME か ANDROID_NDK_ROOT）があれば、Kotlin を生成するコアを Android 向けに生成してリンクまで確かめる
+# （android）。adb でつないだ端末があれば、その上で C と Kotlin のアプリを動かす（android-run。全部を流すときは含めない）。
 #
 #   scripts/e2e.sh              全部（gen → c → 残りの段階を並列に）
 #   scripts/e2e.sh STAGE...     指定した段階だけを順に（CI はジョブごとに 1 つずつ）
 #
-# 段階: gen（全部のコアを並列に生成）、c、rust、rust-win、rust-xgnu、csharp、swift、ruby、kotlin、android。
+# 段階: gen（全部のコアを並列に生成）、c、rust、rust-win、rust-xgnu、csharp、swift、ruby、kotlin、android、android-run。
 # gen と android 以外は、生成済みのバインディングを使う（android は Spinel のソースと spinbind の実行ファイルが要る）。
 #
 # spinel / spin が PATH に無い場合は SPINEL_PATH で場所を指定する。
@@ -245,8 +246,19 @@ stage_kotlin() {
   done
 }
 
-# ---- android: examples/core を Android 向け（Kotlin のグルー入り）に生成し、NDK で C のアプリをリンクする ----
-# Android の上での実行は確かめない（エミュレーターが要る）。gen で作った spinbind の実行ファイルを使う
+# ---- android: Kotlin を生成するコアを Android 向け（Kotlin のグルー入り）に生成し、NDK で C のアプリをリンクする ----
+# 生成物は build/android/<名前>/（bindings/ と、リンクした C のアプリ c-<rid>）に置く（android-run と CI のエミュレーターのジョブが使う）。
+# gen で作った spinbind の実行ファイルと、Spinel のソース（Android 用のランタイムをビルドする）を使う
+ANDROID_OUT="$ROOT/build/android"
+# 名前:コア:C のアプリ（無ければ -）:Kotlin のアプリ
+ANDROID_CASES="example:examples/core:examples/app/c:examples/app/kotlin"
+for c in kinds objs inh thr blk blkt cb cbt; do
+  capp=test/e2e/${c}_c
+  [ -f "$capp/main.c" ] || capp=-
+  ANDROID_CASES="$ANDROID_CASES $c:test/e2e/${c}_core:$capp:test/e2e/${c}_kotlin"
+done
+ANDROID_ABIS="android-arm64:aarch64:arm64-v8a android-x64:x86_64:x86_64"
+
 stage_android() {
   ndk=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}
   if [ -z "$ndk" ]; then
@@ -255,25 +267,94 @@ stage_android() {
   fi
   case "$(uname -s)" in Darwin) host=darwin-x86_64 ;; *) host=linux-x86_64 ;; esac
   bin="$ndk/toolchains/llvm/prebuilt/$host/bin"
-  d="$TMP/android"
-  rm -rf "$d" && mkdir -p "$d"
-  cp -R examples/core "$d/core"
-  rm -rf "$d/core/build/spinbind"
-  sed -i.bak -e "s#path = \"../..\"#path = \"$ROOT\"#" -e 's#^targets = .*#targets = ["kotlin"]#' -e 's#^platforms = .*#platforms = ["android"]#' "$d/core/spin.toml"
-  (cd "$d/core" && "$ROOT/examples/core/build/bin/spinbind")
-  n="$d/bindings/native"
-  for p in android-arm64:aarch64:arm64-v8a android-x64:x86_64:x86_64; do
-    rid=${p%%:*}; rest=${p#*:}; triple=${rest%%:*}; abi=${rest#*:}
-    so="$n/$rid/libhoge_core.so"
-    "$bin/$triple-linux-android34-clang" -O1 -Wall -I"$n" examples/app/c/main.c -L"$n/$rid" -lhoge_core -o "$TMP/android_$rid"
-    # 公開するのは spb_* と JNI のグルー（Java_*）だけ
-    bad=$("$bin/llvm-nm" -D --defined-only "$so" | awk '{print $3}' | grep -v -e '^spb_hoge_core_' -e '^Java_hogecore_SpbNative_' || true)
-    [ -z "$bad" ] || { echo "e2e: Android $rid が余計なシンボルを公開しています: $bad" >&2; exit 1; }
-    "$bin/llvm-nm" -D --defined-only "$so" | grep -q ' Java_hogecore_SpbNative_f0$' || { echo "e2e: Android $rid に JNI のグルーがありません" >&2; exit 1; }
-    # 16 KB のページサイズの端末でも読み込める（LOAD のアラインメントが 16 KB）
-    "$bin/llvm-readelf" -l "$so" | awk '$1 == "LOAD" { print $NF }' | grep -qvx 0x4000 && { echo "e2e: Android $rid の LOAD のアラインメントが 16 KB ではありません" >&2; exit 1; }
-    cmp -s "$so" "$d/bindings/kotlin/jniLibs/$abi/libhoge_core.so" || { echo "e2e: jniLibs/$abi に $rid のライブラリがありません" >&2; exit 1; }
-    echo "e2e: Android $rid ok"
+  rm -rf "$ANDROID_OUT" && mkdir -p "$ANDROID_OUT"
+  # 生成は並列に（Android 用のランタイムのビルドは spinbind が 1 つずつにする）
+  pids=""
+  for k in $ANDROID_CASES; do
+    name=${k%%:*}; rest=${k#*:}; core=${rest%%:*}
+    d="$ANDROID_OUT/$name"
+    mkdir -p "$d"
+    cp -R "$core" "$d/core"
+    rm -rf "$d/core/build" "$d/core/bindings"
+    sed -i.bak -e "s#^spinbind = { path = .*#spinbind = { path = \"$ROOT\" }#" -e 's#^out = .*#out = "../bindings"#' \
+      -e 's#^targets = .*#targets = ["kotlin"]#' -e 's#^platforms = .*#platforms = ["android"]#' "$d/core/spin.toml"
+    (cd "$d/core" && "$ROOT/examples/core/build/bin/spinbind") > "$d/gen.log" 2>&1 &
+    pids="$pids $!:$name"
+  done
+  bad=""
+  for p in $pids; do
+    pid=${p%%:*}; name=${p#*:}
+    if ! wait "$pid"; then bad="$bad $name"; cat "$ANDROID_OUT/$name/gen.log" >&2; fi
+  done
+  [ -z "$bad" ] || { echo "e2e: Android 向けの生成に失敗しました:$bad" >&2; exit 1; }
+
+  for k in $ANDROID_CASES; do
+    name=${k%%:*}; rest=${k#*:}; capp=$(echo "$rest" | cut -d: -f2)
+    d="$ANDROID_OUT/$name"
+    n="$d/bindings/native"
+    lib=$(basename "$n"/*.h .h)
+    pkg=$(basename "$(ls -d "$d"/bindings/kotlin/src/*)")
+    for p in $ANDROID_ABIS; do
+      rid=${p%%:*}; r2=${p#*:}; triple=${r2%%:*}; abi=${r2#*:}
+      so="$n/$rid/lib$lib.so"
+      if [ "$capp" != "-" ]; then
+        "$bin/$triple-linux-android34-clang" -O1 -Wall -I"$n" "$capp/main.c" -L"$n/$rid" -l"$lib" -o "$d/c-$rid"
+      fi
+      # 公開するのは spb_* と JNI のグルー（Java_*）だけ
+      bad=$("$bin/llvm-nm" -D --defined-only "$so" | awk '{print $3}' | grep -v -e "^spb_${lib}_" -e "^Java_${pkg}_SpbNative_" || true)
+      [ -z "$bad" ] || { echo "e2e: Android $name $rid が余計なシンボルを公開しています: $bad" >&2; exit 1; }
+      "$bin/llvm-nm" -D --defined-only "$so" | grep -q " Java_${pkg}_SpbNative_f0\$" || { echo "e2e: Android $name $rid に JNI のグルーがありません" >&2; exit 1; }
+      # 16 KB のページサイズの端末でも読み込める（LOAD のアラインメントが 16 KB）
+      "$bin/llvm-readelf" -l "$so" | awk '$1 == "LOAD" { print $NF }' | grep -qvx 0x4000 && { echo "e2e: Android $name $rid の LOAD のアラインメントが 16 KB ではありません" >&2; exit 1; }
+      cmp -s "$so" "$d/bindings/kotlin/jniLibs/$abi/lib$lib.so" || { echo "e2e: Android $name の jniLibs/$abi に $rid のライブラリがありません" >&2; exit 1; }
+    done
+    echo "e2e: Android $name ok"
+  done
+}
+
+# ---- android-run: android の生成物を、adb でつないだ端末（エミュレーター）の上で動かす ----
+# C のアプリはそのまま、Kotlin のアプリは kotlinc で jar にして D8 で dex にし、app_process で実行する（APK は作らない）。
+# 要るもの: adb（つないだ端末が 1 つ）、kotlinc（PATH か KOTLINC）、java、D8（環境変数 R8_JAR の r8.jar）
+stage_android_run() {
+  KOTLINC=${KOTLINC:-$(command -v kotlinc || true)}
+  JAVA=java
+  [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ] && JAVA="$JAVA_HOME/bin/java"
+  if ! command -v adb > /dev/null 2>&1 || [ -z "$KOTLINC" ] || [ -z "${R8_JAR:-}" ] || [ ! -d "$ANDROID_OUT" ]; then
+    echo "e2e: Android の端末での確認をスキップ（adb・kotlinc・R8_JAR・build/android のいずれかが無い）"
+    return 0
+  fi
+  abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')
+  case "$abi" in
+    x86_64) rid=android-x64 ;;
+    arm64-v8a) rid=android-arm64 ;;
+    *) echo "e2e: 端末の ABI（$abi）に合うライブラリがありません" >&2; exit 1 ;;
+  esac
+  echo "e2e: 端末: Android $(adb shell getprop ro.build.version.release | tr -d '\r')（API $(adb shell getprop ro.build.version.sdk | tr -d '\r')、$abi）"
+  remote=/data/local/tmp/spinbind-e2e
+  adb shell rm -rf "$remote" > /dev/null
+  for k in $ANDROID_CASES; do
+    name=${k%%:*}; rest=${k#*:}; capp=$(echo "$rest" | cut -d: -f2); kapp=$(echo "$rest" | cut -d: -f3)
+    d="$ANDROID_OUT/$name"
+    n="$d/bindings/native"
+    lib=$(basename "$n"/*.h .h)
+    rd="$remote/$name"
+    adb shell mkdir -p "$rd" > /dev/null
+    adb push "$n/$rid/lib$lib.so" "$rd/" > /dev/null
+    if [ "$capp" != "-" ]; then
+      adb push "$d/c-$rid" "$rd/c" > /dev/null
+      adb shell chmod 755 "$rd/c" > /dev/null
+      check "Android C $name" . "$capp/expected.txt" timeout 300 adb shell -T "cd $rd && LD_LIBRARY_PATH=$rd ./c"
+    fi
+    jar="$d/kotlin.jar"
+    if ! "$KOTLINC" -nowarn "$kapp/Main.kt" "$d"/bindings/kotlin/src/*/*.kt -include-runtime -d "$jar" > "$jar.log" 2>&1; then
+      cat "$jar.log" >&2
+      echo "e2e: Kotlin $kapp のコンパイルに失敗しました" >&2
+      exit 1
+    fi
+    rm -rf "$d/dex" && mkdir -p "$d/dex"
+    "$JAVA" -cp "$R8_JAR" com.android.tools.r8.D8 --release --min-api 34 --output "$d/dex" "$jar"
+    adb push "$d/dex/classes.dex" "$rd/" > /dev/null
+    check "Android Kotlin $name" . "$kapp/expected.txt" timeout 600 adb shell -T "cd $rd && CLASSPATH=$rd/classes.dex app_process -Djava.library.path=$rd $rd MainKt"
   done
 }
 
@@ -314,7 +395,8 @@ run_stage() {
     ruby) stage_ruby ;;
     kotlin) stage_kotlin ;;
     android) stage_android ;;
-    *) echo "e2e: 未知の段階: $1（gen / c / rust / rust-win / rust-xgnu / csharp / swift / ruby / kotlin / android）" >&2; exit 2 ;;
+    android-run) stage_android_run ;;
+    *) echo "e2e: 未知の段階: $1（gen / c / rust / rust-win / rust-xgnu / csharp / swift / ruby / kotlin / android / android-run）" >&2; exit 2 ;;
   esac
 }
 

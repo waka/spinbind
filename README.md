@@ -784,7 +784,7 @@ try {
   }
   ```
 
-- 確認は、Linux の JVM で e2e のアプリを動かすところまでです（`scripts/e2e.sh kotlin`）。Android の上では動かしていません（Android 向けはリンクまで）。
+- 確認は、Linux の JVM と、Android のエミュレーター（API 34、x86_64。CI）の上で e2e のアプリを動かして行っています（`scripts/e2e.sh kotlin` と `android-run`）。Android のアプリ（APK）に組み込んだ形や、実機では確かめていません。
 
 ### C（ほかの言語から使う場合）
 
@@ -833,7 +833,7 @@ iOS と Android 向けは、ビルドと一部の確認だけを行っている�
 | | 作るもの | 使える言語 | 確認していること |
 |---|---|---|---|
 | iOS | 実機用とシミュレーター用の静的ライブラリ（arm64） | Swift、C | GitHub Actions の iOS シミュレーターで C と Swift のアプリを動かす。実機はリンクまで |
-| Android | arm64-v8a 用と x86_64 用の共有ライブラリ（Kotlin の JNI のグルー入り） | Kotlin（アルファ版）、C | NDK で C のアプリをリンクするまで（Kotlin のバインディングは Linux の JVM で確認）。実機やエミュレーターでは動かしていません |
+| Android | arm64-v8a 用と x86_64 用の共有ライブラリ（Kotlin の JNI のグルー入り） | Kotlin（アルファ版）、C | GitHub Actions の Android エミュレーター（API 34、x86_64）で C と Kotlin のアプリを動かす（Kotlin は APK にせず `app_process` で）。arm64-v8a はリンクまで。実機では確かめていません |
 
 Android 向けの補足:
 
@@ -860,7 +860,7 @@ scripts/e2e.sh gen swift
 scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 ```
 
-`scripts/e2e.sh` は、段階を指定しなければ全部を流します。`gen`（全部のコアの生成。spinbind を 1 回だけビルドして、各コアのディレクトリで動かす）と `c` を順に実行し、残りの `rust` / `rust-win`（Windows の cargo）/ `rust-xgnu`（Linux から Windows 向けのクロスビルド）/ `csharp` / `swift` / `ruby` / `kotlin` / `android`（examples/core を Android 向けに生成して、NDK でリンクする）を並列に走らせます。CI（`.github/workflows/ci.yml`）は、`gen` のジョブの生成物を、言語ごとのジョブ（`c` / `rust` / `csharp` / `swift` / `ruby` / `kotlin`）で並列に確かめます。`android` は Spinel のソースが要るので、`gen` のジョブの中で行います。
+`scripts/e2e.sh` は、段階を指定しなければ全部を流します。`gen`（全部のコアの生成。spinbind を 1 回だけビルドして、各コアのディレクトリで動かす）と `c` を順に実行し、残りの `rust` / `rust-win`（Windows の cargo）/ `rust-xgnu`（Linux から Windows 向けのクロスビルド）/ `csharp` / `swift` / `ruby` / `kotlin` / `android`（Kotlin を生成するコアを Android 向けに `build/android/` へ生成して、NDK でリンクする）を並列に走らせます。`android-run`（`android` の生成物を、adb でつないだ端末の上で動かす）は、指定したときだけ流します。CI（`.github/workflows/ci.yml`）は、`gen` のジョブの生成物を、言語ごとのジョブ（`c` / `rust` / `csharp` / `swift` / `ruby` / `kotlin`）で並列に確かめます。`android` は Spinel のソースが要るので、`gen` のジョブの中で行います。その生成物を、`android` のジョブが Android のエミュレーター（API 34、x86_64）の上で動かします（`android-run`）。
 
 `scripts/e2e.sh` の Windows と C# の確認は、それぞれの環境があるときだけ実行されます。Windows で動かす Rust / C# のアプリの一覧は `scripts/apps.sh` にあり、`e2e.sh` と `export-windows-check.sh` の両方がこれを使います。
 
@@ -869,7 +869,7 @@ scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 - **macOS**: `scripts/e2e-macos.sh` が同じことを macOS で確かめます（C の静的ライブラリ / dylib / dlopen、Rust、Swift、C#。iOS は C と Swift のアプリを iOS シミュレーターで動かし、実機用はリンクまで）。CI の `.github/workflows/macos.yml` で実行しています。
 - **Ruby**: `ruby` があれば実行します。ffi gem が無ければ `~/.cache/spinbind/ruby-gems` に入れて使います（手元の Ruby の環境は変えません）。
 - **Kotlin**: 生成に JDK（`JAVA_HOME` か PATH の `javac`）が必要です。`kotlinc`（PATH か環境変数 `KOTLINC`）と `java` があれば、Linux の JVM でアプリを動かして確かめます。
-- **Android**: `ANDROID_NDK_HOME` か `ANDROID_NDK_ROOT` があれば、`examples/core` を Android 向けに生成し、C のアプリを両方の ABI でリンクして、公開シンボル・16 KB のアラインメント・jniLibs を確かめます。
+- **Android**: `ANDROID_NDK_HOME` か `ANDROID_NDK_ROOT` があれば、Kotlin を生成するコアを Android 向けに生成し、C のアプリを両方の ABI でリンクして、公開シンボル・16 KB のアラインメント・jniLibs を確かめます（`android`）。`android-run` は、adb でつないだ端末（エミュレーターでも可）に C のアプリと、Kotlin のアプリ（kotlinc で jar にし、D8 で dex にしたもの）を送り、`app_process` で動かして期待出力と比べます。adb・kotlinc・java と、D8 の入った `r8.jar`（環境変数 `R8_JAR`。Google の Maven の `com.android.tools:r8`）が必要です。
 - **Swift**: `swift` が PATH にあるか、swiftly で `~/.local/share/swiftly` に入れてあれば、Linux で `swift run` して確かめます。
 
 | ディレクトリ | 内容 |

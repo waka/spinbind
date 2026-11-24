@@ -47,15 +47,39 @@ internal object SpbRuntime {
     val cleaner: Cleaner = Cleaner.create()
 }
 
-/** ハンドルを 1 回だけ手放す（Cleaner と close の両方から呼ばれる） */
-internal class SpbCell(val handle: Long) : Runnable {
+/** ハンドル（や返した Proc の番号）を 1 回だけ手放す（Cleaner と close の両方から呼ばれる） */
+internal class SpbCell(val handle: Long, private val rel: (Long) -> Unit) : Runnable {
     private val done = AtomicBoolean(false)
 
     val closed: Boolean get() = done.get()
 
     override fun run() {
-        if (done.compareAndSet(false, true)) SpbNative.release(handle)
+        if (done.compareAndSet(false, true)) {
+            try {
+                rel(handle)
+            } catch (e: SpinelException) {
+                // Cleaner のスレッドでは投げる先が無い
+            }
+        }
     }
+}
+
+/** ブロック・Proc として渡した関数が投げたもの。グルーが Ruby の例外（cls / msg）にする */
+internal class SpbFail(@JvmField val cls: ByteArray, @JvmField val msg: ByteArray) {
+    companion object {
+        fun of(e: Throwable): SpbFail =
+            if (e is SpinelException) {
+                SpbFail(e.className.encodeToByteArray(), e.message.encodeToByteArray())
+            } else {
+                SpbFail("RuntimeError".encodeToByteArray(), (e.javaClass.name + ": " + (e.message ?: "")).encodeToByteArray())
+            }
+    }
+}
+
+/** 借りたハンドルに参照を 1 つ足す（包んだオブジェクトが Cleaner で手放す） */
+internal fun spbRetained(h: Long): Long {
+    SpbNative.retain(h)
+    return h
 }
 
 /** 不正な UTF-8 は置き換えずに EncodingError にする */

@@ -762,7 +762,17 @@ try {
 - Ruby のモジュールは `object`、クラスは `class`、クラスメソッドは `companion object` の関数です（どれも `@JvmStatic` 付き）。メソッド名と引数名は camelCase（`valid?` は `isValid`、`save!` は `saveBang`）。Integer は `Long`、Float は `Double`、`bool` は `Boolean`、配列は `List`、Hash は `Map`、nil 許容は `T?` です。例外は `SpinelException`（`className` と `message`）で、不正な UTF-8 の文字列が返ると `EncodingError` になります。
 - 呼び出しは JNI です。spinbind が JNI のグルー（C）を生成して、ネイティブライブラリ（`lib<lib>.so` / `lib<lib>.dylib`）に一緒にリンクします。Kotlin 側は最初の呼び出しで `System.loadLibrary("<lib>")` を呼びます。グルーを入れるのは Linux・macOS・Android 向けのライブラリだけで、Windows と iOS 向けには入りません。
 - オブジェクトは、GC で回収されるときに（`java.lang.ref.Cleaner`）コア側の参照を手放します。`AutoCloseable` なので、`close()` や `use { }` で先に手放すこともできます。手放した後に使うと `IllegalStateException` です（別のスレッドで呼び出し中のオブジェクトを `close()` しないでください）。同じ Ruby オブジェクトかどうかは `sameObject` で調べます。Ruby の継承は Kotlin のクラスの継承になり、親の型で返ったものも実際のクラスのオブジェクトです（`is` / `as` が使えます）。
-- **ブロックと Proc にはまだ対応していません。** ブロックを取るメソッドや、Proc を受け取る・返すメソッドがあると、メソッド名を出して止まります。`async` 版の関数もありません（コルーチンから呼ぶときは `withContext(Dispatchers.IO)` などで包んでください）。
+- **ブロック**は、最後の引数の Kotlin のラムダ（`(Long) -> Unit` などの関数型）です。呼び出したスレッドで、呼び出しの間だけ呼ばれます。外の変数をそのまま書き換えてよく、中からコアを呼ぶこともできます（入れ子のブロックも）。ラムダが投げたものは Ruby の例外になり（`SpinelException` はそのクラス、それ以外は `RuntimeError`）、呼び出しが失敗したら元のものが投げ直されます。
+
+  ```kotlin
+  var sum = 0L
+  Blk.eachN(4) { i -> sum += i }
+  bag.countIf(2) { name, k -> name.length + k > 6 }
+  ```
+
+- **保存して後で呼ぶ Proc** の引数も、Kotlin の関数型です（nil 許容なら `((Long) -> Unit)?`）。コアが保存し、後の呼び出しの中や、コアの Thread から呼ばれます。コアが Proc を手放すと、ラムダへの参照も外れます。コアの Thread（JVM のスレッドではない）から呼ばれたときは、グルーが用意する JVM のスレッド（`spinbind-jni`）で実行し、コアの Thread はその間待ちます。
+- **Proc を返すメソッド**は、`<Owner><Method>Proc` クラス（`MakerAdderProc` など）を返します。関数のように呼べ（`add5(10)`。`operator fun invoke`）、GC で回収されるか `close()` で手放します。
+- `async` 版の関数はありません（コルーチンから呼ぶときは `withContext(Dispatchers.IO)` などで包んでください）。
 - **JVM（Linux・macOS）**: `bindings/kotlin/src` をソースに加え、`java -Djava.library.path=bindings/native/<rid>` のように、ネイティブライブラリの場所を JVM に教えてください。
 - **Android**: `platforms` に `"android"` を足すと、`bindings/kotlin/jniLibs/<ABI>/lib<lib>.so` もできます。アプリのモジュールの `build.gradle.kts` で、ソースと jniLibs に加えてください。
 

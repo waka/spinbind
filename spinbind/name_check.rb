@@ -17,7 +17,7 @@ module Spinbind
     # Swift: クラスに生成物が置くメンバー
     SWIFT_CLASS_MEMBERS = ["sameObject", "spbHandle", "spbNew"]
     # Kotlin: パッケージに生成物が置く型と関数
-    KOTLIN_TYPES = ["SpinelException", "SpbNative", "SpbMark", "SpbRuntime", "SpbCell", "Runtime"]
+    KOTLIN_TYPES = ["SpinelException", "SpbNative", "SpbMark", "SpbRuntime", "SpbCell", "SpbFail", "Runtime", "Callbacks", "Procs"]
     # Kotlin: クラスに生成物が置くメンバー（companion の spbNew を含む）
     KOTLIN_CLASS_MEMBERS = ["close", "sameObject", "spbHandle", "spbNew", "equals", "hashCode", "toString"]
     # Ruby: 名前空間のモジュールに生成物が置く定数
@@ -60,7 +60,7 @@ module Spinbind
     def self.proc_types(model, errors)
       ps = model.entries.select { |e| e.ret.proc? }
       dups(ps.map { |e| [Names.proc_struct(e), label(e)] }, "返す Proc の型名", errors)
-      taken = model.classes + model.functions.map { |e| e.mod }.uniq + RUST_ROOT_TYPES + CS_TYPES + SWIFT_TYPES + RUBY_CONSTS
+      taken = model.classes + model.functions.map { |e| e.mod }.uniq + RUST_ROOT_TYPES + CS_TYPES + SWIFT_TYPES + RUBY_CONSTS + KOTLIN_TYPES
       ps.each do |e|
         n = Names.proc_struct(e)
         errors.push("#{label(e)}: 返す Proc の型名 `#{n}` が、クラス・モジュール・生成物の型の名前とぶつかります") if taken.include?(n)

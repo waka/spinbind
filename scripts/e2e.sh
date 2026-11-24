@@ -221,7 +221,7 @@ stage_swift() {
 }
 
 # ---- kotlin: Linux の共有ライブラリ（JNI のグルー入り）を、JVM の Kotlin のアプリから読み込んで実行する ----
-KOTLIN_APPS="examples/app/kotlin test/e2e/kinds_kotlin test/e2e/objs_kotlin test/e2e/inh_kotlin test/e2e/thr_kotlin"
+KOTLIN_APPS="examples/app/kotlin test/e2e/kinds_kotlin test/e2e/objs_kotlin test/e2e/inh_kotlin test/e2e/thr_kotlin test/e2e/blk_kotlin test/e2e/blkt_kotlin test/e2e/cb_kotlin test/e2e/cbt_kotlin"
 stage_kotlin() {
   KOTLINC=${KOTLINC:-$(command -v kotlinc || true)}
   JAVA=java

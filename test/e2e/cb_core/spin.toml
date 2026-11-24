@@ -9,7 +9,7 @@ spinbind = { path = "../../.." }
 entries = ["Bus.on", "Bus.emit", "Bus.clear", "Bus.set_fn", "Bus.apply", "Bus.set_fmt", "Bus.format", "Bus.set_filter", "Bus.count", "Bus.set_hook", "Bus.fire_hook", "Maker.adder", "Maker.labeler", "Maker.counter", "Maker.calls", "Maker.maybe", "Maker.keep", "Maker.kept"]
 classes = ["Item", "Button"]
 out = "bindings"
-targets = ["rust", "csharp", "swift", "ruby"]
+targets = ["rust", "csharp", "swift", "ruby", "kotlin"]
 platforms = ["linux", "windows", "macos", "ios"]
 
 [spinbind.csharp]

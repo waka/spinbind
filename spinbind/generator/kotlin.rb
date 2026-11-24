@@ -7,7 +7,10 @@
 # - 文字列は UTF-8 の ByteArray で受け渡す（JNI の NewStringUTF は変形した UTF-8 なので使わない）
 # - オブジェクトは Cleaner で手放す（close() で先に手放すこともできる）。呼び出しの間は reachabilityFence で回収させない
 # - Android 向けをビルドしていれば、bindings/kotlin/jniLibs/<ABI>/lib<lib>.so に置く（アプリの jniLibs に足す）
-# - ブロックと Proc はまだ扱わない（そのメソッドがあれば、メソッド名を出して止める）
+# - ブロックと Proc は Kotlin の関数型で受け渡す。型ごとに生成するアダプター（SpbCb<番号>_<引数>）の call を、
+#   グルーの中継の関数が JNI で呼ぶ。呼ばれたスレッドが JVM につながっていなければ daemon としてつなぐ
+#   （Proc はコアの Thread から呼ばれることがある）。失敗は SpbFail を返して Ruby の例外にする
+# - メソッドが返した Proc は <Owner><Method>Proc クラスに包み、invoke で呼ぶ。Cleaner か close() で手放す
 module Spinbind
   module Generator::Kotlin
     KEYWORDS = ["as", "break", "class", "continue", "do", "else", "false", "for", "fun", "if", "in", "interface", "is",
@@ -36,22 +39,36 @@ module Spinbind
       rid.start_with?("linux-") || rid.start_with?("osx-") || rid.start_with?("android-")
     end
 
-    # Kotlin で扱えないメソッドがあれば止める
-    def self.check(model)
-      model.entries.each do |e|
-        next if e.proc_fn?
-        if e.block
-          raise Error, "#{e.ruby_name}: Kotlin はまだブロックを取るメソッドに対応していません（[spinbind] targets から kotlin を外すか、メソッドを公開から外してください）"
-        end
-        if e.ret.proc? || e.params.any? { |p| p.ty.proc? }
-          raise Error, "#{e.ruby_name}: Kotlin はまだ Proc の受け渡しに対応していません（[spinbind] targets から kotlin を外すか、メソッドを公開から外してください）"
-        end
-      end
+    # グルーが呼ぶ（Kotlin から見える）メソッド。番号は SpbNative の f<番号>（返した Proc を呼ぶ・手放す関数も含む）
+    def self.natives(model)
+      model.entries
     end
 
-    # グルーが呼ぶ（Kotlin から見える）メソッド。番号は SpbNative の f<番号>
-    def self.natives(model)
-      model.entries.select { |e| !e.proc_fn? }
+    # ブロック・Proc のアダプターのクラス名（suffix はブロックなら "b"、Proc の引数なら引数の位置）
+    def self.cb_class(idx, suffix)
+      "SpbCb" + idx.to_s + "_" + suffix.to_s
+    end
+
+    # ブロック・Proc の引数と戻り値の Kotlin の型
+    def self.cb_arg_type(t)
+      { "int" => "Long", "float" => "Double", "bool" => "Boolean", "str" => "String" }[t.kind] || t.cls
+    end
+
+    def self.cb_ret_type(t)
+      t.kind == "void" ? "Unit" : cb_arg_type(t)
+    end
+
+    def self.fn_type(bsig)
+      "(#{bsig.params.map { |t| cb_arg_type(t) }.join(", ")}) -> #{cb_ret_type(bsig.ret)}"
+    end
+
+    # アダプターの call の JNI の型（引数）と、Kotlin の型
+    def self.cb_jni_sig(bsig)
+      "(" + bsig.params.map { |t| { "int" => "J", "float" => "D", "bool" => "Z", "str" => "[B" }[t.kind] || "J" }.join + ")Ljava/lang/Object;"
+    end
+
+    def self.cb_native_type(t)
+      { "int" => "Long", "float" => "Double", "bool" => "Boolean", "str" => "ByteArray" }[t.kind] || "Long"
     end
 
     # ---- JNI の名前 ----
@@ -124,6 +141,7 @@ module Spinbind
              when "obj_array" then "List<#{t.cls}>"
              when "str_obj_hash" then "Map<String, #{t.cls}>"
              when "int_obj_hash" then "Map<Long, #{t.cls}>"
+             when "proc" then "(#{fn_type(t.sig)})"
              else raise Error, "Kotlin はまだ型 `#{t.rbs}` に対応していません"
              end
       t.nullable ? base + "?" : base
@@ -148,9 +166,11 @@ module Spinbind
 
     # e の引数ごとに、external の引数（Kotlin）、グルーの引数（C）、Kotlin から渡す式、グルーでの変換を作る
     class Plan
-      attr_reader :kparams, :cparams, :kargs, :cdecls, :cpre, :cargs, :cfree, :fences
+      attr_reader :kparams, :cparams, :kargs, :cdecls, :cpre, :cargs, :cfree, :fences, :late, :cbs
 
       def initialize
+        @late = []   # 呼び出しの直前に置く文（ブロック・Proc のグローバル参照。ほかの引数の準備で失敗しても漏らさない）
+        @cbs = []    # 中継の関数を作るブロック・Proc: [アダプターのクラス名, BlockSig]
         @kparams = []
         @cparams = []
         @kargs = []
@@ -162,7 +182,7 @@ module Spinbind
       end
     end
 
-    def self.plan(e)
+    def self.plan(e, idx)
       pl = Plan.new
       e.host_params.each_with_index do |p, i|
         t = p.ty
@@ -213,6 +233,18 @@ module Spinbind
           pl.cargs.push("(const uint8_t *const *)b#{i}.ptrs", "b#{i}.lens", "b#{i}.len")
           pl.cargs.push("b#{i}.nil") if nn
           pl.cfree.push("spbj_free_strs(&b#{i});")
+        when "proc"
+          # Proc: アダプターのグローバル参照を ctx にして、中継の関数と解放の関数と一緒に渡す。
+          # 解放はネイティブ側が 1 回呼ぶ（コアが Proc を手放した後か、渡す前に呼び出しが失敗したとき）
+          cc = cb_class(idx, i)
+          pl.cbs.push([cc, t.sig])
+          pl.kparams.push("#{a}: #{cc}?")
+          pl.cparams.push("jobject #{a}")
+          pl.kargs.push(nn ? "#{n}?.let { #{cc}(it) }" : "#{cc}(#{n})")
+          pl.cdecls.push("jobject g#{i} = NULL;")
+          pl.late.push("if (#{a} != NULL && (g#{i} = (*env)->NewGlobalRef(env, #{a})) == NULL) goto done;")
+          pl.cargs.push("g#{i} != NULL ? spbj_#{cc} : NULL", "(void *)g#{i}", "g#{i} != NULL ? spbj_release_ref : NULL")
+          pl.cfree.push("if (!called && g#{i} != NULL) (*env)->DeleteGlobalRef(env, g#{i});")
         when "obj"
           pl.kparams.push("#{a}: Long")
           pl.cparams.push("jlong #{a}")
@@ -261,6 +293,18 @@ module Spinbind
           raise Error, "#{e.ruby_name}: Kotlin はまだ引数の型 `#{t.rbs}` に対応していません"
         end
       end
+      # ブロック: 呼び出しの間だけのグローバル参照（ブロックは呼び出したスレッドで呼ばれるが、ローカル参照は使わない）
+      if e.block
+        cc = cb_class(idx, "b")
+        pl.cbs.push([cc, e.block])
+        pl.kparams.push("blk: #{cc}")
+        pl.cparams.push("jobject blk")
+        pl.kargs.push("spbBlk")
+        pl.cdecls.push("jobject gb = NULL;")
+        pl.late.push("if ((gb = (*env)->NewGlobalRef(env, blk)) == NULL) goto done;")
+        pl.cargs.push("spbj_#{cc}", "(void *)gb")
+        pl.cfree.push("if (gb != NULL) (*env)->DeleteGlobalRef(env, gb);")
+      end
       pl
     end
 
@@ -275,7 +319,7 @@ module Spinbind
       when "int_array" then ["LongArray" + (t.nullable ? "?" : ""), "jlongArray"]
       when "float_array" then ["DoubleArray" + (t.nullable ? "?" : ""), "jdoubleArray"]
       when "str_array" then ["Array<ByteArray>" + (t.nullable ? "?" : ""), "jobjectArray"]
-      when "obj" then ["Long", "jlong"]
+      when "obj", "proc" then ["Long", "jlong"]
       when "obj_array" then ["LongArray" + (t.nullable ? "?" : ""), "jlongArray"]
       else ["Array<Any>" + (t.nullable ? "?" : ""), "jobjectArray"]
       end
@@ -286,7 +330,7 @@ module Spinbind
       decls = []
       args = []
       make = []
-      nil_check = t.nullable && !t.obj? && !t.void?
+      nil_check = t.nullable && !t.obj? && !t.void? && !t.proc?
       case t.kind
       when "void"
         nil
@@ -309,6 +353,11 @@ module Spinbind
         args.push("&out")
         f = { "int_array" => "longs", "float_array" => "doubles", "str_array" => "strs", "obj_array" => "handles" }[t.kind]
         make.push("r = spbj_new_#{f}(env, &out);", "spb_#{lib}_free(out.ptr);")
+      when "proc"
+        # 返した Proc の番号（nil なら 0）
+        decls.push("int64_t out = 0;")
+        args.push("&out")
+        make.push("r = (jlong)out;")
       when "obj"
         decls.push("void *out = NULL;")
         args.push("&out")
@@ -332,31 +381,84 @@ module Spinbind
 
     # 1 メソッド分のグルー
     def self.jni_entry(config, lib, e, idx)
-      pl = plan(e)
+      pl = plan(e, idx)
       _kt, jt = ret_native(e.ret)
       decls, oargs, make = ret_c(lib, e.ret)
-      recv = e.role == "method" ? ["jlong self_"] : []
+      # インスタンスメソッドのレシーバ、返した Proc を呼ぶ関数の Proc の番号
+      recv = []
+      recv = ["jlong self_"] if e.role == "method" || e.role == "proc_call"
+      recv_arg = []
+      recv_arg = ["(void *)(intptr_t)self_"] if e.role == "method"
+      recv_arg = ["(int64_t)self_"] if e.role == "proc_call"
       cparams = ["JNIEnv *env", "jclass spbj_cls"] + recv + pl.cparams
-      args = (e.role == "method" ? ["(void *)(intptr_t)self_"] : []) + pl.cargs + oargs + ["&err"]
+      args = recv_arg + pl.cargs + oargs + ["&err"]
       ret_init = jt == "void" ? "" : "  #{jt} r = 0;\n"
       body = ""
       body += ret_init
       body += "  spb_error err = {{0}};\n"
+      # called: ネイティブの関数を呼んだか（呼んだ後の Proc の参照は、ネイティブ側が解放の関数で手放す）
+      body += "  int called = 0;\n"
       (pl.cdecls + decls).each { |d| body += "  " + d + "\n" }
-      body += "  (void)spbj_cls;\n"
+      body += "  (void)spbj_cls;\n  (void)called;\n"
+      body += "  if (!spbj_init(env)) goto done;\n" unless pl.cbs.empty?
       pl.cpre.each { |l| body += "  " + l + "\n" }
+      pl.late.each { |l| body += "  " + l + "\n" }
+      body += "  called = 1;\n"
       body += "  if (#{Names.shim_func(lib, e)}(#{args.join(", ")}) != 0) {\n    spbj_throw(env, &err);\n    goto done;\n  }\n"
       make.each { |l| body += "  " + l + "\n" }
       body += "done:\n"
       pl.cfree.each { |l| body += "  " + l + "\n" }
       body += jt == "void" ? "  return;\n" : "  return r;\n"
-      "/* #{e.ruby_name}: (#{e.host_params.map { |p| p.ty.rbs }.join(", ")}) -> #{e.ret.rbs} */\n" \
+      tramps = pl.cbs.map { |cc, bsig| cb_c(cc, bsig, e) }.join
+      tramps + "/* #{e.ruby_name}: (#{e.host_params.map { |p| p.ty.rbs }.join(", ")}) -> #{e.ret.rbs} */\n" \
         "JNIEXPORT #{jt} JNICALL #{jni_func(config, "f" + idx.to_s)}(#{cparams.join(", ")}) {\n#{body}}\n"
+    end
+
+    # ブロック・Proc の中継の関数。ctx はアダプターのグローバル参照。引数をまとめて、JVM の上で（spbj_run）
+    # アダプターの call を呼び、結果を出力に書く
+    def self.cb_c(cc, bsig, e)
+      cps = Generator::Shim.sig_c_params(bsig)
+      names = cps.map { |d| Generator::Shim.param_name(d) }
+      n = bsig.params.length
+      sets = ""
+      bsig.params.each_with_index do |t, i|
+        sets += case t.kind
+                when "int" then "  v[#{i}].j = (jlong)a->a#{i};\n"
+                when "float" then "  v[#{i}].d = (jdouble)a->a#{i};\n"
+                when "bool" then "  v[#{i}].z = a->a#{i} ? JNI_TRUE : JNI_FALSE;\n"
+                when "str" then "  v[#{i}].l = spbj_new_bytes(env, a->a#{i}, a->a#{i}_len);\n"
+                # 借りたハンドル（アダプターが retain して包む）
+                else "  v[#{i}].j = (jlong)(intptr_t)a->a#{i};\n"
+                end
+      end
+      kind = { "void" => "'v'", "int" => "'i'", "float" => "'f'", "bool" => "'b'", "str" => "'s'" }[bsig.ret.kind]
+      out = bsig.ret.kind == "void" ? "NULL" : "a->out"
+      what = e.block && cc.end_with?("_b") ? "#{e.ruby_name} のブロック" : "#{e.ruby_name} の Proc"
+      fields = cps.map { |d| "  #{d};\n" }.join + "  int32_t rc;\n"
+      fill = names.map { |nm| "  a.#{nm} = #{nm};\n" }.join
+      "/* #{what} */\ntypedef struct {\n#{fields}} spbj_#{cc}_args;\n\n" \
+        "static void spbj_#{cc}_run(JNIEnv *env, void *p) {\n" \
+        "  spbj_#{cc}_args *a = (spbj_#{cc}_args *)p;\n" \
+        "  if ((*env)->PushLocalFrame(env, #{n + 8}) != 0) {\n    (*env)->ExceptionClear(env);\n    a->rc = spbj_cb_fail(a->err, \"spinbind: out of memory\");\n    return;\n  }\n" \
+        "  jvalue v[#{n > 0 ? n : 1}];\n  memset(v, 0, sizeof v);\n#{sets}" \
+        "  jobject r = NULL;\n" \
+        "  if (!(*env)->ExceptionCheck(env)) {\n" \
+        "    jobject fn = (jobject)a->ctx;\n" \
+        "    jclass c = (*env)->GetObjectClass(env, fn);\n" \
+        "    jmethodID m = c == NULL ? NULL : (*env)->GetMethodID(env, c, \"call\", \"#{cb_jni_sig(bsig)}\");\n" \
+        "    if (m != NULL) r = (*env)->CallObjectMethodA(env, fn, m, v);\n  }\n" \
+        "  a->rc = spbj_cb_finish(env, r, #{kind}, #{out}, a->err);\n" \
+        "  (*env)->PopLocalFrame(env, NULL);\n}\n\n" \
+        "static int32_t spbj_#{cc}(#{cps.join(", ")}) {\n" \
+        "  spbj_#{cc}_args a;\n#{fill}  a.rc = 1;\n" \
+        "  if (!spbj_run(spbj_#{cc}_run, &a)) return spbj_cb_fail(err, \"spinbind: could not run the Kotlin function on a JVM thread\");\n" \
+        "  return a.rc;\n}\n\n"
     end
 
     def self.jni_source(config, model)
       lib = config.lib_name
       exc = config.kotlin_package.gsub(".", "/") + "/SpinelException"
+      fail = config.kotlin_package.gsub(".", "/") + "/SpbFail"
       body = ""
       natives(model).each_with_index { |e, i| body += "\n" + jni_entry(config, lib, e, i) }
       class_of = ""
@@ -369,6 +471,7 @@ module Spinbind
    Kotlin のバインディング（#{config.kotlin_package}.SpbNative）から呼ばれる JNI のグルー。
    引数を spb_#{lib}_* の形に組み立てて呼び、戻り値を Java の配列や箱に入れ直す。例外は SpinelException にする */
 #include <jni.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -559,6 +662,198 @@ static void spbj_throw(JNIEnv *env, spb_error *err) {
   if (ex != NULL) (*env)->Throw(env, (jthrowable)ex);
 }
 
+/* ---- ブロック・Proc ---- */
+
+static JavaVM *spbj_vm;
+/* SpbFail（アダプターが失敗を返すときの値）と、戻り値を取り出すメソッド。ブロック・Proc を渡す呼び出しの初めに、
+   JVM のスレッドの上で用意する（JVM につないだだけのスレッドの FindClass は、アプリのクラスを見つけられない）。
+   JNI_OnLoad は使わない（静的ライブラリにも残り、spinbind のライブラリを 2 つ静的リンクすると名前が衝突する） */
+static jclass spbj_fail_cls;
+static jfieldID spbj_fail_cls_f, spbj_fail_msg_f;
+static jmethodID spbj_long_value, spbj_double_value, spbj_bool_value;
+static int spbj_ready;
+static pthread_mutex_t spbj_init_mu = PTHREAD_MUTEX_INITIALIZER;
+
+/* 失敗したら例外を投げたまま 0 を返す */
+static int spbj_init(JNIEnv *env) {
+  if (__atomic_load_n(&spbj_ready, __ATOMIC_ACQUIRE)) return 1;
+  pthread_mutex_lock(&spbj_init_mu);
+  if (!spbj_ready) {
+    JavaVM *vm = NULL;
+    jclass c = NULL, lc = NULL, dc = NULL, bc = NULL;
+    if ((*env)->GetJavaVM(env, &vm) == JNI_OK &&
+        (c = (*env)->FindClass(env, "#{fail}")) != NULL &&
+        (lc = (*env)->FindClass(env, "java/lang/Long")) != NULL &&
+        (dc = (*env)->FindClass(env, "java/lang/Double")) != NULL &&
+        (bc = (*env)->FindClass(env, "java/lang/Boolean")) != NULL &&
+        (spbj_fail_cls_f = (*env)->GetFieldID(env, c, "cls", "[B")) != NULL &&
+        (spbj_fail_msg_f = (*env)->GetFieldID(env, c, "msg", "[B")) != NULL &&
+        (spbj_long_value = (*env)->GetMethodID(env, lc, "longValue", "()J")) != NULL &&
+        (spbj_double_value = (*env)->GetMethodID(env, dc, "doubleValue", "()D")) != NULL &&
+        (spbj_bool_value = (*env)->GetMethodID(env, bc, "booleanValue", "()Z")) != NULL &&
+        (spbj_fail_cls = (jclass)(*env)->NewGlobalRef(env, c)) != NULL) {
+      spbj_vm = vm;
+      __atomic_store_n(&spbj_ready, 1, __ATOMIC_RELEASE);
+    }
+  }
+  pthread_mutex_unlock(&spbj_init_mu);
+  return spbj_ready;
+}
+
+/* JVM につながっていないスレッドからの呼び出しを実行する中継スレッド（JVM に daemon としてつないだ pthread）。
+   コアの Thread はワーカーのスレッドの上のファイバー（独自のスタック）で動くので、そこから JVM にはつなげない。
+   依頼したスレッドは終わるまで待つ。空いている中継スレッドが無ければ増やす（Kotlin の関数の中からコアを呼び、
+   そこからまた Proc が呼ばれても止まらないように） */
+typedef struct spbj_job {
+  void (*fn)(JNIEnv *, void *);
+  void *arg;
+  int done;
+  int ran;
+  struct spbj_job *next;
+} spbj_job;
+
+static pthread_mutex_t spbj_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t spbj_job_cv = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t spbj_done_cv = PTHREAD_COND_INITIALIZER;
+static spbj_job *spbj_head, *spbj_tail;
+static int spbj_idle;
+
+static void *spbj_bridge_main(void *unused) {
+  JNIEnv *env = NULL;
+  JavaVMAttachArgs aa;
+  (void)unused;
+  aa.version = JNI_VERSION_1_6;
+  aa.name = (char *)"spinbind-jni";
+  aa.group = NULL;
+#ifdef __ANDROID__
+  if ((*spbj_vm)->AttachCurrentThreadAsDaemon(spbj_vm, &env, &aa) != JNI_OK) env = NULL;
+#else
+  if ((*spbj_vm)->AttachCurrentThreadAsDaemon(spbj_vm, (void **)&env, &aa) != JNI_OK) env = NULL;
+#endif
+  pthread_mutex_lock(&spbj_mu);
+  for (;;) {
+    spbj_idle++;
+    while (spbj_head == NULL) pthread_cond_wait(&spbj_job_cv, &spbj_mu);
+    spbj_idle--;
+    spbj_job *j = spbj_head;
+    spbj_head = j->next;
+    if (spbj_head == NULL) spbj_tail = NULL;
+    pthread_mutex_unlock(&spbj_mu);
+    /* env が無ければ（JVM につなげなかった）実行しない（依頼した側が失敗にする） */
+    if (env != NULL) j->fn(env, j->arg);
+    pthread_mutex_lock(&spbj_mu);
+    j->ran = env != NULL;
+    j->done = 1;
+    pthread_cond_broadcast(&spbj_done_cv);
+  }
+  return NULL;
+}
+
+static int spbj_bridge(void (*fn)(JNIEnv *, void *), void *arg) {
+  spbj_job j;
+  j.fn = fn;
+  j.arg = arg;
+  j.done = 0;
+  j.ran = 0;
+  j.next = NULL;
+  pthread_mutex_lock(&spbj_mu);
+  if (spbj_idle == 0) {
+    pthread_t t;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    int rc = pthread_create(&t, &at, spbj_bridge_main, NULL);
+    pthread_attr_destroy(&at);
+    if (rc != 0) {
+      pthread_mutex_unlock(&spbj_mu);
+      return 0;
+    }
+  }
+  if (spbj_tail != NULL) spbj_tail->next = &j; else spbj_head = &j;
+  spbj_tail = &j;
+  pthread_cond_signal(&spbj_job_cv);
+  while (!j.done) pthread_cond_wait(&spbj_done_cv, &spbj_mu);
+  pthread_mutex_unlock(&spbj_mu);
+  return j.ran;
+}
+
+/* fn を JVM の上で実行する。このスレッドが JVM のスレッド（ホストの呼び出しの中）ならその場で、
+   そうでなければ中継スレッドで実行する。実行できなければ 0 */
+static int spbj_run(void (*fn)(JNIEnv *, void *), void *arg) {
+  JNIEnv *env = NULL;
+  if (spbj_vm == NULL) return 0;
+  if ((*spbj_vm)->GetEnv(spbj_vm, (void **)&env, JNI_VERSION_1_6) == JNI_OK) {
+    fn(env, arg);
+    return 1;
+  }
+  return spbj_bridge(fn, arg);
+}
+
+/* spb_#{lib}_alloc で確保した UTF-8（ネイティブ側が解放する） */
+static spb_bytes spbj_alloc_bytes(const uint8_t *p, size_t n) {
+  spb_bytes b = {0};
+  b.ptr = (uint8_t *)spb_#{lib}_alloc(n + 1);
+  if (b.ptr == NULL) return b;
+  if (n > 0) memcpy(b.ptr, p, n);
+  b.ptr[n] = 0;
+  b.len = n;
+  return b;
+}
+
+static int32_t spbj_cb_fail(spb_error *err, const char *msg) {
+  err->cls = spbj_alloc_bytes((const uint8_t *)"RuntimeError", 12);
+  err->msg = spbj_alloc_bytes((const uint8_t *)msg, strlen(msg));
+  return 1;
+}
+
+/* byte[] を spb_#{lib}_alloc の領域に写す（null は空文字列） */
+static spb_bytes spbj_take_bytes(JNIEnv *env, jbyteArray a) {
+  spb_bytes b = {0};
+  jsize n = a == NULL ? 0 : (*env)->GetArrayLength(env, a);
+  b.ptr = (uint8_t *)spb_#{lib}_alloc((size_t)n + 1);
+  if (b.ptr == NULL) return b;
+  if (n > 0) (*env)->GetByteArrayRegion(env, a, 0, n, (jbyte *)b.ptr);
+  b.ptr[n] = 0;
+  b.len = (size_t)n;
+  return b;
+}
+
+/* アダプターの call の結果を出力に書く（kind: v = なし、i / f / b / s = Integer / Float / bool / String）。
+   SpbFail なら Ruby の例外にする */
+static int32_t spbj_cb_finish(JNIEnv *env, jobject r, int kind, void *out, spb_error *err) {
+  if ((*env)->ExceptionCheck(env)) {
+    (*env)->ExceptionClear(env);
+    return spbj_cb_fail(err, "spinbind: a JNI call failed while calling the Kotlin function");
+  }
+  if (r != NULL && (*env)->IsInstanceOf(env, r, spbj_fail_cls)) {
+    err->cls = spbj_take_bytes(env, (jbyteArray)(*env)->GetObjectField(env, r, spbj_fail_cls_f));
+    err->msg = spbj_take_bytes(env, (jbyteArray)(*env)->GetObjectField(env, r, spbj_fail_msg_f));
+    return 1;
+  }
+  if (kind == 'v') return 0;
+  if (r == NULL) return spbj_cb_fail(err, "spinbind: the Kotlin function returned null");
+  switch (kind) {
+    case 'i': *(int64_t *)out = (int64_t)(*env)->CallLongMethod(env, r, spbj_long_value); break;
+    case 'f': *(double *)out = (double)(*env)->CallDoubleMethod(env, r, spbj_double_value); break;
+    case 'b': *(uint8_t *)out = (*env)->CallBooleanMethod(env, r, spbj_bool_value) ? 1 : 0; break;
+    default: *(spb_bytes *)out = spbj_take_bytes(env, (jbyteArray)r); break;
+  }
+  if ((*env)->ExceptionCheck(env)) {
+    (*env)->ExceptionClear(env);
+    return spbj_cb_fail(err, "spinbind: could not read the value the Kotlin function returned");
+  }
+  return 0;
+}
+
+/* Proc の ctx（アダプターのグローバル参照）を手放す。どのスレッドからも呼ばれうる */
+static void spbj_release_ref_run(JNIEnv *env, void *ctx) {
+  (*env)->DeleteGlobalRef(env, (jobject)ctx);
+}
+
+static void spbj_release_ref(void *ctx) {
+  spbj_run(spbj_release_ref_run, ctx);
+}
+
 JNIEXPORT void JNICALL #{jni_func(config, "release")}(JNIEnv *env, jclass c, jlong h) {
   (void)env; (void)c;
   spb_#{lib}_release((void *)(intptr_t)h);
@@ -593,6 +888,10 @@ C
       model.classes.each do |c|
         File.write(File.join(src, c + ".kt"), class_kt(config, model, c))
       end
+      cbs = callbacks_kt(config, model)
+      File.write(File.join(src, "Callbacks.kt"), cbs) unless cbs == ""
+      procs = model.entries.select { |e| e.ret.proc? }
+      File.write(File.join(src, "Procs.kt"), procs_kt(config, model, procs)) unless procs.empty?
       jni_libs(config, dir)
       dir
     end
@@ -617,9 +916,9 @@ C
       lib = config.lib_name
       natives = ""
       natives(model).each_with_index do |e, i|
-        pl = plan(e)
+        pl = plan(e, i)
         kt, _jt = ret_native(e.ret)
-        ps = (e.role == "method" ? ["self_: Long"] : []) + pl.kparams
+        ps = (e.role == "method" || e.role == "proc_call" ? ["self_: Long"] : []) + pl.kparams
         natives += "    @JvmStatic external fun f#{i}(#{ps.join(", ")}): #{kt}\n"
       end
       class_of = model.classes.empty? ? "" : "    @JvmStatic external fun classOf(h: Long): Int\n"
@@ -660,15 +959,39 @@ internal object SpbRuntime {
     val cleaner: Cleaner = Cleaner.create()
 }
 
-/** ハンドルを 1 回だけ手放す（Cleaner と close の両方から呼ばれる） */
-internal class SpbCell(val handle: Long) : Runnable {
+/** ハンドル（や返した Proc の番号）を 1 回だけ手放す（Cleaner と close の両方から呼ばれる） */
+internal class SpbCell(val handle: Long, private val rel: (Long) -> Unit) : Runnable {
     private val done = AtomicBoolean(false)
 
     val closed: Boolean get() = done.get()
 
     override fun run() {
-        if (done.compareAndSet(false, true)) SpbNative.release(handle)
+        if (done.compareAndSet(false, true)) {
+            try {
+                rel(handle)
+            } catch (e: SpinelException) {
+                // Cleaner のスレッドでは投げる先が無い
+            }
+        }
     }
+}
+
+/** ブロック・Proc として渡した関数が投げたもの。グルーが Ruby の例外（cls / msg）にする */
+internal class SpbFail(@JvmField val cls: ByteArray, @JvmField val msg: ByteArray) {
+    companion object {
+        fun of(e: Throwable): SpbFail =
+            if (e is SpinelException) {
+                SpbFail(e.className.encodeToByteArray(), e.message.encodeToByteArray())
+            } else {
+                SpbFail("RuntimeError".encodeToByteArray(), (e.javaClass.name + ": " + (e.message ?: "")).encodeToByteArray())
+            }
+    }
+}
+
+/** 借りたハンドルに参照を 1 つ足す（包んだオブジェクトが Cleaner で手放す） */
+internal fun spbRetained(h: Long): Long {
+    SpbNative.retain(h)
+    return h
 }
 
 /** 不正な UTF-8 は置き換えずに EncodingError にする */
@@ -689,6 +1012,85 @@ internal fun <K, V> spbMap(ks: List<K>, vs: List<V>): Map<K, V> {
     return m
 }
 KT
+    end
+
+    # ブロック・Proc のアダプター。call はグルーから JNI で呼ばれ、結果（Long / Double / Boolean / UTF-8 の ByteArray、
+    # 戻り値が無ければ null）か、投げたものを SpbFail にして返す。ブロックのアダプターは、投げた元のものも覚える
+    # （呼び出しが失敗したら、Kotlin の呼び出し側でそれを投げ直す）
+    def self.callbacks_kt(config, model)
+      body = ""
+      natives(model).each_with_index do |e, idx|
+        plan(e, idx).cbs.each do |cc, bsig|
+          block = cc.end_with?("_b")
+          what = block ? "passed to the block" : "passed to the Proc"
+          ps = []
+          args = []
+          bsig.params.each_with_index do |t, i|
+            ps.push("a#{i}: #{cb_native_type(t)}")
+            args.push(case t.kind
+                      when "int", "float", "bool" then "a#{i}"
+                      when "str" then "spbStr(a#{i}, \"#{what}\")"
+                      else "spbWrap#{t.cls}(spbRetained(a#{i}))"
+                      end)
+          end
+          call = "f(#{args.join(", ")})"
+          res = case bsig.ret.kind
+                when "void" then "#{call}\n            null"
+                when "str" then "#{call}.encodeToByteArray()"
+                else call
+                end
+          thrown = block ? "    @Volatile @JvmField var thrown: Throwable? = null\n\n" : ""
+          keep = block ? "            if (thrown == null) thrown = e\n" : ""
+          kind = block ? "ブロック" : "Proc"
+          body += <<KT
+
+/** `#{e.ruby_name}` の#{kind}（`#{fn_type(bsig)}`） */
+internal class #{cc}(private val f: #{fn_type(bsig)}) {
+#{thrown}    fun call(#{ps.join(", ")}): Any? =
+        try {
+            #{res}
+        } catch (e: Throwable) {
+#{keep}            SpbFail.of(e)
+        }
+}
+KT
+        end
+      end
+      body == "" ? "" : header(config) + body
+    end
+
+    # メソッドが返した Proc を包むクラス。中身は Proc の番号。invoke で呼び、Cleaner か close() で手放す
+    def self.procs_kt(config, model, entries)
+      body = ""
+      entries.each do |e|
+        name = Names.proc_struct(e)
+        c = model.proc_fn(e, "proc_call")
+        d = model.proc_fn(e, "proc_drop")
+        di = natives(model).index(d)
+        t = e.ret
+        rbs = t.nullable ? t.rbs[1, t.rbs.length - 3] : t.rbs
+        body += <<KT
+
+/** `#{e.ruby_name}` が返す Proc（`#{rbs}`）。関数のように呼ぶ（invoke）。GC で回収されるか close() で手放す（コアの GC の対象に戻る） */
+public class #{name} internal constructor(spbH: Long) : AutoCloseable {
+    private val spbCell = SpbCell(spbH) { SpbNative.f#{di}(it) }
+    private val spbCleanable = SpbRuntime.cleaner.register(this, spbCell)
+
+    internal val spbId: Long
+        get() {
+            check(!spbCell.closed) { "spinbind: #{name} was already closed" }
+            return spbCell.handle
+        }
+
+    /** Proc をすぐに手放す（以後は呼べない） */
+    public override fun close() {
+        spbCleanable.clean()
+    }
+
+#{func_kt(config, model, c)}}
+KT
+      end
+      header(config) + "\nimport java.lang.ref.Reference\n" + body
     end
 
     def self.module_kt(config, model, mod, entries)
@@ -736,7 +1138,7 @@ KT
  * Ruby の `#{cls}` クラスのインスタンス（への参照）。GC で回収されるか close() で、Ruby 側の参照を手放す
  */
 public #{open}class #{cls} internal constructor(spbH: Long, @Suppress("UNUSED_PARAMETER") spbMark: SpbMark) : AutoCloseable {
-    private val spbCell = SpbCell(spbH)
+    private val spbCell = SpbCell(spbH, SpbNative::release)
     private val spbCleanable = SpbRuntime.cleaner.register(this, spbCell)
 
     internal val spbHandle: Long
@@ -779,16 +1181,26 @@ KT
     # 1 メソッド分の関数
     def self.func_kt(config, model, e)
       idx = natives(model).index(e)
-      pl = plan(e)
+      pl = plan(e, idx)
       sig = e.host_params.map { |p| "#{param_name(p)}: #{kt_type(p.ty)}" }
-      args = (e.role == "method" ? ["spbHandle"] : []) + pl.kargs
-      call = "SpbNative.f#{idx}(#{args.join(", ")})"
+      bn = ""
+      if e.block
+        bn = e.host_params.any? { |p| param_name(p) == "block" } ? "spbBlock" : "block"
+        sig.push("#{bn}: #{fn_type(e.block)}")
+      end
+      recv = []
+      recv = ["spbHandle"] if e.role == "method"
+      recv = ["spbId"] if e.role == "proc_call"
+      call = "SpbNative.f#{idx}(#{(recv + pl.kargs).join(", ")})"
       r = e.ret
       conv = case r.kind
              when "void", "int", "float", "bool" then nil
              when "str" then r.nullable ? "spbR?.let { spbStr(it) }" : "spbStr(spbR)"
              when "int_array", "float_array" then r.nullable ? "spbR?.toList()" : "spbR.toList()"
              when "str_array" then r.nullable ? "spbR?.let { spbStrs(it) }" : "spbStrs(spbR)"
+             when "proc"
+               # 返した Proc の番号（nil なら 0）を、手放すクラスに包む
+               r.nullable ? "if (spbR == 0L) null else #{Names.proc_struct(e)}(spbR)" : "#{Names.proc_struct(e)}(spbR)"
              when "obj"
                if e.role == "ctor"
                  nil
@@ -810,25 +1222,41 @@ KT
                "spbR#{r.nullable ? "?" : ""}.let { val spbV = #{vals}; spbMap(#{keys}, spbV) }"
              end
       fences = pl.fences.map { |n| e.host_params.any? { |p| param_name(p) == n && p.ty.nullable } ? "#{n}?.let { Reference.reachabilityFence(it) }" : "Reference.reachabilityFence(#{n})" }
-      fences.unshift("Reference.reachabilityFence(this)") if e.role == "method"
+      fences.unshift("Reference.reachabilityFence(this)") if e.role == "method" || e.role == "proc_call"
       lines = []
-      if fences.empty?
-        lines.push(conv.nil? ? (r.void? ? call : "return #{call}") : "val spbR = #{call}", conv.nil? ? nil : "return #{conv}")
+      # ブロック: アダプターに包んで渡す。呼び出しが失敗して、ブロックが投げていれば、その元のものを投げ直す
+      lines.push("val spbBlk = #{cb_class(idx, "b")}(#{bn})") if e.block
+      if fences.empty? && !e.block
+        if conv.nil?
+          lines.push(r.void? ? call : "return #{call}")
+        else
+          lines.push("val spbR = #{call}", "return #{conv}")
+        end
       else
-        lines.push("val spbR = try {", "    #{call}", "} finally {")
-        fences.each { |f| lines.push("    " + f) }
+        lines.push((r.void? ? "" : "val spbR = ") + "try {", "    #{call}")
+        lines.push("} catch (e: SpinelException) {", "    throw spbBlk.thrown ?: e") if e.block
+        unless fences.empty?
+          lines.push("} finally {")
+          fences.each { |f| lines.push("    " + f) }
+        end
         lines.push("}")
-        lines.push(conv.nil? ? (r.void? ? nil : "return spbR") : "return #{conv}")
+        lines.push("return #{conv.nil? ? "spbR" : conv}") unless r.void?
       end
-      lines = lines.select { |l| !l.nil? }
       rbs = "(#{e.host_params.map { |p| p.ty.rbs }.join(", ")}) -> #{r.rbs}"
-      doc = "    /**\n     * `#{e.ruby_name}`: `#{rbs}`\n     * @throws SpinelException Ruby 側で例外が raise されたとき\n     */\n"
       code = lines.map { |l| "        " + l }.join("\n") + "\n    }\n"
       if e.role == "ctor"
         # new: ハンドルを作る private な関数（コンストラクタから呼ぶ）
         return "    private fun spbNew(#{sig.join(", ")}): Long {\n" + code
       end
-      rtype = r.void? ? "" : ": " + kt_type(r)
+      rtype = ""
+      unless r.void?
+        rtype = ": " + (r.proc? ? Names.proc_struct(e) + (r.nullable ? "?" : "") : kt_type(r))
+      end
+      if e.role == "proc_call"
+        return "    /**\n     * Proc を呼ぶ: `#{rbs}`\n     * @throws SpinelException Ruby 側で例外が raise されたとき\n     */\n" \
+               "    public operator fun invoke(#{sig.join(", ")})#{rtype} {\n" + code
+      end
+      doc = "    /**\n     * `#{e.ruby_name}`: `#{rbs}`\n     * @throws SpinelException Ruby 側で例外が raise されたとき\n     */\n"
       name = func_name(e.role == "fn" ? e.meth : e.rmeth)
       jvm = e.role == "method" ? "" : "    @JvmStatic\n"
       doc + jvm + "    public fun #{name}(#{sig.join(", ")})#{rtype} {\n" + code

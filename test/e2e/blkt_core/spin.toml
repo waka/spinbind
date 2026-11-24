@@ -8,7 +8,7 @@ spinbind = { path = "../../.." }
 [spinbind]
 entries = ["Blkt.add", "Blkt.each_n", "Blkt.churn", "Blkt.churned", "Blkt.gc_count"]
 out = "bindings"
-targets = ["rust", "csharp", "swift", "ruby"]
+targets = ["rust", "csharp", "swift", "ruby", "kotlin"]
 platforms = ["linux", "windows", "macos", "ios"]
 
 [spinbind.csharp]

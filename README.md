@@ -4,11 +4,13 @@
 
 `spin.toml` に公開したいメソッドを書いて `spin run spinbind` を実行すると、次のものがまとめて生成されます。
 
-- ネイティブライブラリ（Linux: `.so` / `.a`、Windows: `.dll`、macOS: `.dylib` / `.a`、iOS: `.a`）
+- ネイティブライブラリ（Linux: `.so` / `.a`、Windows: `.dll`、macOS: `.dylib` / `.a`、iOS: `.a`、Android: `.so`）
 - Rust の crate
 - C# のプロジェクト
 - Swift のパッケージ（SwiftPM. Linux・macOS・iOS）
 - Ruby の gem（CRuby から ffi gem で呼ぶ）
+
+iOS と Android 向けは**アルファ版**です（後述の「モバイル向け（アルファ版）」）。
 
 spinbind 自身は CRuby を使いません（Spinel でコンパイルされて動きます）。Ruby のバインディングは、Spinel で書いたライブラリを CRuby のアプリから使うためのものです。
 
@@ -42,6 +44,7 @@ your-project/
 | Windows 用 DLL | mingw-w64（`sudo apt install --no-install-recommends gcc-mingw-w64-x86-64-posix`）、`make`、`flock`（util-linux）、Spinel のソース（git リポジトリ）。clang と lld（`sudo apt install clang lld`）もあれば、それでビルドします（おすすめ。後述） |
 | macOS 用のライブラリ | macOS と Xcode のコマンドラインツール（`cc`、`ld`、`ar`）、`make`、Spinel のソース（git リポジトリ）。Spinel も macOS の上でビルドしておく。spinbind は macOS 用のランタイムを、静的ライブラリからランタイムのシンボルを隠せるよう `-fno-common` を付けて Spinel のソースからビルドし直し、キャッシュします（初回のみ） |
 | iOS 用のライブラリ | Apple Silicon の Mac と Xcode（iOS と iOS シミュレーターの SDK）、`make`、Spinel のソース（git リポジトリ。iOS 用のランタイムをそこからビルドします） |
+| Android 用のライブラリ | Android NDK r26 以降（r30 で確認。`ANDROID_NDK_HOME` か `ANDROID_NDK_ROOT` で場所を指定）、`make`、Spinel のソース（git リポジトリ。Android 用のランタイムをそこからビルドします）。Linux か macOS の上でビルドできます |
 | Rust から使う | Rust（cargo） |
 | C# から使う | .NET 10 SDK |
 | Swift から使う | Swift 5.9 以降（6.4.3 で確認。Linux なら [swiftly](https://www.swift.org/install/linux/) で入れられます） |
@@ -131,7 +134,8 @@ spin run spinbind [-- OPTIONS]
 | `CC` | Linux 向けの C コンパイラ（既定: `cc`）。`make` と同じく、`ccache cc` のように引数を含めて書けます（空白を含むパスは使えません） |
 | `SPINBIND_MINGW_CC` | Windows 向けの C コンパイラ。既定では、`clang` と `ld.lld` があれば clang（`--target=x86_64-w64-mingw32`）、無ければ `x86_64-w64-mingw32-gcc-posix`。`CC` と同じく引数を含めて書けます |
 | `SPINEL_WINDOWS_RUNTIME_DIR` | Windows 用にクロスビルドした Spinel のディレクトリ。未指定なら自動でビルドしてキャッシュする（後述） |
-| `XDG_CACHE_HOME` | キャッシュの場所（既定: `~/.cache`）。spinbind がビルドした Windows 用・macOS 用・iOS 用の Spinel ランタイムを `spinbind/spinel-windows/`・`spinbind/spinel-macos/`・`spinbind/spinel-ios/` に置く |
+| `ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT` | Android NDK のディレクトリ（`platforms` に `"android"` があるときに使う。`ANDROID_NDK_HOME` を先に見る） |
+| `XDG_CACHE_HOME` | キャッシュの場所（既定: `~/.cache`）。spinbind がビルドした Windows 用・macOS 用・iOS 用・Android 用の Spinel ランタイムを `spinbind/spinel-windows/`・`spinbind/spinel-macos/`・`spinbind/spinel-ios/`・`spinbind/spinel-android/` に置く |
 | `SPINBIND_VERBOSE` | 空でなければ、実行する外部コマンドを表示する |
 
 ## `[spinbind]` の設定
@@ -143,7 +147,7 @@ spin run spinbind [-- OPTIONS]
 | `entry` | `"<package name>.rb"` | spinel に渡す入口ファイル。公開するメソッドがすべて `require` で届く必要がある |
 | `out` | `"bindings"` | 出力先ディレクトリ（`spin.toml` からの相対パス） |
 | `targets` | `["rust", "csharp"]` | 生成するバインディング（`"rust"` / `"csharp"` / `"swift"` / `"ruby"`） |
-| `platforms` | `["linux"]` | ネイティブライブラリを作るプラットフォーム（`"linux"` / `"windows"` / `"macos"` / `"ios"`）。`windows` は Linux から mingw-w64 でクロスビルドし、`macos` は macOS の上でビルドする。`ios` は macOS の上で、実機用とシミュレーター用の静的ライブラリをクロスビルドする。そのホストでビルドできないものは、警告を出して飛ばす（同じ `spin.toml` を Linux と macOS の両方で使える） |
+| `platforms` | `["linux"]` | ネイティブライブラリを作るプラットフォーム（`"linux"` / `"windows"` / `"macos"` / `"ios"` / `"android"`）。`windows` は Linux から mingw-w64 でクロスビルドし、`macos` は macOS の上でビルドする。`ios` は macOS の上で、実機用とシミュレーター用の静的ライブラリをクロスビルドする。`android` は Linux か macOS の上で、NDK で arm64-v8a 用と x86_64 用の共有ライブラリをクロスビルドする（`ios` と `android` はアルファ版）。そのホストでビルドできないものは、警告を出して飛ばす（同じ `spin.toml` を Linux と macOS の両方で使える） |
 | `concurrent` | `false` | ホストからの呼び出しを並行に実行する（`true` か、Thread の数の上限）。後述の「呼び出しを並行に実行する」 |
 | `lib` | package name | ネイティブライブラリ名（`lib<lib>.so`、`<lib>.dll`）と、C の関数名の接頭辞（`spb_<lib>_`） |
 
@@ -575,6 +579,8 @@ bindings/
     ios-arm64/                iOS の実機用（iossimulator-arm64/ はシミュレーター用）
       lib<lib>.a              静的ライブラリ（ランタイム込み。xcframework に入る）
       <lib>.libs
+    android-arm64/            Android の arm64-v8a 用（android-x64/ は x86_64 用。主にエミュレーター）
+      lib<lib>.so             共有ライブラリ（ランタイム込み。アプリの jniLibs/<ABI>/ に置く）
   rust/
     Cargo.toml  build.rs  src/lib.rs
   csharp/
@@ -765,7 +771,25 @@ int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err
 - 引数を破壊的に変更するメソッドは、spinel がコンパイルを拒否します（値はコピーで渡るので、変更しても呼び出し側には届きません）。
 - C を同梱する spin パッケージ（`[package] sources`）に依存するコアは、ビルドできません（パッケージ名とファイル名を出して止まります）。spin はパッケージの C を実行ファイル向けにしかコンパイルしないので、共有ライブラリ用の位置独立コード（`-fPIC`）や Windows 向けのオブジェクトが無いためです。C を同梱しないパッケージに替えるか、その C のライブラリ（SDL など）はホスト（Rust / C#）から直接使ってください。Spinel に同梱のパッケージ（json など）は、Linux 向けなら使えます（`make runtime-pic` が位置独立版を作ります）。
 - macOS 向けのネイティブライブラリは、macOS の上でしかビルドできません（Linux からのクロスビルドはしません）。確認は GitHub Actions の macos-latest（Apple Silicon）だけで行っていて、Intel Mac では確かめていません。
+- iOS と Android 向けはアルファ版です（次の「モバイル向け（アルファ版）」）。
 - iOS 向けは静的ライブラリだけで、対象の言語は Swift と C です（Rust と C# の iOS 向けは生成しません）。シミュレーター用は Apple Silicon の Mac の上のもの（arm64）だけで、Intel Mac の上のシミュレーター（x86_64）は対象外です。Xcode でシミュレーターを選んで実行する（Debug）ぶんには問題ありませんが、x86_64 も含めてビルドする指定（`xcodebuild -destination 'generic/platform=iOS Simulator'` や、シミュレーター向けの Release のビルド）ではリンクに失敗します。その場合はアプリのビルド設定で `EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64` にしてください。確認は GitHub Actions の iOS シミュレーターで行っていて、実機ではリンクまでしか確かめていません。iOS のアプリはサンドボックスの中で動くので、コアの中で別のプロセスを起こすもの（`system`、バッククォート、`fork` など）は失敗します。
+
+## モバイル向け（アルファ版）
+
+iOS と Android 向けは、ビルドと一部の確認だけを行っている段階です。生成するものや使い方は、今後変わることがあります。
+
+| | 作るもの | 使える言語 | 確認していること |
+|---|---|---|---|
+| iOS | 実機用とシミュレーター用の静的ライブラリ（arm64） | Swift、C | GitHub Actions の iOS シミュレーターで C と Swift のアプリを動かす。実機はリンクまで |
+| Android | arm64-v8a 用と x86_64 用の共有ライブラリ | C（JNI から呼ぶ。Kotlin のバインディングはまだありません） | NDK で C のアプリをリンクするまで。実機やエミュレーターでは動かしていません |
+
+Android 向けの補足:
+
+- **最小の API レベルは 34（Android 14）** です。Spinel のランタイムが、それより前の Android の libc（bionic）に無い関数（`__freadahead` など）を使うためです。
+- 共有ライブラリは、16 KB のページサイズの端末でも読み込めるようにリンクします（Google Play の要件）。
+- `String#crypt` は使えません（bionic に `crypt` がありません）。使うとリンクに失敗します。
+- iOS と同じく、Spinel 同梱のパッケージの C（json など）を使うコアはビルドできません。
+- Android のアプリもサンドボックスの中で動くので、コアの中で別のプロセスを起こすものは失敗することがあります。
 
 ## 開発
 

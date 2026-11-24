@@ -69,10 +69,10 @@ module Spinbind
       end
 
       # ネイティブライブラリを作るプラットフォーム（既定は linux。windows は Linux から mingw-w64 でクロスビルド。
-      # macos は macOS の上で。ios は macOS の上で実機用とシミュレーター用をクロスビルド）
+      # macos は macOS の上で。ios は macOS の上で実機用とシミュレーター用を、android は Linux か macOS の上で実機用とエミュレーター用をクロスビルド）
       @platforms = toml.has?("spinbind", "platforms") ? toml.get_array("spinbind", "platforms") : ["linux"]
       @platforms.each do |pf|
-        raise Error, "[spinbind] platforms の未知の値です: #{pf}（linux / windows / macos / ios）" unless ["linux", "windows", "macos", "ios"].include?(pf)
+        raise Error, "[spinbind] platforms の未知の値です: #{pf}（#{Native::PLATFORMS.join(" / ")}）" unless Native::PLATFORMS.include?(pf)
       end
 
       # ホストからの呼び出しを並行に実行するか（0 なら 1 本ずつ。正の数なら、実行する Spinel の Thread の数の上限）

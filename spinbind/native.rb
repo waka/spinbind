@@ -39,10 +39,10 @@ module Spinbind
   end
 
   module Native
-    PLATFORMS = ["linux", "windows", "macos", "ios"]
+    PLATFORMS = ["linux", "windows", "macos", "ios", "android"]
     # 各プラットフォームをビルドできるホストの OS（windows は Linux から mingw-w64 でクロスビルドする。
-    # macos は macOS の上だけ。ios は macOS の上で Xcode の clang でクロスビルドする）
-    BUILD_HOSTS = { "linux" => ["linux"], "windows" => ["linux"], "macos" => ["macos"], "ios" => ["macos"] }
+    # macos は macOS の上だけ。ios は macOS の上で Xcode の clang で、android は Linux か macOS の上で NDK の clang でクロスビルドする）
+    BUILD_HOSTS = { "linux" => ["linux"], "windows" => ["linux"], "macos" => ["macos"], "ios" => ["macos"], "android" => ["linux", "macos"] }
 
     # 静的リンクする側が追加でリンクすべきシステムライブラリ（<lib>.libs。1 行 1 フラグ）を書く
     def self.write_libs(out_dir, lib, info)
@@ -99,6 +99,7 @@ module Spinbind
       return [Platform::Windows.new(tc, sub(scratch, name))] if name == "windows"
       return [Platform::Macos.new(tc, sub(scratch, name))] if name == "macos"
       return [Platform::Ios.new(tc, sub(scratch, "ios"), false), Platform::Ios.new(tc, sub(scratch, "iossimulator"), true)] if name == "ios"
+      return [Platform::Android.new(tc, sub(scratch, "android-arm64"), "arm64"), Platform::Android.new(tc, sub(scratch, "android-x64"), "x64")] if name == "android"
       raise Error, "[spinbind] platforms の未知の値です: #{name}（#{PLATFORMS.join(" / ")}）"
     end
 

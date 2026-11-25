@@ -1,4 +1,4 @@
-// すべての型の組み合わせを C# から通す e2e テスト
+// e2e test covering every combination of types from C#
 using System.Globalization;
 using KindsCore;
 
@@ -50,7 +50,7 @@ catch (SpinelException e)
 {
     Console.WriteLine($"bad_key: {e.ClassName}");
 }
-// 不正な UTF-16（対になっていないサロゲート）は、黙って置き換えずに例外にする
+// Invalid UTF-16 (unpaired surrogates) throws instead of being silently replaced
 try
 {
     Kinds.Shadow(1, "\uD800", Array.Empty<string>());

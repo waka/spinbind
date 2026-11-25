@@ -1,7 +1,7 @@
-# spin.toml を読むための最小限の TOML パーサー。
-# 対応: [table] / [a.b] 見出し、文字列（"..." / '...'）、文字列配列（複数行可）、
-# 真偽値、整数、コメント。[[array-of-tables]] とインラインテーブルは読み飛ばす
-# （spinbind は使わないが、spin.toml に書かれていても壊れないようにする）。
+# Minimal TOML parser for spin.toml.
+# Supports [table] / [a.b] headers, strings ("..." / '...'), string arrays (multi-line),
+# booleans, integers and comments. [[array-of-tables]] and inline tables are skipped
+# (spinbind doesn't use them, but they must not break parsing).
 module Spinbind
   class Toml
     def self.parse(text)
@@ -11,24 +11,24 @@ module Spinbind
     end
 
     def initialize
-      @values = {}   # "table\tkey" => スカラー値（文字列化したもの）
-      @arrays = {}   # "table\tkey" => 文字列の配列
-      @tables = []   # 出現したテーブル名
+      @values = {}   # "table\tkey" => scalar value (as a string)
+      @arrays = {}   # "table\tkey" => array of strings
+      @tables = []   # table names seen
     end
 
-    # table の key のスカラー値。無ければ ""
+    # Scalar value of table.key, or "".
     def get(table, key)
       v = @values[table + "\t" + key]
       v.nil? ? "" : v
     end
 
-    # table の key の配列。無ければ空配列
+    # Array value of table.key, or [].
     def get_array(table, key)
       v = @arrays[table + "\t" + key]
       v.nil? ? [] : v
     end
 
-    # key がスカラー値（文字列など）として書かれているか / 配列として書かれているか
+    # Whether key was written as a scalar / as an array.
     def scalar?(table, key)
       @values.key?(table + "\t" + key)
     end
@@ -46,7 +46,7 @@ module Spinbind
       @tables.include?(table)
     end
 
-    # table 直下のキー一覧（未知キーの検出用）
+    # Keys directly under table (for unknown-key detection).
     def keys(table)
       out = []
       prefix = table + "\t"
@@ -67,23 +67,23 @@ module Spinbind
         i += 1
         next if line == ""
         if line.start_with?("[[")
-          # 配列テーブルは spinbind では使わないので、その中身ごと読み飛ばす
+          # spinbind doesn't use arrays of tables; skip them with their contents.
           skipping = true
           next
         end
         if line.start_with?("[")
-          raise Error, "spin.toml:#{lineno}: テーブル見出しが閉じていません" unless line.end_with?("]")
+          raise Error, "spin.toml:#{lineno}: unclosed table header" unless line.end_with?("]")
           table = line[1, line.length - 2].strip
           @tables.push(table) unless @tables.include?(table)
           skipping = false
           next
         end
         eq = line.index("=")
-        raise Error, "spin.toml:#{lineno}: `key = value` の形ではありません" if eq.nil?
+        raise Error, "spin.toml:#{lineno}: not in the form `key = value`" if eq.nil?
         key = line[0, eq].strip
         key = key[1, key.length - 2] if key.length >= 2 && key.start_with?("\"") && key.end_with?("\"")
         val = line[eq + 1, line.length - eq - 1].strip
-        # 複数行にまたがる配列 / インラインテーブルは括弧が閉じるまで連結する
+        # Join multi-line arrays / inline tables until the brackets close.
         while bracket_depth(val) > 0 && i < lines.length
           val += " " + strip_comment(lines[i]).strip
           i += 1
@@ -100,7 +100,7 @@ module Spinbind
       if val.start_with?("[")
         @arrays[k] = parse_array(val, lineno)
       elsif val.start_with?("{")
-        # インラインテーブル（[dependencies] の { path = ... } など）は読まない
+        # Inline tables (e.g. { path = ... } in [dependencies]) are ignored.
         @values[k] = val
       elsif val.start_with?("\"") || val.start_with?("'")
         s = scan_string(val, 0, lineno)
@@ -113,7 +113,7 @@ module Spinbind
     def parse_array(val, lineno)
       out = []
       body = val.strip
-      raise Error, "spin.toml:#{lineno}: 配列が閉じていません" unless body.end_with?("]")
+      raise Error, "spin.toml:#{lineno}: unclosed array" unless body.end_with?("]")
       pos = 1
       while pos < body.length - 1
         c = body[pos]
@@ -124,13 +124,13 @@ module Spinbind
           out.push(s[0])
           pos = s[1]
         else
-          raise Error, "spin.toml:#{lineno}: 配列の要素は文字列だけに対応しています"
+          raise Error, "spin.toml:#{lineno}: only strings are supported as array elements"
         end
       end
       out
     end
 
-    # text[pos] から始まる文字列リテラルを読む。[値, 次の位置] を返す
+    # Reads a string literal at text[pos]; returns [value, next_pos].
     def scan_string(text, pos, lineno)
       q = text[pos]
       out = ""
@@ -154,10 +154,10 @@ module Spinbind
           j += 1
         end
       end
-      raise Error, "spin.toml:#{lineno}: 文字列が閉じていません"
+      raise Error, "spin.toml:#{lineno}: unclosed string"
     end
 
-    # 文字列の外にある # 以降を取り除く
+    # Strips a # comment outside strings.
     def strip_comment(line)
       q = ""
       j = 0
@@ -179,7 +179,7 @@ module Spinbind
       line
     end
 
-    # 文字列の外にある開き括弧の数 - 閉じ括弧の数
+    # Open minus close brackets outside strings.
     def bracket_depth(s)
       d = 0
       q = ""

@@ -1,4 +1,4 @@
-// すべての型の組み合わせを Swift から通す e2e テスト
+// e2e test covering every combination of types from Swift
 import KindsCore
 
 func show(_ v: String?) -> String { v.map { "\"\($0)\"" } ?? "nil" }
@@ -37,9 +37,9 @@ do {
     } catch let e as SpinelError {
         print("bad_key: \(e.className)")
     }
-    // 引数名が生成コードの内部の名前と同じでも動く
+    // Works even when parameter names clash with generated-code internals
     print("shadow: \(try Kinds.shadow(out: 7, err: "ab", rc: ["x", "y", "z"]))")
-    // NUL を含む文字列もそのまま往復する
+    // Strings containing NUL round-trip unchanged
     print("nul: \(try Kinds.echoOpt(s: "a\u{0}b")!.utf8.count)")
 } catch {
     print("unexpected error: \(error)")

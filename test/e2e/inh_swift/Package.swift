@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "InhApp",
-    // iOS 向けのバインディングは iOS 13.0 以上（spinbind の Platform::Ios::MIN_VERSION）
+    // iOS bindings require iOS 13.0+ (spinbind Platform::Ios::MIN_VERSION)
     platforms: [.iOS("13.0")],
     dependencies: [.package(path: "../inh_core/bindings/swift/InhCore")],
     targets: [.executableTarget(name: "InhApp", dependencies: [.product(name: "InhCore", package: "InhCore")])]

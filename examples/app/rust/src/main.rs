@@ -1,4 +1,4 @@
-// spinbind が生成した Rust バインディングの動作確認用アプリ
+// Example app for the spinbind-generated Rust bindings
 use hoge_core::{hoge, TodoList};
 use std::collections::HashMap;
 
@@ -11,7 +11,7 @@ fn main() -> Result<(), hoge_core::Error> {
     println!("half(nil): {:?}", hoge::half(None)?);
     println!("positive?(-3): {}", hoge::is_positive(-3)?);
 
-    // &[&str] も Vec<String> も渡せる
+    // Both &[&str] and Vec<String> are accepted
     println!("lengths: {:?}", hoge::lengths(&["a", "bcd", ""])?);
     let owned = vec!["日本語".to_string(), "xy".to_string()];
     println!("lengths(owned): {:?}", hoge::lengths(&owned)?);
@@ -30,9 +30,9 @@ fn main() -> Result<(), hoge_core::Error> {
     }
     println!("check(5): {}", hoge::check(5)?);
 
-    // タスク管理: クラスとオブジェクト、ブロック、保存して後で呼ぶ Proc、例外
+    // Todo list: classes and objects, blocks, stored Procs, exceptions
     let list = TodoList::new("home")?;
-    // 保存して後で呼ぶ Proc（Fn + Send + Sync + 'static のクロージャ）。add と complete のたびに呼ばれる
+    // Stored Proc (an Fn + Send + Sync + 'static closure), called on every add and complete
     list.on_change(|event, item| {
         println!("change: {} {}", event, item.title()?);
         Ok(())
@@ -41,7 +41,7 @@ fn main() -> Result<(), hoge_core::Error> {
     list.add("bread")?;
     list.add("eggs")?;
     list.complete(milk.id()?)?;
-    // ブロック（FnMut のクロージャ。外の変数を書き換えてよい）
+    // Block (FnMut closure; may mutate outer variables)
     let mut seen = 0;
     let n = list.each_pending(|item| {
         println!("pending: #{} {}", item.id()?, item.title()?);
@@ -49,7 +49,7 @@ fn main() -> Result<(), hoge_core::Error> {
         Ok(())
     })?;
     println!("pending count: {}", n);
-    // 同じ Ruby オブジェクトなので、complete の結果が milk からも見える
+    // Same Ruby object, so milk sees the result of complete
     println!("milk done?: {}", milk.is_done()?);
     match list.complete(99) {
         Ok(_) => println!("complete(99): unexpected ok"),
@@ -59,7 +59,7 @@ fn main() -> Result<(), hoge_core::Error> {
     println!("tasks: {}", titles.join(", "));
     assert_eq!(seen, n);
 
-    // 複数スレッドから呼ぶ（ライブラリ内で直列化される）
+    // Calls from several threads (serialized inside the library)
     let handles: Vec<_> = (0..4)
         .map(|t| {
             std::thread::spawn(move || {

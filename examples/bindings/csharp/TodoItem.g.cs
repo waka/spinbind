@@ -5,7 +5,7 @@ using System.Collections.Generic;
 
 namespace HogeCore
 {
-    /// <summary>Ruby の <c>TodoItem</c> クラスのインスタンス（への参照）。使い終わったら Dispose する</summary>
+    /// <summary>A reference to an instance of the Ruby <c>TodoItem</c> class. Dispose when done</summary>
     public sealed unsafe class TodoItem : IDisposable
     {
         internal readonly SpbHandle Spb;
@@ -14,10 +14,10 @@ namespace HogeCore
 
         internal static TodoItem SpbWrap(IntPtr h) => new TodoItem(new SpbHandle(h));
 
-        /// <summary>参照を手放す。最後の参照が手放されると Ruby 側で GC の対象になる</summary>
+        /// <summary>Releases the reference. The Ruby object becomes collectable once the last reference is released</summary>
         public void Dispose() => Spb.Dispose();
 
-        /// <summary>同じ Ruby オブジェクトを指しているか（Ruby の <c>equal?</c>）</summary>
+        /// <summary>Whether both refer to the same Ruby object (Ruby's <c>equal?</c>)</summary>
         public bool SameObject(TodoItem other)
         {
             ArgumentNullException.ThrowIfNull(other);
@@ -25,7 +25,7 @@ namespace HogeCore
         }
 
         /// <summary><c>TodoItem#id</c>: <c>() -&gt; Integer</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public long Id()
         {
             long spbOut = default;
@@ -44,11 +44,11 @@ namespace HogeCore
             }
         }
 
-        /// <summary><c>TodoItem#id</c> の async 版（スレッドプールで <see cref="Id"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>TodoItem#id</c> (runs <see cref="Id"/> on the thread pool)</summary>
         public global::System.Threading.Tasks.Task<long> IdAsync() => global::System.Threading.Tasks.Task.Run(() => Id());
 
         /// <summary><c>TodoItem#title</c>: <c>() -&gt; String</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public string Title()
         {
             SpbBytes spbOut = default;
@@ -67,11 +67,11 @@ namespace HogeCore
             }
         }
 
-        /// <summary><c>TodoItem#title</c> の async 版（スレッドプールで <see cref="Title"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>TodoItem#title</c> (runs <see cref="Title"/> on the thread pool)</summary>
         public global::System.Threading.Tasks.Task<string> TitleAsync() => global::System.Threading.Tasks.Task.Run(() => Title());
 
         /// <summary><c>TodoItem#done?</c>: <c>() -&gt; bool</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public bool IsDone()
         {
             byte spbOut = 0;
@@ -90,11 +90,11 @@ namespace HogeCore
             }
         }
 
-        /// <summary><c>TodoItem#done?</c> の async 版（スレッドプールで <see cref="IsDone"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>TodoItem#done?</c> (runs <see cref="IsDone"/> on the thread pool)</summary>
         public global::System.Threading.Tasks.Task<bool> IsDoneAsync() => global::System.Threading.Tasks.Task.Run(() => IsDone());
 
         /// <summary><c>TodoItem#complete</c>: <c>() -&gt; void</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public void Complete()
         {
             SpbError spbErr = default;
@@ -111,11 +111,11 @@ namespace HogeCore
             }
         }
 
-        /// <summary><c>TodoItem#complete</c> の async 版（スレッドプールで <see cref="Complete"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>TodoItem#complete</c> (runs <see cref="Complete"/> on the thread pool)</summary>
         public global::System.Threading.Tasks.Task CompleteAsync() => global::System.Threading.Tasks.Task.Run(() => Complete());
 
         /// <summary><c>TodoItem.new</c>: <c>(Integer, String) -&gt; TodoItem</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public TodoItem(long id, string title) : this(new SpbHandle(SpbNew(id, title))) { }
 
         private static IntPtr SpbNew(long id, string title)

@@ -1,7 +1,7 @@
-# スレッドを使うコアで、保存して後で呼ぶ Proc を Ruby の Proc で通す e2e テスト（test/e2e/cbt_core）。
-# - ホストの呼び出しの中で呼ばれた Proc は、呼び出したスレッドで動く
-# - コアの Thread から呼ばれた Proc は、ホストのどのスレッドでもないスレッドで動き（ffi gem のコールバックのスレッド）、中からコアを呼べる
-# - コアが手放すと、Proc が解放される（生成物の内部の表から消える）
+# e2e test for stored Procs in a threaded core as Ruby Procs (test/e2e/cbt_core).
+# - Called within a host call, a Proc runs on the calling thread
+# - Called from a core Thread, it runs on a non-host thread (the ffi gem's callback thread) and can call the core
+# - When the core releases it, the Proc is freed (removed from the bindings' internal table)
 require "cbt"
 
 include CbtCore
@@ -26,7 +26,7 @@ class Counts
 end
 
 def handler(k)
-  # 中からコアを呼ぶ（コアの Thread の上からでも、ふつうの呼び出しになる）
+  # Calling the core from here is an ordinary call, even on a core Thread
   ->(x) { k.hit(Thread.current == Thread.main, Cbt.add(x, 100)) }
 end
 

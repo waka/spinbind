@@ -1,14 +1,14 @@
-# スレッドを使うコアでブロックを通す e2e 用コア（ブロックはディスパッチスレッドの上で呼ばれる）
+# e2e core for blocks in a threaded core (blocks are called on the dispatch thread)
 module Blkt
   @m = Mutex.new
   @n = 0
-  # スレッドを使うコアにする（常駐スレッド）
+  # Make this a threaded core (resident thread)
   @t = Thread.new { 0 }
 
   #: (Integer, Integer) -> Integer
   def self.add(a, b) = @m.synchronize { @n += 1; a + b }
 
-  # 裏のスレッドで割り当てを繰り返して GC を起こす。すぐ返る
+  # Allocates repeatedly on a background thread to trigger GC. Returns at once
   #: (Integer) -> Integer
   def self.churn(n)
     @c = 0

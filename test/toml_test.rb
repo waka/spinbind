@@ -1,10 +1,10 @@
-# 最小 TOML パーサーのテスト
+# Tests for the minimal TOML parser
 require "spinbind"
 
 t = Spinbind::Toml.parse(<<TOML)
-# コメント
+# a comment
 [package]
-name = "hoge_core"   # 行末コメント
+name = "hoge_core"   # a trailing comment
 version = '0.1.0'
 
 [dependencies]
@@ -15,7 +15,7 @@ command = "make"
 
 [spinbind]
 entries = [
-  "Hoge.add",  # 途中のコメント
+  "Hoge.add",  # a comment inside an array
   "Hoge.greet",
 ]
 out = "../bin#dir"

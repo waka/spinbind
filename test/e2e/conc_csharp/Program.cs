@@ -1,11 +1,11 @@
-// concurrent（ホストからの呼び出しを並行に実行する）を C# から確かめる e2e テスト（test/e2e/conc_core）。
-// 時間は環境で変わるので、標準出力には判定だけを出す（実際の時間は標準エラー）
+// e2e test for concurrent (host calls run in parallel) from C# (test/e2e/conc_core).
+// Timings vary by machine, so stdout gets only verdicts (actual times go to stderr)
 using System.Diagnostics;
 using ConcCore;
 
 Console.WriteLine($"add: {Conc.Add(40, 2)}");
 
-// 遅い呼び出しの最中に、ほかの呼び出しが先に終わる（例外も混ざらない）
+// Other calls finish during a slow call (and exceptions do not get mixed up)
 var sw = Stopwatch.StartNew();
 var slow = Task.Run(() => { Conc.Work(1500); return sw.Elapsed; });
 Thread.Sleep(20);
@@ -33,7 +33,7 @@ Console.Error.WriteLine($"slow {slowDone.TotalMilliseconds:F0} ms, fast {string.
 bool before = fast.All(f => f.Result.Item1 < slowDone);
 Console.WriteLine($"fast calls finished during the slow one: {(before ? "yes" : "no")}, mismatches {fast.Sum(f => f.Result.bad)}");
 
-// 同時の遅い呼び出しが重なって進む（1 本ずつなら必ず 3.2 秒以上かかるので、それより短ければ重なっている。スレッドプールが増えるのを待たないよう、スレッドを直接作る）
+// Concurrent slow calls overlap (serially they take at least 3.2 s, so less means overlap). Threads are created directly to avoid waiting for the thread pool to grow
 sw.Restart();
 var ts = Enumerable.Range(0, 16).Select(_ => new Thread(() => Conc.Work(200))).ToArray();
 foreach (var t in ts) t.Start();
@@ -42,7 +42,7 @@ var el = sw.Elapsed;
 Console.Error.WriteLine($"16 x work(200): {el.TotalMilliseconds:F0} ms");
 Console.WriteLine($"16 slow calls overlapped: {(el.TotalMilliseconds < 3000 ? "yes" : "no")}");
 
-// ブロックは呼び出したスレッドで動き、中からコアを呼べる
+// Blocks run on the calling thread and can call the core
 int blkBad = 0;
 var bts = Enumerable.Range(0, 4).Select(_ => new Thread(() =>
 {
@@ -62,14 +62,14 @@ foreach (var t in bts) t.Start();
 foreach (var t in bts) t.Join();
 Console.WriteLine($"blocks on the calling threads with nested calls: {(blkBad == 0 ? "ok" : "NG")}");
 
-// 共有するオブジェクト
+// Shared object
 using var counter = new Counter();
 var cts = Enumerable.Range(0, 4).Select(_ => new Thread(() => { for (int i = 0; i < 1000; i++) counter.Add(1); })).ToArray();
 foreach (var t in cts) t.Start();
 foreach (var t in cts) t.Join();
 Console.WriteLine($"shared counter: {counter.Value()}");
 
-// Proc: 呼び出しの中なら呼び出したスレッド、コアの Thread からならそれ以外のスレッド
+// Procs: called within a call, they run on the calling thread; from a core Thread, on some other thread
 int mainId = Environment.CurrentManagedThreadId;
 long onMain = 0, offMain = 0, sum = 0;
 Conc.On(x =>
@@ -88,7 +88,7 @@ for (int i = 0; i < 2000; i++)
 }
 Console.WriteLine($"procs: on the calling thread {Interlocked.Read(ref onMain)}, from a core thread {Interlocked.Read(ref offMain)}, sum {Interlocked.Read(ref sum)}");
 
-// async 版: 2 つの遅い呼び出しを同時に待つ（1 本ずつなら必ず 600 ms 以上かかる）、オブジェクトのメソッド、例外
+// async: await two slow calls at once (serially at least 600 ms), object methods, exceptions
 sw.Restart();
 var ws = await Task.WhenAll(Conc.WorkAsync(300), Conc.WorkAsync(300));
 var ael = sw.Elapsed;

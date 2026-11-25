@@ -1,5 +1,5 @@
-// concurrent（ホストからの呼び出しを並行に実行する）を Rust から確かめる e2e テスト（test/e2e/conc_core）。
-// 時間は環境で変わるので、標準出力には判定だけを出す（実際の時間は標準エラー）
+// e2e test for concurrent (host calls run in parallel) from Rust (test/e2e/conc_core).
+// Timings vary by machine, so stdout gets only verdicts (actual times go to stderr)
 use conc_core::conc as c;
 use conc_core::Counter;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 fn main() {
     println!("add: {}", c::add(40, 2).unwrap());
 
-    // 遅い呼び出しの最中に、ほかの呼び出しが先に終わる（例外も混ざらない）
+    // Other calls finish during a slow call (and exceptions do not get mixed up)
     let t0 = Instant::now();
     let slow = thread::spawn(move || {
         c::work(1500).unwrap();
@@ -46,7 +46,7 @@ fn main() {
         fast.iter().map(|f| f.1).sum::<i32>()
     );
 
-    // 同時の遅い呼び出しが重なって進む（1 本ずつなら 16 x 200 ms で必ず 3.2 秒以上かかるので、それより短ければ重なっている）
+    // Concurrent slow calls overlap (serially 16 x 200 ms takes at least 3.2 s, so less means overlap)
     let t0 = Instant::now();
     let hs: Vec<_> = (0..16).map(|_| thread::spawn(|| c::work(200).unwrap())).collect();
     hs.into_iter().for_each(|h| {
@@ -56,7 +56,7 @@ fn main() {
     eprintln!("16 x work(200): {:?}", el);
     println!("16 slow calls overlapped: {}", if el < Duration::from_millis(3000) { "yes" } else { "no" });
 
-    // ブロックは呼び出したスレッドで動き、中からコアを呼べる
+    // Blocks run on the calling thread and can call the core
     let hs: Vec<_> = (0..4)
         .map(|_| {
             thread::spawn(|| {
@@ -77,7 +77,7 @@ fn main() {
     let ok = hs.into_iter().all(|h| h.join().unwrap());
     println!("blocks on the calling threads with nested calls: {}", if ok { "ok" } else { "NG" });
 
-    // 共有するオブジェクト
+    // Shared object
     let counter = Arc::new(Counter::new().unwrap());
     let hs: Vec<_> = (0..4)
         .map(|_| {
@@ -92,7 +92,7 @@ fn main() {
     hs.into_iter().for_each(|h| h.join().unwrap());
     println!("shared counter: {}", counter.value().unwrap());
 
-    // Proc: 呼び出しの中なら呼び出したスレッド、コアの Thread からならそれ以外のスレッド
+    // Procs: called within a call, they run on the calling thread; from a core Thread, on some other thread
     let main_id = thread::current().id();
     let counts = Arc::new(Mutex::new((0, 0)));
     let sum = Arc::new(AtomicI64::new(0));

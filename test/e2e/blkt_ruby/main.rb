@@ -1,7 +1,7 @@
-# スレッドを使うコアで、ブロックを Ruby のブロックで通す e2e テスト（test/e2e/blkt_core）。
-# - ブロックは呼び出したスレッドで動く
-# - ブロックの中からコアを呼べる。さらにブロックを渡して呼べる（入れ子）
-# - 複数のスレッドから同時にブロックを渡して呼べる
+# e2e test for blocks in a threaded core as Ruby blocks (test/e2e/blkt_core).
+# - Blocks run on the calling thread
+# - A block can call the core, and can pass another block (nesting)
+# - Several threads can pass blocks at the same time
 require "blkt"
 
 include BlktCore

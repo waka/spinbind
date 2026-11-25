@@ -1,7 +1,7 @@
-// スレッドを使うコアで、保存して後で呼ぶ Proc を Kotlin のラムダで通す e2e テスト（test/e2e/cbt_core）。
-// - ホストの呼び出しの中で呼ばれたラムダは、呼び出したスレッドで動く
-// - コアの Thread から呼ばれたラムダは、その Thread（JVM につないだもの）で動き、中からコアを呼べる
-// - コアが手放すと、ラムダへの参照が外れて JVM の GC で回収される
+// e2e test for stored Procs in a threaded core as Kotlin lambdas (test/e2e/cbt_core).
+// - Called within a host call, a lambda runs on the calling thread
+// - Called from a core Thread, it runs on that Thread (attached to the JVM) and can call the core
+// - When the core releases it, the reference is dropped and the JVM GC collects it
 import cbt.Cbt
 import java.lang.ref.Cleaner
 import java.util.concurrent.atomic.AtomicInteger
@@ -30,7 +30,7 @@ fun handler(k: Counts): (Long) -> Unit {
     cleaner.register(g) { released.incrementAndGet() }
     return { x ->
         g.hashCode()
-        // 中からコアを呼ぶ（コアの Thread の上からでも、ふつうの呼び出しになる）
+        // Calling the core from here is an ordinary call, even on a core Thread
         k.hit(Thread.currentThread() === mainThread, Cbt.add(x, 100))
     }
 }

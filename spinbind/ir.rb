@@ -1,15 +1,15 @@
-# 中間表現（IR）。契約ヘッダ（C の型）と inline RBS（Ruby の型）を突き合わせた結果で、
-# shim / Rust / C# の各ジェネレータはこれだけを見る。
+# Intermediate representation: the contract header (C types) matched against inline RBS (Ruby types).
+# The generators see only this.
 module Spinbind
-  # 境界を越える値の型
+  # Type of a value crossing the boundary.
   #   kind: "int" "float" "bool" "str" "void"
   #         "int_array" "float_array" "str_array" "obj_array"
   #         "str_int_hash" "str_str_hash" "int_int_hash" "int_str_hash" "str_obj_hash" "int_obj_hash"
-  #   nullable: nil になりうるか（RBS の `T?`）
-  #   rbs:      元の RBS 表記
-  #   ctype:    契約ヘッダ上の C の型
-  #   cls:      kind が "obj"（公開クラスのインスタンス）、"obj_array"（その配列）、"str_obj_hash" / "int_obj_hash"（それを値にする Hash）のときのクラス名
-  #   sig:      kind が "proc"（コアが保存して後で呼ぶ Proc。`^(Integer) -> void`）のときの引数と戻り値（BlockSig）
+  #   nullable: may be nil (RBS `T?`)
+  #   rbs:      original RBS text
+  #   ctype:    C type in the contract header
+  #   cls:      class name when kind is "obj" (exported class instance), "obj_array", "str_obj_hash" or "int_obj_hash"
+  #   sig:      BlockSig when kind is "proc" (a Proc the core stores and calls later, `^(Integer) -> void`)
   class Ty
     attr_reader :kind, :nullable, :rbs, :ctype, :cls, :sig
 
@@ -52,14 +52,7 @@ module Spinbind
     end
   end
 
-  # エクスポートする 1 メソッド
-  #   mod / meth: Ruby のモジュール名とメソッド名（"Hoge", "valid?"）
-  #   c_func:     契約ヘッダ上の関数名（"sp_Hoge_s_valid_p"）
-  #   location:   RBS 注釈のある場所（"hoge.rb:12"）
-  #   role:       "fn"（モジュール関数）/ "ctor"（クラスの new）/ "method"（インスタンスメソッド）
-  #   cls, rmeth: role が ctor / method のときの元のクラス名とメソッド名。
-  #               method の場合、params の先頭はレシーバ（self_）
-  # ブロックの型。params: ブロックの引数の Ty の配列、ret: ブロックの戻り値の Ty
+  # Block type. params: Ty of each block param; ret: Ty of the block's return value.
   class BlockSig
     attr_reader :params, :ret
 
@@ -69,11 +62,19 @@ module Spinbind
     end
   end
 
+  # One exported method.
+  #   mod / meth: Ruby module and method name ("Hoge", "valid?")
+  #   c_func:     function name in the contract header ("sp_Hoge_s_valid_p")
+  #   location:   where the RBS annotation is ("hoge.rb:12")
+  #   role:       "fn" / "ctor" / "method" / "cmethod" / "proc_call" / "proc_drop"
+  #   cls, rmeth: original class and method name for class roles.
+  #               For "method", params[0] is the receiver (self_).
+  #   block:      BlockSig if it takes a block; the last two params are the host function pointer
+  #               and state added by the facade.
   class Entry
-    # block: ブロックを取るなら BlockSig（params の末尾 2 つはファサードが足したホストの関数ポインタと状態）
     attr_reader :mod, :meth, :c_func, :params, :ret, :location, :role, :cls, :rmeth, :block
 
-    # role が "proc_call" / "proc_drop"（メソッドが返した Proc を呼ぶ / 手放す関数）のとき、Proc を返したメソッドの role
+    # For "proc_call" / "proc_drop" (call / release a Proc returned by a method): the role of that method.
     attr_accessor :proc_of
 
     def initialize(mod, meth, c_func, params, ret, location, role = "fn", cls = "", rmeth = "", block = nil)
@@ -89,13 +90,13 @@ module Spinbind
       @block = block
     end
 
-    # role: "fn"（モジュール関数）、"ctor"（new）、"method"（インスタンスメソッド）、"cmethod"（クラスメソッド）
+    # Ruby-side name for messages, e.g. "Hoge.add", "TodoList#add".
     def ruby_name
       return @cls + ".new" if @role == "ctor"
       return @cls + "#" + @rmeth if @role == "method"
       return @cls + "." + @rmeth if @role == "cmethod"
       if @role == "proc_call" || @role == "proc_drop"
-        return @cls + (@proc_of == "method" ? "#" : ".") + @rmeth + (@role == "proc_call" ? " が返す Proc の呼び出し" : " が返す Proc の解放")
+        return (@role == "proc_call" ? "call of the Proc returned by " : "release of the Proc returned by ") + @cls + (@proc_of == "method" ? "#" : ".") + @rmeth
       end
       @mod + "." + @meth
     end
@@ -104,24 +105,24 @@ module Spinbind
       @role == "proc_call" || @role == "proc_drop"
     end
 
-    # ホスト側から見える引数（インスタンスメソッドのレシーバと、ブロックの関数ポインタ・状態を除く）
+    # Params visible to the host (excludes the receiver and the block's function pointer / state).
     def host_params
-      # 返した Proc を呼ぶ関数（proc_call）の先頭は Proc の番号
+      # For proc_call, params[0] is the Proc handle.
       ps = @role == "method" || @role == "proc_call" ? @params[1, @params.length - 1] : @params
       ps = ps[0, ps.length - 2] if @block
       ps
     end
 
-    # ブロックの関数ポインタと状態を除いた、関数そのものの引数（レシーバを含む）
+    # The function's own params (receiver included, block pointer / state excluded).
     def own_params
       @block ? @params[0, @params.length - 2] : @params
     end
   end
 
-  # 生成対象全体
+  # Everything to generate.
   class Model
     attr_reader :init_func, :try_func, :entries, :classes
-    # 公開クラス -> 一番近い公開された祖先のクラス（無ければ ""）
+    # Exported class -> nearest exported ancestor ("" if none).
     attr_accessor :parents
 
     def initialize(init_func, try_func, entries, classes = [])
@@ -137,7 +138,7 @@ module Spinbind
       p.nil? ? "" : p
     end
 
-    # 近い順の公開された祖先
+    # Exported ancestors, nearest first.
     def ancestors(cls)
       out = []
       p = parent(cls)
@@ -148,17 +149,17 @@ module Spinbind
       out
     end
 
-    # 公開された子孫を持つか
+    # Whether cls has exported descendants.
     def subclasses?(cls)
       @classes.any? { |c| ancestors(c).include?(cls) }
     end
 
-    # cls と、その公開された子孫（子孫が先）
+    # cls and its exported descendants (descendants first).
     def self_and_descendants(cls)
       class_order.select { |c| c == cls || ancestors(c).include?(cls) }
     end
 
-    # 公開クラスを深い順（子孫が先）に並べたもの。spb_<lib>_class_of の番号はこの順
+    # Exported classes, deepest first; spb_<lib>_class_of numbers follow this order.
     def class_order
       depth = {}
       max = 0
@@ -179,27 +180,26 @@ module Spinbind
       class_order.index(cls)
     end
 
-    # 公開された祖先が同じ名前のインスタンスメソッドを公開しているか（ホスト側では祖先のものを継承して使う）
+    # Whether an exported ancestor exports the same instance method (hosts then inherit it).
     def inherited_member?(cls, rmeth)
       ancestors(cls).any? { |a| members(a).any? { |e| e.role == "method" && e.rmeth == rmeth } }
     end
 
-    # モジュール関数だけ
     def functions
       @entries.select { |e| e.role == "fn" }
     end
 
-    # クラス cls の new とインスタンスメソッド
+    # Entries of class cls (new, instance and class methods), excluding Proc helpers.
     def members(cls)
       @entries.select { |e| e.role != "fn" && !e.proc_fn? && e.cls == cls }
     end
 
-    # Proc を返すメソッド e の、返した Proc を呼ぶ関数（role: "proc_call"）と手放す関数（"proc_drop"）
+    # For a Proc-returning method e: the functions that call ("proc_call") and release ("proc_drop") that Proc.
     def proc_fn(e, role)
       @entries.find { |x| x.role == role && x.cls == (e.role == "fn" ? e.mod : e.cls) && x.rmeth == e.rmeth && x.proc_of == e.role }
     end
 
-    # 人が読むための IR ダンプ
+    # Human-readable IR dump.
     def dump
       out = "init: #{@init_func}\ntry:  #{@try_func}\n"
       @entries.each do |e|

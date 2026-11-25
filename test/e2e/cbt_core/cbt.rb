@@ -1,16 +1,16 @@
-# スレッドを使うコアで、保存して後で呼ぶ Proc を通す e2e 用コア。
-# 保存した Proc は、ホストの呼び出しの中からも、コアの Thread からも呼ばれる
+# e2e core for stored Procs in a threaded core.
+# The stored Proc is called both from within host calls and from a core Thread
 module Cbt
   @m = Mutex.new
   @handlers = []
   @finished = 0
-  # スレッドを使うコアにする（常駐スレッド）
+  # Make this a threaded core (resident thread)
   @t = Thread.new { 0 }
 
   #: (^(Integer) -> void) -> Integer
   def self.on(handler) = @m.synchronize { @handlers << handler; @handlers.length }
 
-  # ホストの呼び出しの中で、保存した Proc を呼ぶ
+  # Calls the stored Proc within the host call
   #: (Integer) -> Integer
   def self.emit(x)
     hs = @m.synchronize { @handlers.dup }
@@ -18,7 +18,7 @@ module Cbt
     hs.length
   end
 
-  # コアの Thread から、保存した Proc を呼ぶ。すぐ返る（終わったかは finished で分かる）
+  # Calls the stored Proc from a core Thread. Returns at once (check finished)
   #: (Integer) -> Integer
   def self.emit_async(x)
     hs = @m.synchronize { @handlers.dup }

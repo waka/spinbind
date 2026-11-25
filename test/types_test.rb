@@ -1,4 +1,4 @@
-# RBS 注釈の解析と型判定のテスト
+# Tests for RBS annotation parsing and type checks
 require "spinbind"
 
 def show(rbs)
@@ -20,14 +20,14 @@ rescue Spinbind::Error => e
   puts "error: " + e.message
 end
 
-# Proc 型の引数（名前付きでもよい）。保存して後で呼ぶもの
+# Proc-typed parameters (may be named), stored and called later
 s = Spinbind::Rbs.parse_sig("(String, ^(Integer, String) -> bool handler, ^() -> void) -> Integer", "x.rb:3")
 puts s.params.join(" | ")
 puts s.proc_indexes.join(",")
 ps = Spinbind::Rbs.proc_sig(s.params[1], "x.rb:3")
 puts ps.params.join(" | ") + " -> " + ps.ret
 
-# nil 許容の Proc 型の引数（名前付き）
+# Nullable Proc-typed parameter (named)
 s = Spinbind::Rbs.parse_sig("((^(String) -> void)? hook) -> (^(Integer) -> Integer)?", "x.rb:5")
 puts s.params.join(" | ") + " / " + s.ret
 puts Spinbind::Rbs.proc_sig(s.params[0], "x.rb:5").params.join(",") + " " + Spinbind::Rbs.nullable_proc?(s.params[0]).to_s

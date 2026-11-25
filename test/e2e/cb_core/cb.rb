@@ -1,4 +1,4 @@
-# 保存して後で呼ぶ Proc を通す e2e 用コア
+# e2e core for stored Procs that are called later
 
 class Item
   #: (String) -> void
@@ -10,7 +10,7 @@ class Item
   def name = @name
 end
 
-# new で Proc を受け取って保存し、インスタンスメソッドから呼ぶ
+# Takes a Proc in new, stores it, and calls it from instance methods
 class Button
   #: (String, ^(String, Integer) -> void) -> void
   def initialize(label, on_click)
@@ -26,7 +26,7 @@ class Button
     @clicks
   end
 
-  # インスタンスメソッドで Proc を差し替える
+  # Replaces the Proc from an instance method
   #: (^(String, Integer) -> void) -> void
   def on_click(handler)
     @on_click = handler
@@ -41,7 +41,7 @@ module Bus
   @filter = ->(it) { true }
   @hook = nil
 
-  # 値を返さない Proc を保存する
+  # Stores a Proc that returns nothing
   #: (^(Integer) -> void) -> Integer
   def self.on(handler)
     @handlers << handler
@@ -54,7 +54,7 @@ module Bus
     @handlers.length
   end
 
-  # Proc を手放して GC する（ホストに解放が届く）
+  # Drops the Proc and runs GC (the host sees the release)
   #: () -> Integer
   def self.clear
     n = @handlers.length
@@ -66,7 +66,7 @@ module Bus
     n
   end
 
-  # 整数を返す Proc
+  # Proc returning an Integer
   #: (^(Integer) -> Integer) -> void
   def self.set_fn(f)
     @fn = f
@@ -76,7 +76,7 @@ module Bus
   #: (Integer) -> Integer
   def self.apply(x) = @fn.call(x) * 10
 
-  # 文字列を受け取って文字列を返す Proc
+  # Proc taking and returning a String
   #: (^(String) -> String) -> void
   def self.set_fmt(f)
     @fmt = f
@@ -86,7 +86,7 @@ module Bus
   #: (String) -> String
   def self.format(s) = "[" + @fmt.call(s) + "]"
 
-  # オブジェクトを受け取って真偽値を返す Proc
+  # Proc taking an object and returning a bool
   #: (^(Item) -> bool) -> void
   def self.set_filter(f)
     @filter = f
@@ -96,7 +96,7 @@ module Bus
   #: (Array[String]) -> Integer
   def self.count(names) = names.count { |n| @filter.call(Item.new(n)) }
 
-  # nil 許容の Proc（nil を渡すと外す）
+  # Nullable Proc (passing nil clears it)
   #: ((^(String) -> void)?) -> void
   def self.set_hook(hook)
     @hook = hook
@@ -112,16 +112,16 @@ module Bus
   end
 end
 
-# Proc を返すメソッド
+# Methods that return Procs
 module Maker
   #: (Integer) -> ^(Integer) -> Integer
   def self.adder(n) = ->(x) { x + n }
 
-  # 文字列とオブジェクトを受け取る Proc
+  # Proc taking a String and an object
   #: (String) -> ^(Item, Integer) -> String
   def self.labeler(prefix) = ->(it, k) { prefix + it.name + "#" + k.to_s }
 
-  # 値を返さない Proc（呼ばれた回数をコアが数える）
+  # Proc returning nothing (the core counts the calls)
   @calls = 0
   #: () -> ^(String) -> void
   def self.counter = ->(s) { @calls += s.length; nil }
@@ -129,11 +129,11 @@ module Maker
   #: () -> Integer
   def self.calls = @calls || 0
 
-  # nil 許容
+  # Nullable
   #: (bool) -> (^(Integer) -> Integer)?
   def self.maybe(yes) = yes ? ->(x) { x * 2 } : nil
 
-  # ホストから渡された Proc をそのまま返す（ホストのクロージャに戻ってくる）
+  # Returns the host's Proc as is (it must come back as the host's own closure)
   @saved = ->(x) { x }
   #: (^(Integer) -> Integer) -> void
   def self.keep(f)
@@ -146,7 +146,7 @@ module Maker
 end
 
 class Item
-  # インスタンスメソッドが返す Proc（self を閉じ込める）
+  # Proc returned by an instance method (captures self)
   #: () -> ^(String) -> String
   def greeter = ->(s) { s + ", " + @name }
 end

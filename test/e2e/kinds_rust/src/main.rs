@@ -1,4 +1,4 @@
-// すべての型の組み合わせを Rust から通す e2e テスト
+// e2e test covering every combination of types from Rust
 use kinds_core::kinds as k;
 use std::collections::HashMap;
 
@@ -23,7 +23,7 @@ fn main() {
     println!("swap: {:?}", sorted(k::swap([("k1", "v1"), ("k2", "v2")]).unwrap()));
     println!("squares: {:?}", sorted(k::squares([(1, 3), (2, -4)]).unwrap()));
     println!("tag: {:?}", sorted(k::tag(vec![(1, "a".to_string()), (2, "b".to_string())]).unwrap()));
-    // nil 許容の Hash / String 配列は Option<&dyn ...>。None に型注釈は要らない
+    // Nullable Hash / String array is Option<&dyn ...>; None needs no type annotation
     let bt: std::collections::BTreeMap<&str, i64> = [("p", 4)].into_iter().collect();
     println!(
         "hsum_opt: {} {} {} {}",

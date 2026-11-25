@@ -1,6 +1,6 @@
-# concurrent（ホストからの呼び出しを並行に実行する）を Ruby から確かめる e2e テスト（test/e2e/conc_core）。
-# 呼び出しの間は GVL を外すので、Ruby のスレッドからの呼び出しも並行に進む。
-# 時間は環境で変わるので、標準出力には判定だけを出す（実際の時間は標準エラー）
+# e2e test for concurrent (host calls run in parallel) from Ruby (test/e2e/conc_core).
+# The GVL is released during calls, so calls from Ruby threads run in parallel too.
+# Timings vary by machine, so stdout gets only verdicts (actual times go to stderr)
 require "conc"
 
 include ConcCore
@@ -9,7 +9,7 @@ def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
 puts "add: #{Conc.add(40, 2)}"
 
-# 遅い呼び出しの最中に、ほかの呼び出しが先に終わる（例外も混ざらない）
+# Other calls finish during a slow call (and exceptions do not get mixed up)
 t0 = now
 slow = Thread.new { Conc.work(1500); now - t0 }
 sleep 0.02
@@ -32,14 +32,14 @@ slow = slow.value
 warn "slow #{(slow * 1000).round} ms, fast #{fast.map { |f| (f[0] * 1000).round }.inspect} ms"
 puts "fast calls finished during the slow one: #{fast.all? { |f| f[0] < slow } ? "yes" : "no"}, mismatches #{fast.sum { |f| f[1] }}"
 
-# 同時の遅い呼び出しが重なって進む（1 本ずつなら 16 x 200 ms で必ず 3.2 秒以上かかるので、それより短ければ重なっている）
+# Concurrent slow calls overlap (serially 16 x 200 ms takes at least 3.2 s, so less means overlap)
 t0 = now
 16.times.map { Thread.new { Conc.work(200) } }.each(&:join)
 el = now - t0
 warn "16 x work(200): #{(el * 1000).round} ms"
 puts "16 slow calls overlapped: #{el < 3.0 ? "yes" : "no"}"
 
-# ブロックは呼び出したスレッドで動き、中からコアを呼べる
+# Blocks run on the calling thread and can call the core
 ok = 4.times.map do
   Thread.new do
     me = Thread.current
@@ -55,12 +55,12 @@ ok = 4.times.map do
 end.map(&:value).all?
 puts "blocks on the calling threads with nested calls: #{ok ? "ok" : "NG"}"
 
-# 共有するオブジェクト
+# Shared object
 counter = Counter.new
 4.times.map { Thread.new { 1000.times { counter.add(1) } } }.each(&:join)
 puts "shared counter: #{counter.value}"
 
-# Proc: 呼び出しの中なら呼び出したスレッド、コアの Thread からならそれ以外のスレッド
+# Procs: called within a call, they run on the calling thread; from a core Thread, on some other thread
 lock = Mutex.new
 on_main = 0
 off_main = 0

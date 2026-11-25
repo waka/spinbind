@@ -1,5 +1,5 @@
-# spinbind: Spinel 製のコアから、Rust / C# / Swift / Ruby のバインディングと平坦な C ABI を生成する。
-# コア側の bin/spinbind.rb から `require "spinbind"; Spinbind.run(ARGV)` で使う。
+# spinbind: generates Rust / C# / Swift / Ruby / Kotlin bindings and a flat C ABI from a Spinel-built core.
+# Used from the core's bin/spinbind.rb via `require "spinbind"; Spinbind.run(ARGV)`.
 require "spinbind/util"
 require "spinbind/toml"
 require "spinbind/config"

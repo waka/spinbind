@@ -1,7 +1,7 @@
-/* スレッドを使うコア（test/e2e/thr_core）を C から呼ぶ。
-   - 複数のホストスレッドから同時に呼べる
-   - 裏の Thread が割り当てを繰り返して GC を起こしている間も、呼び出しが止まらない
-   - 呼び出しから戻った後も Thread が動き続ける（init で起こした Thread も） */
+/* Calls the threaded core (test/e2e/thr_core) from C.
+   - Callable from several host threads at once
+   - Calls keep going while a background Thread allocates heavily and triggers GC
+   - Threads keep running after the call returns (including the one started in init) */
 #include "thr.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -47,7 +47,7 @@ static void *host(void *arg) {
     if (spb_thr_thr_add(i, id, &r, &e)) die("add", &e);
     if (r != i + id) { fprintf(stderr, "add(%lld, %lld) = %lld\n", (long long)i, (long long)id, (long long)r); exit(1); }
     if (i % 100 == 0) {
-      /* 共有オブジェクトのハンドルを増やして使い、手放す */
+      /* Retain a handle to the shared object, use it, and release it */
       spb_thr_retain(tally);
       if (spb_thr_tally_bump(tally, 1, &r, &e)) die("bump", &e);
       spb_thr_release(tally);
@@ -61,7 +61,7 @@ int main(void) {
   int64_t r;
   if (spb_thr_tally_new(&tally, &e)) die("Tally.new", &e);
 
-  /* 裏の Thread を起こしてすぐ戻る */
+  /* Start a background Thread and return at once */
   if (spb_thr_thr_churn(CHURN, tally, &r, &e)) die("churn", &e);
   printf("churn returned %lld\n", (long long)r);
 
@@ -70,7 +70,7 @@ int main(void) {
   for (int i = 0; i < HOSTS; i++) pthread_join(th[i], NULL);
   printf("hosts: %d threads x %d calls ok\n", HOSTS, CALLS);
 
-  /* 呼び出しから戻った後も Thread が動き続け、いずれ終わる */
+  /* The Thread keeps running after the call returns and eventually finishes */
   int64_t deadline = now_ms() + 60000;
   while (get(spb_thr_thr_churned, "churned") < CHURN) {
     if (now_ms() > deadline) { fprintf(stderr, "churn did not finish\n"); return 1; }
@@ -81,13 +81,13 @@ int main(void) {
   printf("tally %lld\n", (long long)r);
   printf("gc ran: %s\n", get(spb_thr_thr_gc_count, "gc_count") > 0 ? "yes" : "no");
 
-  /* init で起こした Thread は、呼び出しが無い間も動いている */
+  /* The Thread started in init keeps running with no calls in flight */
   int64_t t0 = get(spb_thr_thr_ticks, "ticks");
   nap_ms(100);
   int64_t t1 = get(spb_thr_thr_ticks, "ticks");
   printf("ticker advances: %s\n", t1 > t0 ? "yes" : "no");
 
-  /* 例外はそのまま返る */
+  /* Exceptions come back unchanged */
   spb_bytes s;
   if (spb_thr_thr_fail((const uint8_t *)"boom", 4, &s, &e) == 1) {
     printf("fail: %s: %s\n", (const char *)e.cls.ptr, (const char *)e.msg.ptr);
@@ -95,7 +95,7 @@ int main(void) {
   }
 
   spb_thr_release(tally);
-  /* 手放したハンドルは使えない */
+  /* Released handles cannot be used */
   if (spb_thr_tally_value(tally, &r, &e) == 1) {
     printf("released: %s\n", (const char *)e.cls.ptr);
     spb_thr_error_free(&e);

@@ -346,11 +346,11 @@ Kotlin では、`Integer` は `Long`、`Float` は `Double`、`bool` は `Boolea
 spinbind は、公開できないメソッドをまとめて報告します。
 
 ```
-spinbind: エクスポートできないメソッドがあります:
-  E.noann: inline RBS 注釈がありません（spinel の推論では `#: (untyped, untyped) -> untyped`。nil を返しうるなら `?` を付けて def の直前に書いてください）
-  E.badtype (core.rb:5) の引数 s: 型 `Symbol` はエクスポートできません（対応: ...）
-  E.two (core.rb:13): RBS の引数は 2 個ですが、メソッドは 1 個です
-  Kinds.bumped (kinds.rb:60) の戻り値: RBS は `Integer` ですが、spinel のコンパイル結果は `sp_oint` です
+spinbind: some methods cannot be exported:
+  E.noann: missing inline RBS annotation (spinel infers `#: (untyped, untyped) -> untyped`; write it right before the def, adding `?` if it can return nil)
+  argument s of E.badtype (core.rb:5): type `Symbol` cannot be exported (supported: ...)
+  E.two (core.rb:13): RBS has 2 arguments, but the method has 1
+  return value of Kinds.bumped (kinds.rb:60): RBS says `Integer`, but spinel compiled it as `sp_oint`
 ```
 
 最後の例は、Spinel の推論で nil になりうると判断された値です（モジュールのインスタンス変数など）。注釈を `Integer?` に変えるか、nil にならない書き方にしてください。

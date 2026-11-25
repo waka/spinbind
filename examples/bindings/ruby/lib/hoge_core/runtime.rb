@@ -3,10 +3,10 @@ require "ffi"
 require "rbconfig"
 
 module HogeCore
-  # コア（Spinel）側で raise された例外のうち、組み込みの例外クラスでないもの。
-  # 組み込みの例外クラス（ArgumentError など）の例外は、そのクラスのまま投げる
+  # An exception raised in the core (Spinel) whose class isn't a builtin.
+  # Builtin exception classes (ArgumentError etc.) are raised as themselves.
   class SpinelError < StandardError
-    # コアでの例外クラス名
+    # The exception class name in the core
     attr_reader :class_name
 
     def initialize(class_name, message)
@@ -19,7 +19,7 @@ module HogeCore
     end
   end
 
-  # 生成物の内部で使うもの（利用側からは使わない）
+  # Internal to the generated bindings; not for users
   module Spb
     def self.rid
       cpu = case RbConfig::CONFIG["host_cpu"]
@@ -35,7 +35,7 @@ module HogeCore
       end
     end
 
-    # ネイティブライブラリ（共有ライブラリ）のパス。SPINBIND_HOGE_CORE_NATIVE_DIR で置き場所（rid のディレクトリ）を上書きできる
+    # Path to the shared library. SPINBIND_HOGE_CORE_NATIVE_DIR overrides the rid directory
     def self.library_path
       file = case RbConfig::CONFIG["host_os"]
              when /darwin/ then "libhoge_core.dylib"
@@ -51,7 +51,7 @@ module HogeCore
     end
   end
 
-  # 平坦な C ABI（bindings/native/hoge_core.h）
+  # The flat C ABI (bindings/native/hoge_core.h)
   module Native
     extend FFI::Library
     ffi_lib Spb.library_path
@@ -108,13 +108,13 @@ module HogeCore
       TypeError.new("#{what}: no implicit conversion of #{type_name(v)} into #{type}")
     end
 
-    # ---- 引数（ネイティブのメモリに写す。返したポインタは呼び出しが終わるまで呼ぶ側が持っておく） ----
+    # ---- Arguments (copied to native memory; callers must keep the returned pointers alive until the call ends) ----
 
     def self.text(s)
       TEXT.include?(s.encoding) ? s : s.encode(Encoding::UTF_8)
     end
 
-    # String -> [ポインタ, バイト数]。nullable で nil なら [nil, 0]
+    # String -> [pointer, bytesize]; [nil, 0] for a nullable nil
     def self.str(s, what, nullable = false)
       return [nil, 0] if nullable && s.nil?
       raise type_error(what, s, "String") unless s.is_a?(String)
@@ -142,7 +142,7 @@ module HogeCore
       [p, fs.length]
     end
 
-    # Array[String] -> [ポインタの配列, 長さの配列, 要素数, 中身（呼び出しの間持っておく）]
+    # Array[String] -> [pointer array, length array, count, contents to keep alive during the call]
     def self.strs(a, what, nullable = false)
       return [nil, nil, 0, nil] if nullable && a.nil?
       raise type_error(what, a, "Array") unless a.is_a?(Array)
@@ -157,7 +157,7 @@ module HogeCore
       [ptrs, lens, keep.length, keep]
     end
 
-    # 公開クラスのオブジェクト -> ハンドル。nullable で nil なら NULL
+    # Exposed-class object -> handle; NULL for a nullable nil
     def self.handle(o, klass, what, nullable = false)
       return nil if nullable && o.nil?
       raise TypeError, "#{what}: #{klass} expected but got #{type_name(o)}" unless o.is_a?(klass)
@@ -173,7 +173,7 @@ module HogeCore
       [p, hs.length]
     end
 
-    # Hash -> [キーの配列, 値の配列]（挿入順）。nullable で nil なら [[], []]
+    # Hash -> [keys, values] in insertion order; [[], []] for a nullable nil
     def self.pairs(h, what, nullable = false)
       return [[], []] if nullable && h.nil?
       raise type_error(what, h, "Hash") unless h.is_a?(Hash)
@@ -186,7 +186,7 @@ module HogeCore
       f
     end
 
-    # ---- 戻り値（ネイティブのメモリから読み、解放する） ----
+    # ---- Return values (read from native memory, then freed) ----
 
     def self.bytes_at(ptr, len)
       s = ptr.nil? || ptr.null? || len == 0 ? +"" : ptr.read_bytes(len)
@@ -211,7 +211,7 @@ module HogeCore
       a
     end
 
-    # 文字列の配列（spb_bytes の表と中身が 1 つの領域）
+    # String array (the spb_bytes table and the contents share one allocation)
     def self.take_strs(l)
       base = l[:ptr]
       return [] if base.null?
@@ -223,7 +223,7 @@ module HogeCore
       a
     end
 
-    # ハンドルの配列（各ハンドルは参照を 1 つ持つ。呼ぶ側が包む）
+    # Handle array (each owns one reference; the caller wraps them)
     def self.take_handles(l)
       a = l[:ptr].null? ? [] : l[:ptr].read_array_of_pointer(l[:len])
       Native.spb_hoge_core_free(l[:ptr]) unless l[:ptr].null?
@@ -236,7 +236,7 @@ module HogeCore
       h
     end
 
-    # 返ったハンドル（参照を 1 つ持つ）を、実際のクラス（一番近い公開クラス）のオブジェクトにする
+    # Wraps an owned handle as its actual class (nearest exposed class)
     def self.wrap(h, klass, sub)
       return nil if h.nil? || h.null?
       if sub
@@ -246,7 +246,7 @@ module HogeCore
       klass.__spb_wrap(h)
     end
 
-    # 借りたハンドル（ブロック・Proc の引数）に参照を 1 つ足して包む（外へ持ち出してよい）
+    # AddRefs and wraps a borrowed handle (block / Proc argument) so it may escape
     def self.wrap_borrowed(h, klass, sub)
       return nil if h.nil? || h.null?
       Native.spb_hoge_core_retain(h)
@@ -255,7 +255,7 @@ module HogeCore
 
     RELEASE_OBJ = Native.method(:spb_hoge_core_release)
 
-    # ---- 例外 ----
+    # ---- Exceptions ----
 
     def self.check(rc, err)
       return if rc == 0
@@ -265,8 +265,8 @@ module HogeCore
       raise exception(cls, msg)
     end
 
-    # コアの例外クラス名が、組み込みの例外クラス（C で定義された StandardError の子孫と NotImplementedError）ならそのクラスで、
-    # それ以外（コアで定義したクラス、ホストにしか無いクラス）は SpinelError で
+    # Uses the class itself if the core's class name is a builtin (C-defined StandardError descendant or
+    # NotImplementedError); otherwise (core-defined or host-only classes) SpinelError.
     def self.exception(cls, msg)
       if cls.match?(/\A[A-Z]\w*(::[A-Z]\w*)*\z/)
         k = begin
@@ -275,7 +275,7 @@ module HogeCore
           nil
         end
         if k.is_a?(Class) && (k <= StandardError || k <= NotImplementedError) && Object.const_source_location(cls) == []
-          # initialize が引数を求めるクラス（Errno::* など）もあるので、メッセージだけを設定する
+          # Some classes (Errno::* etc.) require initialize args, so set only the message
           e = k.allocate
           Exception.instance_method(:initialize).bind_call(e, msg)
           return e
@@ -284,12 +284,12 @@ module HogeCore
       SpinelError.new(cls, msg)
     end
 
-    # ---- ブロック・Proc ----
+    # ---- Blocks and Procs ----
 
-    # ブロック・Proc を実行する Fiber。break / throw / return / 例外を、C のフレームを越えさせずにこの中で止める。
-    # スレッドごとに使い回す（作るのは重いので）。実行中のものは使わない（ブロックの中からコアを呼んで、またブロックが呼ばれるとき）。
-    # 呼び出し元の Fiber ローカルな値（Thread.current[:x]）と Fiber の storage（Fiber[:x]）を、実行の前に写し、
-    # 終わったら（例外でも）写し戻す。ブロックからは、呼び出し元の Fiber の中で動いているのと同じに見える
+    # Fiber that runs blocks / Procs, stopping break / throw / return / exceptions before they cross C frames.
+    # Reused per thread (Fibers are costly); a busy one is skipped (a block calling the core that calls a block again).
+    # The caller's fiber-locals (Thread.current[:x]) and Fiber storage (Fiber[:x]) are copied in before running and
+    # copied back afterwards (even on exceptions), so the block appears to run in the caller's Fiber.
     class Runner
       attr_accessor :busy
 
@@ -309,7 +309,7 @@ module HogeCore
         end
       end
 
-      # [[成功したか, 値か例外], 実行の後の Fiber ローカルな値と storage]
+      # [[ok, value or exception], fiber-locals and storage after the run]
       def run(f, args, ctx)
         @fiber.resume([f, args, ctx])
       end
@@ -318,7 +318,7 @@ module HogeCore
     RUNNERS_KEY = :__spinbind_hoge_core_runners
     STORAGE = Fiber.respond_to?(:[]) && Fiber.current.respond_to?(:storage)
 
-    # 今の Fiber の Fiber ローカルな値と storage（無ければ nil。写すものが無いときに手間をかけない）
+    # Current Fiber's fiber-locals and storage (nil if none, to skip work when there's nothing to copy)
     def self.capture
       t = Thread.current
       keys = t.keys
@@ -331,7 +331,7 @@ module HogeCore
       locals.nil? && storage.nil? ? nil : [locals, storage]
     end
 
-    # 今の Fiber の Fiber ローカルな値と storage を ctx（capture の結果）と同じにする（ctx に無いものは消す）
+    # Makes the current Fiber's fiber-locals and storage match ctx (from capture), clearing anything not in ctx
     def self.restore(ctx)
       locals = ctx && ctx[0]
       storage = ctx && ctx[1]
@@ -381,7 +381,7 @@ module HogeCore
       out.write_double(v.to_f)
     end
 
-    # spb_hoge_core_alloc で確保して書く（ネイティブ側がコピーして解放する）
+    # Writes into spb_hoge_core_alloc memory (native code copies and frees it)
     def self.put_bytes(bytes_ptr, v)
       raise TypeError, "the block or Proc must return a String, got #{type_name(v)}" unless v.is_a?(String)
       v = text(v)
@@ -392,7 +392,7 @@ module HogeCore
       b[:len] = v.bytesize
     end
 
-    # 例外をコアの例外（クラス名とメッセージ）として err に書く
+    # Writes an exception into err as a core exception (class name and message)
     def self.put_error(err_ptr, e)
       cls = e.is_a?(SpinelError) ? e.class_name : e.class.name.to_s
       cls = "RuntimeError" if cls == ""
@@ -401,7 +401,7 @@ module HogeCore
       put_bytes(err[:msg].to_ptr, e.message.to_s)
     end
 
-    # ブロック・Proc として渡したものの、1 回の呼び出し。block なら、最初の例外を覚えておき、呼び出しの後で戻す（finish）
+    # One invocation context for a block / Proc. For blocks, the first exception is kept and replayed by finish
     class Callback
       def initialize(f, block)
         @f = f
@@ -409,7 +409,7 @@ module HogeCore
         @error = nil
       end
 
-      # 中継の関数から呼ぶ。結果は put（ブロック）で書く。0 = 成功、1 = 例外（err に書く）
+      # Called from the trampoline; the result is written by the put block. 0 = ok, 1 = exception (written to err)
       def call(err, args)
         ok, v = Spb.guarded(@f, args)
         if ok
@@ -425,8 +425,8 @@ module HogeCore
         1
       end
 
-      # 呼び出しの後始末。失敗していて、ブロックが例外で終わっていれば、それを元の意味に戻す:
-      # break はメソッドの戻り値（yield する）、throw は投げ直す、それ以外の例外はそのまま投げ直す
+      # Post-call cleanup. If the call failed because the block raised, restore the original semantics:
+      # break yields the method's return value, throw is rethrown, other exceptions are re-raised
       def finish(rc, err)
         if rc != 0 && !@error.nil?
           Native.spb_hoge_core_error_free(err)
@@ -442,7 +442,7 @@ module HogeCore
       end
     end
 
-    # Proc（コアが保存して後で呼ぶ）として渡したものを、コアが手放すまで持っておく表
+    # Keeps Procs passed to the core (stored and called later) alive until the core releases them
     @kept = {}
     @kept_lock = Mutex.new
     @kept_next = 0
@@ -459,10 +459,10 @@ module HogeCore
       @kept_lock.synchronize { @kept.delete(id) }
     end
 
-    # コアが Proc を手放したとき（か、渡せなかったとき）にネイティブ側が 1 回呼ぶ
+    # Called once by native code when the core drops the Proc (or passing it failed)
     RELEASE_PROC = FFI::Function.new(:void, [:pointer]) { |ctx| unkeep(ctx.address) }
 
-    # メソッドが返した Proc を手放す（オブジェクトのファイナライザから）
+    # Releases a Proc returned by a method (from the wrapper's finalizer)
     def self.drop_proc(fn, id)
       err = Native::Error.new
       Native.spb_hoge_core_error_free(err) if Native.send(fn, id, err) != 0

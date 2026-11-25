@@ -1,4 +1,4 @@
-# ブロック（呼び出しの中で使い切るもの）を通す e2e 用コア
+# e2e core for blocks (used up within the call)
 
 class Item
   #: (String) -> void
@@ -26,14 +26,14 @@ class Bag
     @items.length
   end
 
-  # ブロックにオブジェクトを渡す
+  # Yields an object
   #: () { (Item) -> void } -> Integer
   def each_item(&block)
     @items.each { |x| block.call(x) }
     @items.length
   end
 
-  # ブロックに複数の値を渡し、戻り値（真偽値）を使う
+  # Yields several values and uses the block's bool result
   #: (Integer) { (String, Integer) -> bool } -> Integer
   def count_if(base)
     n = 0
@@ -41,7 +41,7 @@ class Bag
     n
   end
 
-  # ブロックを取るクラスメソッド
+  # Class method taking a block
   #: (Integer) { (Integer) -> String } -> Bag
   def self.build(n)
     b = Bag.new
@@ -71,14 +71,14 @@ module Blk
   #: (Array[String]) { (String) -> bool } -> Array[String]
   def self.pick(xs, &blk) = xs.select { |x| blk.call(x) }
 
-  # 文字列を返すブロック
+  # Block returning a String
   #: (Integer) { (Integer, Float) -> String } -> String
   def self.render(n) = (0...n).map { |i| yield(i, i * 0.5) }.join("|")
 
   #: (Float) { (Float) -> Float } -> Float
   def self.scale(x) = yield(x) * 2.0
 
-  # ブロックを取らない関数（ファサードを通らない）
+  # Function without a block (does not go through the facade)
   #: (Integer) -> Integer
   def self.plain(n) = n + 1
 end

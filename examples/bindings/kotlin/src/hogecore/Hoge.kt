@@ -5,11 +5,11 @@ package hogecore
 
 import java.lang.ref.Reference
 
-/** Ruby の `Hoge` モジュール */
+/** Ruby module `Hoge` */
 public object Hoge {
     /**
      * `Hoge.add`: `(Integer, Integer) -> Integer`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     @JvmStatic
     public fun add(a: Long, b: Long): Long {
@@ -18,7 +18,7 @@ public object Hoge {
 
     /**
      * `Hoge.greet`: `(String) -> String`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     @JvmStatic
     public fun greet(name: String): String {
@@ -28,7 +28,7 @@ public object Hoge {
 
     /**
      * `Hoge.find_index`: `(Array[Integer], Integer) -> Integer?`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     @JvmStatic
     public fun findIndex(list: List<Long>, v: Long): Long? {
@@ -37,7 +37,7 @@ public object Hoge {
 
     /**
      * `Hoge.half`: `(Integer?) -> Float?`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     @JvmStatic
     public fun half(n: Long?): Double? {
@@ -46,7 +46,7 @@ public object Hoge {
 
     /**
      * `Hoge.positive?`: `(Integer) -> bool`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     @JvmStatic
     public fun isPositive(n: Long): Boolean {
@@ -55,7 +55,7 @@ public object Hoge {
 
     /**
      * `Hoge.lengths`: `(Array[String]) -> Array[Integer]`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     @JvmStatic
     public fun lengths(words: List<String>): List<Long> {
@@ -65,7 +65,7 @@ public object Hoge {
 
     /**
      * `Hoge.sum`: `(Array[Float]) -> Float`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     @JvmStatic
     public fun sum(xs: List<Double>): Double {
@@ -74,7 +74,7 @@ public object Hoge {
 
     /**
      * `Hoge.word_count`: `(String) -> Hash[String, Integer]`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     @JvmStatic
     public fun wordCount(text: String): Map<String, Long> {
@@ -84,7 +84,7 @@ public object Hoge {
 
     /**
      * `Hoge.check`: `(Integer) -> Integer`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     @JvmStatic
     public fun check(n: Long): Long {

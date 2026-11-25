@@ -11,17 +11,17 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # 動作を確かめた Spinel のコミット（matz/spinel の master。#12427 と #12504 を含む）。
-  # 上げるときは手元で e2e を流してから変える
+  # Verified Spinel commit (matz/spinel master, includes #12427 and #12504).
+  # Run e2e locally before bumping it
   SPINEL_COMMIT: b535b42d139a6dc9edfe9b9c10e08fb2149fe481
 
 jobs:
-  # Spinel をビルドし、ユニットテストと、全部のコアの生成（Linux と Windows 向けのネイティブライブラリ、Rust / C# / Swift）を行う。
-  # 生成物は成果物にして、下の言語ごとのジョブに渡す（各ジョブでは Spinel のビルドも生成も要らない）
+  # Builds Spinel, runs unit tests and generates every core (Linux and Windows native libraries, Rust / C# / Swift).
+  # Outputs are uploaded as artifacts for the per-language jobs below, which then need neither Spinel nor generation
   generate:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # spinbind と Spinel を隣り合わせに置く（Spinel を spinbind の作業ツリーに入れない）
+    # Check out spinbind and Spinel side by side (Spinel stays out of spinbind's work tree)
     defaults:
       run:
         working-directory: spinbind
@@ -30,14 +30,14 @@ jobs:
         with:
           path: spinbind
 
-      # Windows DLL のクロスビルド用。clang と ld.lld があれば clang を使う（spinbind/platform/windows.rb）
+      # For cross-building Windows DLLs; clang is used when clang and ld.lld exist (spinbind/platform/windows.rb)
       - name: Install mingw-w64 and lld
         timeout-minutes: 15
         run: |
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends gcc-mingw-w64-x86-64-posix lld
 
-      # ビルド済みの Spinel（ソースの git リポジトリごと。Windows 用ランタイムのビルドにソースが要る）
+      # Built Spinel, including its git repository (the Windows runtime build needs the source)
       - name: Restore Spinel
         id: spinel-cache
         uses: actions/cache@v6
@@ -61,14 +61,14 @@ jobs:
           make -j"$(getconf _NPROCESSORS_ONLN)" all
           make -j"$(getconf _NPROCESSORS_ONLN)" runtime-pic
 
-      # spinbind がクロスビルドした Windows 用の Spinel ランタイム（~/.cache/spinbind/spinel-windows）
+      # Windows Spinel runtime cross-built by spinbind (~/.cache/spinbind/spinel-windows)
       - name: Restore the Windows runtime
         uses: actions/cache@v6
         with:
           path: ~/.cache/spinbind
           key: spinbind-windows-rt-${{ env.SPINEL_COMMIT }}-${{ hashFiles('spinbind/spinbind/platform/windows.rb', 'spinbind/spinbind/platform/android.rb', 'spinbind/spinbind/platform/cross_runtime.rb') }}
 
-      # Kotlin のグルー（JNI）のビルドに JDK の jni.h が要る
+      # The Kotlin JNI glue needs the JDK's jni.h
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -84,14 +84,14 @@ jobs:
         timeout-minutes: 30
         run: scripts/e2e.sh gen
 
-      # コミットした生成物（examples/bindings など）が今の spinbind の出力と一致するか
+      # Committed outputs (examples/bindings etc.) must match the current spinbind output
       - name: Generated files are up to date
         run: |
           git status --porcelain
           git diff --exit-code
 
-      # Kotlin を生成するコアを Android 向けに生成して、NDK で C のアプリをリンクする（ランナーの ANDROID_NDK_HOME の NDK を使う）。
-      # Spinel のソースが要るので、言語ごとのジョブではなくここで行う。生成物は下の android ジョブがエミュレーターで動かす
+      # Generate the Kotlin-enabled cores for Android and link the C apps with the runner's NDK (ANDROID_NDK_HOME).
+      # Done here, not in a per-language job, because it needs Spinel's source; the android job runs the outputs on an emulator
       - name: Android (build and link)
         timeout-minutes: 20
         run: scripts/e2e.sh android
@@ -116,7 +116,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  # 言語ごとに同時に走らせる。Windows の実行（WSL 相互運用が要る）は自動でスキップされる
+  # One job per language. Windows runs (need WSL interop) skip automatically
   e2e:
     needs: generate
     runs-on: ubuntu-24.04
@@ -143,7 +143,7 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      # 最新の安定版の Ruby で確かめる
+      # Test with the latest stable Ruby
       - if: matrix.stage == 'ruby'
         uses: ruby/setup-ruby@v1
         with:
@@ -155,7 +155,7 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # Kotlin のコンパイラ（版とハッシュを固定する）
+      # Kotlin compiler (pinned version and hash)
       - if: matrix.stage == 'kotlin'
         name: Install kotlinc
         working-directory: ${{ runner.temp }}
@@ -179,8 +179,8 @@ jobs:
       - name: End-to-end tests (${{ matrix.stage }})
         run: scripts/e2e.sh ${{ matrix.stage }}
 
-  # Android のエミュレーター（API 34、x86_64）の上で、C と Kotlin のアプリを動かす。
-  # Kotlin のアプリは APK にせず、dex にして app_process で実行する（scripts/e2e.sh android-run）
+  # Runs the C and Kotlin apps on an Android emulator (API 34, x86_64).
+  # Kotlin apps are dexed and started with app_process instead of packaged as an APK (scripts/e2e.sh android-run)
   android:
     needs: generate
     runs-on: ubuntu-24.04
@@ -203,7 +203,7 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # Kotlin のコンパイラと D8（R8 の jar）。版とハッシュを固定する
+      # Kotlin compiler and D8 (R8 jar), with pinned versions and hashes
       - name: Install kotlinc and D8
         working-directory: ${{ runner.temp }}
         run: |
@@ -215,7 +215,7 @@ jobs:
           echo "9743e95de295fb6f5490e21da26536e4d0921809511423122ff20328a572e7f5  r8.jar" | sha256sum -c
           echo "R8_JAR=$RUNNER_TEMP/r8.jar" >> "$GITHUB_ENV"
 
-      # エミュレーターのハードウェア支援（KVM）を使えるようにする
+      # Enable hardware acceleration (KVM) for the emulator
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

@@ -1,8 +1,8 @@
-/* ブロック（呼び出しの中で使い切るもの）を C から通す e2e テスト（test/e2e/blk_core）。
-   ブロックはホストの関数（関数ポインタ）と状態（void *）の組で渡す。
-   - 値の受け渡し（整数・浮動小数点数・真偽値・文字列・オブジェクト）とブロックの戻り値
-   - 再入: ブロックの中からコアを呼ぶ（ブロックの入れ子も）
-   - ブロックが返した例外は、呼び出し全体の Ruby の例外になる */
+/* e2e test for blocks (used up within the call) from C (test/e2e/blk_core).
+   A block is a host function pointer plus a state pointer (void *).
+   - Passing values (ints, floats, bools, strings, objects) and block return values
+   - Reentrancy: calling the core from a block (and nested blocks)
+   - An exception returned by a block becomes the Ruby exception of the whole call */
 #include "blk.h"
 #include <stdio.h>
 #include <string.h>
@@ -14,7 +14,7 @@ static void show_err(spb_error *e) {
   spb_blk_error_free(e);
 }
 
-/* ブロックがホスト側で例外にする（cls / msg は spb_blk_alloc で確保する） */
+/* Raises from the block on the host side (cls / msg are allocated with spb_blk_alloc) */
 static int32_t fail(spb_error *e, const char *cls, const char *msg) {
   e->cls.len = strlen(cls);
   e->cls.ptr = spb_blk_alloc(e->cls.len + 1);
@@ -48,7 +48,7 @@ static int32_t on_render(void *ctx, int64_t i, double f, spb_bytes *out, spb_err
 static int32_t on_scale(void *ctx, double x, double *out, spb_error *e) { (void)ctx; (void)e; *out = x + 1.0; return 0; }
 static int32_t on_name(void *ctx, int64_t i, spb_bytes *out, spb_error *e) { return on_render(ctx, i, 0.0, out, e); }
 
-/* オブジェクトを受け取るブロック。中からコアを呼ぶ（再入）。さらにブロックを入れ子にする */
+/* Block taking an object; calls back into the core and nests another block */
 typedef struct { char names[128]; int64_t hits; int64_t inner; } bag_acc;
 static int32_t on_inner(void *ctx, int64_t i, spb_error *e) { (void)e; ((bag_acc *)ctx)->inner += i; return 0; }
 static int32_t on_item(void *ctx, void *item, spb_error *e) {
@@ -93,12 +93,12 @@ int main(void) {
   if (spb_blk_blk_scale(1.5, on_scale, NULL, &d, &err)) show_err(&err);
   printf("scale: %.1f\n", d);
 
-  /* ブロックが返した例外 */
+  /* Exception returned by a block */
   acc b = { 0, 0, 2 };
   if (spb_blk_blk_each_n(5, on_each, &b, &r, &err)) show_err(&err);
   printf("after error: calls=%lld\n", (long long)b.calls);
 
-  /* オブジェクト・再入・入れ子 */
+  /* Objects, reentrancy, nesting */
   void *bag;
   if (spb_blk_bag_s_build(3, on_name, NULL, &bag, &err)) show_err(&err);
   bag_acc ba = { "", 0, 0 };

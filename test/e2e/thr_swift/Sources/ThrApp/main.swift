@@ -1,7 +1,7 @@
-// スレッドを使うコア（test/e2e/thr_core）を Swift から呼ぶ e2e テスト。
-// - 複数のスレッドから同時に呼べる（オブジェクトの参照の複製と解放も含む）
-// - 裏の Thread が割り当てを繰り返して GC を起こしている間も、呼び出しが止まらない
-// - 呼び出しから戻った後も Thread が動き続ける（init で起こした Thread も）
+// e2e test calling the threaded core (test/e2e/thr_core) from Swift.
+// - Callable from several threads at once (including copying and releasing object references)
+// - Calls keep going while a background Thread allocates heavily and triggers GC
+// - Threads keep running after the call returns (including the one started in init)
 import Dispatch
 import Foundation
 import ThrCore
@@ -21,7 +21,7 @@ do {
         for i in 0..<calls {
             if (try? Thr.add(a: i, b: id)) != i + id { good = 0 }
             if i % 100 == 0 {
-                // 参照を複製して使い、手放す
+                // Copy the reference, use it, and release it
                 let h: Tally? = tally
                 if (try? h!.bump(k: 1)) == nil { good = 0 }
             }

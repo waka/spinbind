@@ -1,4 +1,4 @@
-// オブジェクトの受け渡しを Swift から通す e2e テスト
+// e2e test for passing objects from Swift
 import Dispatch
 import ObjsCore
 
@@ -8,11 +8,11 @@ do {
     print("name/price: \(try apple.name()) \(try apple.price())")
     print("total: \(try Shop.total(a: apple, b: pear)) \(try Shop.total(a: apple, b: nil))")
 
-    // 同じ Ruby オブジェクトが返ると sameObject が真になる
+    // sameObject is true when the same Ruby object comes back
     let cheap = try Shop.cheapest(a: apple, b: pear)
     print("cheapest is pear: \(cheap.sameObject(pear))")
 
-    // 状態の変化は、同じオブジェクトを指す別の参照からも見える
+    // State changes are visible through other references to the same object
     let alias = apple
     try apple.discount(pct: 50)
     print("label via alias: \(try Shop.label(i: alias))")
@@ -36,31 +36,31 @@ do {
         print("full: \(e)")
     }
 
-    // 大量に作って捨てる（deinit で release → GC で回収）。持っている参照は生き残る
+    // Create and drop many (deinit releases, GC collects); held references survive
     for i in 0..<100_000 { _ = try Item(name: "tmp-\(i)", price: i) }
     print("pear still alive: \(try pear.name())")
 
-    // 別スレッドからも使える
+    // Usable from another thread
     let shared = try TodoList(cap: 10_000)
     DispatchQueue.concurrentPerform(iterations: 4) { t in
         for i in 0..<1000 { _ = try! shared.add(title: "t\(t)-\(i)") }
     }
     print("threads: \(try shared.items().count)")
 
-    // オブジェクトの配列
+    // Object arrays
     let bundle = try Shop.bundle(n: 3)
     print("bundle: \(bundle.count) items, sum \(try Shop.sum(items: bundle))")
     let cheaper = try Shop.cheaper(items: [bundle[0], bundle[2], apple], limit: 25)
     print("cheaper: \(cheaper.count) items, first is bundle[0]: \(cheaper[0].sameObject(bundle[0]))")
 
-    // コンストラクタとインスタンスメソッドでの配列。一時的な Item は Basket が持つので生き残る
+    // Arrays via constructor and instance methods; temporary Items survive because Basket holds them
     let basket = try Basket(items: [try Item(name: "x", price: 5), try Item(name: "y", price: 50)])
     for i in 0..<100_000 { _ = try Item(name: "t-\(i)", price: i) }
     let n = try basket.addAll(more: [try Item(name: "z", price: 7)])
     let names = try basket.cheaperThan(limit: 10).map { try $0.name() }
     print("basket: \(n) items, cheaper_than(10): \(names), items: \(try basket.items().count)")
 
-    // オブジェクトを値にする Hash
+    // Hash with object values
     let cat = try Shop.catalog(n: 2)
     print("catalog: \(cat.count) entries \(cat.keys.sorted()), hprice \(try Shop.hprice(h: cat))")
     print("pick(k1) is the same object: \(try Shop.pick(h: cat, key: "k1")!.sameObject(cat["k1"]!))")
@@ -71,7 +71,7 @@ do {
     print("id_map: \(ids.keys.sorted()), id_total \(try Shop.idTotal(h: ids))")
     print("id_pick(20) is the same object: \(try Shop.idPick(h: ids, k: 20)!.sameObject(ids[20]!))")
     print("id_count: \(try Shop.idCount(h: nil)) \(try Shop.idCount(h: [1: apple, 2: pear]))")
-    // nil 許容のオブジェクトの配列
+    // Nullable object array
     print("opt_sum: \(try Shop.optSum(items: [apple, pear])) \(try Shop.optSum(items: nil))")
     print("maybe_bundle: \(String(describing: try Shop.maybeBundle(n: -1)?.count)) \(String(describing: try Shop.maybeBundle(n: 2)?.count))")
     do {

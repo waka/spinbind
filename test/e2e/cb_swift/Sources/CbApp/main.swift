@@ -1,13 +1,13 @@
-// 保存して後で呼ぶ Proc を Swift のクロージャで通す e2e テスト（test/e2e/cb_core）。
-// - クロージャ（@escaping @Sendable）はコアが保存し、後の呼び出しの中から呼ばれる
-// - クロージャが投げたエラーは、クロージャを呼んだ呼び出しの SpinelError になる
-// - 再入（クロージャの中からコアを呼ぶ）、文字列・オブジェクトの受け渡し、nil 許容
-// - コアが手放すと（GC で回収されると）クロージャが解放される。終了時に残っているものは解放されない
-// - Proc を返すメソッド: 関数のように呼び、最後の参照が無くなると手放す
+// e2e test for stored Procs as Swift closures (test/e2e/cb_core).
+// - The core stores closures (@escaping @Sendable) and calls them from later calls
+// - An error thrown by a closure becomes a SpinelError of the call that invoked it
+// - Reentrancy (calling the core from a closure), passing strings and objects, nullables
+// - Closures are freed when the core releases them (GC); ones still held at exit are not
+// - Methods returning Procs: call like functions, released when the last reference goes away
 import CbCore
 import Dispatch
 
-// 解放されたら名前を出す（クロージャに閉じ込めて、いつ解放されたかを見る）
+// Prints its name on deinit, to see when a captured closure is released
 final class Guard: @unchecked Sendable {
     let name: String
     init(_ name: String) { self.name = name }
@@ -31,7 +31,7 @@ func handler(_ name: String, _ sum: Sum) -> @Sendable (Int) throws -> Void {
     }
 }
 
-// Guard をクロージャだけに持たせる（ローカル変数に残すと、コアが手放しても解放されない）
+// Only the closure holds the Guard (a local variable would keep it alive after the core releases it)
 func plusOne(_ name: String) -> @Sendable (Int) throws -> Int { let g = Guard(name); return { x in _ = g; return x + 1 } }
 func reenter(_ name: String) -> @Sendable (Int) throws -> Void {
     let g = Guard(name)
@@ -53,35 +53,35 @@ func run() throws {
     _ = try Bus.emit(x: 4)
     print("sums \(a.value) \(b.value)")
 
-    // クロージャが投げたエラー（SpinelError はそのクラス、それ以外は RuntimeError）
+    // Errors thrown by a closure (SpinelError keeps its class, others become RuntimeError)
     do { _ = try Bus.emit(x: 99) } catch { print("\(error)") }
 
-    // 戻り値のあるクロージャと、クロージャの中からの再入
+    // Closure with a return value, and reentrancy from inside it
     try Bus.setFn(f: plusOne("fn"))
     print("apply \(try Bus.apply(x: 4))")
     _ = try Bus.on(handler: reenter("reenter"))
     _ = try Bus.emit(x: 5)
 
-    // 文字列を受け取って返すクロージャ
+    // Closure taking and returning a string
     try Bus.setFmt(f: angle("fmt"))
     print("format \(try Bus.format(s: "hi"))")
 
-    // オブジェクトを受け取るクロージャ
+    // Closure taking an object
     try Bus.setFilter(f: startsWithA("filter"))
     print("count \(try Bus.count(names: ["apple", "bob", "avocado"]))")
 
-    // Swift のエラーは RuntimeError（型名: 説明）になる
+    // Swift errors become RuntimeError (type name: description)
     try Bus.setFn { x in if x < 0 { throw Rejected() }; return x }
     do { _ = try Bus.apply(x: -1) } catch { print("\(error)") }
     print("apply \(try Bus.apply(x: 2))")
 
-    // nil 許容のクロージャ
+    // Nullable closure
     try Bus.setHook(hook: hook("hook"))
     print("fired \(try Bus.fireHook(s: "x"))")
     try Bus.setHook(hook: nil)
     print("fired \(try Bus.fireHook(s: "y"))")
 
-    // Proc を返すメソッド: 関数のように呼ぶ
+    // Method returning a Proc: call it like a function
     let add5 = try Maker.adder(n: 5)
     print("adder \(try add5(10))")
     let apple = try Item(name: "apple")
@@ -93,23 +93,23 @@ func run() throws {
     let may = try Maker.maybe(yes: true)
     let none = try Maker.maybe(yes: false)
     print("maybe \(try may!(4)), none is \(none == nil ? "nil" : "not nil")")
-    // インスタンスメソッドが返す Proc（self を閉じ込める）。別のスレッドからも呼べる
+    // Proc returned by an instance method (captures self); callable from another thread
     let greet = try apple.greeter()
     let out = UnsafeMutablePointer<String>.allocate(capacity: 1)
     out.initialize(to: "")
     DispatchQueue.global().sync { out.pointee = (try? greet("hello")) ?? "error" }
     print("greeter \(out.pointee)")
-    // ホストが渡したクロージャがそのまま返ってくる
+    // The host's closure comes back as is
     try Maker.keep(f: plusOne("keep"))
     print("kept \(try Maker.kept()(41))")
 
-    // new で渡したクロージャと、インスタンスメソッドでの差し替え
+    // Closure passed to new, and replacing it from an instance method
     let btn = try Button(label: "ok", onClick: click("click1"))
     _ = try btn.click()
     try btn.onClick(handler: click("click2"))
     _ = try btn.click()
 
-    // コアが手放すと解放される（Button が持つ click2 は残る）
+    // Freed when the core releases it (click2, held by Button, stays)
     print("cleared \(try Bus.clear())")
     keepButton = btn
 }
@@ -121,7 +121,7 @@ do {
     keepButton = nil
     _ = try Bus.clear()
     print("after button")
-    // 終了時にまだ保存されているクロージャは解放されない
+    // Closures still stored at exit are not freed
     _ = try Bus.on(handler: handler("last", Sum()))
     print("exit")
 } catch {

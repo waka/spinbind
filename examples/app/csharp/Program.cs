@@ -1,4 +1,4 @@
-// spinbind が生成した C# バインディングの動作確認用アプリ
+// Example app for the spinbind-generated C# bindings
 using System.Globalization;
 using HogeCore;
 
@@ -12,7 +12,7 @@ Console.WriteLine($"half(7): {Hoge.Half(7)}");
 Console.WriteLine($"half(null): {(Hoge.Half(null) is null ? "null" : "value")}");
 Console.WriteLine($"positive?(-3): {Hoge.IsPositive(-3)}");
 
-// string[] も List<string> も渡せる
+// Both string[] and List<string> are accepted
 Console.WriteLine($"lengths: {string.Join(" ", Hoge.Lengths(new[] { "a", "bcd", "" }))}");
 Console.WriteLine($"lengths(list): {string.Join(" ", Hoge.Lengths(new List<string> { "日本語", "xy" }))}");
 
@@ -32,19 +32,19 @@ catch (SpinelException e)
 }
 Console.WriteLine($"check(5): {Hoge.Check(5)}");
 
-// タスク管理: クラスとオブジェクト、ブロック、保存して後で呼ぶ Proc、例外
+// Todo list: classes and objects, blocks, stored Procs, exceptions
 using (var list = new TodoList("home"))
 {
-    // 保存して後で呼ぶ Proc（デリゲート）。add と complete のたびに呼ばれる
+    // Stored Proc (a delegate), called on every add and complete
     list.OnChange((ev, item) => Console.WriteLine($"change: {ev} {item.Title()}"));
     var milk = list.Add("milk");
     list.Add("bread");
     list.Add("eggs");
     list.Complete(milk.Id());
-    // ブロック（呼び出しの間だけ使うデリゲート）
+    // Block (a delegate used only during the call)
     var n = list.EachPending(item => Console.WriteLine($"pending: #{item.Id()} {item.Title()}"));
     Console.WriteLine($"pending count: {n}");
-    // 同じ Ruby オブジェクトなので、Complete の結果が milk からも見える
+    // Same Ruby object, so milk sees the result of Complete
     Console.WriteLine($"milk done?: {(milk.IsDone() ? "true" : "false")}");
     try
     {
@@ -57,7 +57,7 @@ using (var list = new TodoList("home"))
     Console.WriteLine($"tasks: {string.Join(", ", list.Tasks().Select(t => t.Title()))}");
 }
 
-// 複数スレッドから呼ぶ（ライブラリ内で直列化される）
+// Calls from several threads (serialized inside the library)
 Parallel.For(0, 4, t =>
 {
     for (int i = 0; i < 2000; i++)

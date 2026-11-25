@@ -6,21 +6,20 @@ using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
-// ネイティブライブラリは、このアセンブリと同じディレクトリ（csproj が出力ディレクトリにコピーする）からだけ読む。
-// Windows の既定の探索順（PATH やカレントディレクトリ）に置かれた同じ名前の DLL を読み込まないため（DLL の乗っ取りを防ぐ）。
-// System32 はその先の探索を Windows のシステムのディレクトリだけにするための指定（Linux / macOS では無視される）。
-// この属性はクラスには付けられないので、アセンブリに付ける（このアセンブリの DllImport すべてに効く）
+// Load the native library only from this assembly's directory, so a same-named DLL on PATH or in the
+// current directory can't be hijacked in. System32 limits further probing to system dirs (ignored off Windows).
+// Applied at assembly level because the attribute can't go on a class.
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
 
 namespace HogeCore
 {
-    /// <summary>Ruby 側で raise された例外</summary>
+    /// <summary>An exception raised in Ruby</summary>
     public sealed class SpinelException : Exception
     {
-        /// <summary>例外クラス名（ArgumentError など）</summary>
+        /// <summary>The Ruby exception class name (e.g. ArgumentError)</summary>
         public string ClassName { get; }
 
-        /// <summary>Ruby の例外メッセージ</summary>
+        /// <summary>The Ruby exception message</summary>
         public string RubyMessage { get; }
 
         public SpinelException(string className, string message)
@@ -141,7 +140,7 @@ namespace HogeCore
         internal static extern int spb_hoge_core_is_a(void* handle, int cls);
     }
 
-    /// <summary>Ruby オブジェクトへの参照。解放されると Ruby 側で GC の対象になる（Dispose し忘れてもファイナライザで解放される）</summary>
+    /// <summary>A reference to a Ruby object. Once released the object can be GC'd in Ruby (the finalizer releases it if not disposed)</summary>
     internal sealed unsafe class SpbHandle : SafeHandle
     {
         internal SpbHandle(IntPtr h) : base(IntPtr.Zero, true) { SetHandle(h); }
@@ -184,17 +183,17 @@ namespace HogeCore
             }
         }
 
-        /// <summary>ブロックの文字列の引数</summary>
+        /// <summary>A string argument passed to a block</summary>
         internal static string BlockStr(byte* p, nuint len) => Decode(p, len, "passed to the block");
 
-        /// <summary>ブロックの引数のハンドル（借りたもの）に参照を 1 つ足して返す（SpbWrap で包む）</summary>
+        /// <summary>Adds a reference to a borrowed block-argument handle (to be wrapped with SpbWrap)</summary>
         internal static IntPtr Retained(void* h)
         {
             Native.spb_hoge_core_retain(h);
             return (IntPtr)h;
         }
 
-        /// <summary>spb_hoge_core_alloc で確保して UTF-8 で書く（shim がコピーして解放する）。不正な UTF-16 は例外</summary>
+        /// <summary>Writes UTF-8 into spb_hoge_core_alloc memory (the shim copies and frees it). Throws on invalid UTF-16</summary>
         internal static SpbBytes AllocUtf8(string? s)
         {
             if (s is null) throw new InvalidOperationException("spinbind: the block returned null for a String");
@@ -205,7 +204,7 @@ namespace HogeCore
             return new SpbBytes { Ptr = p, Len = (nuint)n };
         }
 
-        /// <summary>例外を投げない UTF-8 の書き込み（ブロックの例外の cls / msg 用）。確保できなければ空</summary>
+        /// <summary>Non-throwing UTF-8 write for a block exception's cls / msg. Empty if allocation fails</summary>
         internal static SpbBytes AllocLossy(string s)
         {
             int n = Encoding.UTF8.GetByteCount(s);
@@ -274,7 +273,7 @@ namespace HogeCore
         }
 
         internal static KeyValuePair<TK, TV>[] Pairs<TK, TV>(IEnumerable<KeyValuePair<TK, TV>>? e) =>
-            // Enumerable.ToArray は ICollection（Dictionary など）なら要素数を見て 1 回のコピーで済ませる
+            // Enumerable.ToArray copies an ICollection (e.g. Dictionary) in one pass
             e is null ? Array.Empty<KeyValuePair<TK, TV>>() : System.Linq.Enumerable.ToArray(e);
 
         internal static TK[] Keys<TK, TV>(KeyValuePair<TK, TV>[] p)
@@ -292,7 +291,7 @@ namespace HogeCore
         }
     }
 
-    /// <summary>ブロックとして渡したデリゲートと、その実行の状態（1 回の呼び出しの間だけ使う）</summary>
+    /// <summary>A delegate passed as a block and its execution state (lives for a single call)</summary>
     internal sealed unsafe class BlockState : IDisposable
     {
         internal readonly Delegate F;
@@ -313,7 +312,7 @@ namespace HogeCore
             if (_self.IsAllocated) _self.Free();
         }
 
-        /// <summary>中継のメソッドの入口。呼び出し中に同じブロックがもう一度呼ばれたら断る</summary>
+        /// <summary>Trampoline entry. Rejects reentrant calls to the same block</summary>
         internal static BlockState? Enter(void* ctx, SpbError* err)
         {
             var st = (BlockState)GCHandle.FromIntPtr((IntPtr)ctx).Target!;
@@ -326,8 +325,8 @@ namespace HogeCore
             return st;
         }
 
-        /// <summary>ブロックが投げた例外を Ruby の例外にする（SpinelException はそのクラス、それ以外は RuntimeError）。
-        /// 元の例外は覚えておき、呼び出しが失敗したら Done で投げ直す</summary>
+        /// <summary>Converts the block's exception to a Ruby one (SpinelException keeps its class, others become RuntimeError).
+        /// The original is kept and rethrown by Done if the call fails</summary>
         internal int Fail(Exception ex, SpbError* err)
         {
             _thrown ??= ExceptionDispatchInfo.Capture(ex);
@@ -342,7 +341,7 @@ namespace HogeCore
             err->Msg = Interop.AllocLossy(msg);
         }
 
-        /// <summary>呼び出しの後始末。失敗していて、ブロックが例外を投げていれば、その例外を投げ直す</summary>
+        /// <summary>Post-call cleanup: if the call failed and the block threw, rethrow that exception</summary>
         internal void Done(int rc, SpbError* err)
         {
             if (rc == 0 || _thrown is null) return;
@@ -351,18 +350,18 @@ namespace HogeCore
         }
     }
 
-    /// <summary>Proc 型の引数として渡したデリゲート（コアが保存して後で呼ぶ）。GCHandle で ctx にする</summary>
+    /// <summary>Delegates passed as Proc arguments (stored by the core and called later), held via GCHandle as ctx</summary>
     internal static unsafe class ProcState
     {
         internal static void* Alloc(Delegate f) => (void*)GCHandle.ToIntPtr(GCHandle.Alloc(f));
 
         internal static Delegate Get(void* ctx) => (Delegate)GCHandle.FromIntPtr((IntPtr)ctx).Target!;
 
-        /// <summary>コアが Proc を手放した後に、ネイティブ側から 1 回呼ばれる（どのスレッドかは決まっていない）</summary>
+        /// <summary>Called once from native code after the core drops the Proc (on an arbitrary thread)</summary>
         [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
         internal static void Release(void* ctx) => GCHandle.FromIntPtr((IntPtr)ctx).Free();
 
-        /// <summary>デリゲートが投げた例外を Ruby の例外にする（SpinelException はそのクラス、それ以外は RuntimeError）</summary>
+        /// <summary>Converts the delegate's exception to a Ruby one (SpinelException keeps its class, others become RuntimeError)</summary>
         internal static int Fail(Exception ex, SpbError* err)
         {
             if (ex is SpinelException se) SetErr(err, se.ClassName, se.RubyMessage);
@@ -377,14 +376,14 @@ namespace HogeCore
         }
     }
 
-    /// <summary>1 回の呼び出しの引数を置くアンマネージドメモリ。Dispose でまとめて解放する</summary>
+    /// <summary>Unmanaged memory for one call's arguments, freed together on Dispose</summary>
     internal sealed unsafe class ArgBuffer : IDisposable
     {
         private readonly List<IntPtr> _allocs = new List<IntPtr>();
         private readonly List<SafeHandle> _refs = new List<SafeHandle>();
 
-        // 不正な UTF-16（対になっていないサロゲート）は U+FFFD に置き換えず例外にする
-        // （戻り値の側も、不正な UTF-8 は EncodingError にしている）
+        // Throw on invalid UTF-16 (lone surrogates) instead of substituting U+FFFD,
+        // matching the EncodingError raised for invalid UTF-8 return values
         private static readonly UTF8Encoding Strict = new UTF8Encoding(false, true);
 
         private void* Alloc(nuint size)
@@ -397,7 +396,7 @@ namespace HogeCore
         public byte* Utf8(string? s, out nuint len)
         {
             if (s is null) { len = 0; return null; }
-            // 長さを数えてから、アンマネージドメモリへ直接書く（managed の byte[] を経由しない）
+            // Encode straight into unmanaged memory, without an intermediate byte[]
             int n = Strict.GetByteCount(s);
             byte* p = (byte*)Alloc((nuint)n);
             if (n > 0) fixed (char* c = s) Strict.GetBytes(c, s.Length, p, n);
@@ -429,7 +428,7 @@ namespace HogeCore
             len = (nuint)n;
             byte** ptrs = (byte**)Alloc((nuint)n * (nuint)sizeof(byte*));
             lens = (nuint*)Alloc((nuint)n * (nuint)sizeof(nuint));
-            // 中身は 1 つの領域にまとめる（要素ごとに確保しない）
+            // All string bytes go into a single allocation
             nuint total = 0;
             for (int i = 0; i < n; i++)
             {
@@ -441,7 +440,7 @@ namespace HogeCore
             byte* buf = (byte*)Alloc(total);
             for (int i = 0; i < n; i++)
             {
-                // 数え直した後に要素が変わっていても、GetBytes は書き込み先の長さを超えない（超えるなら例外）
+                // If an element changed since it was measured, GetBytes throws rather than overrunning
                 string s = a![i];
                 int l = (int)lens[i];
                 if (l > 0) fixed (char* c = s) Strict.GetBytes(c, s.Length, buf, l);
@@ -451,10 +450,10 @@ namespace HogeCore
             return ptrs;
         }
 
-        /// <summary>n 個のハンドルを置く領域</summary>
+        /// <summary>Space for n handles</summary>
         public void** Ptrs(int n) => (void**)Alloc((nuint)n * (nuint)sizeof(void*));
 
-        /// <summary>呼び出しの間 h が解放されないよう参照を増やし、ハンドルを返す（Dispose で戻す）</summary>
+        /// <summary>AddRefs h for the duration of the call and returns its handle (released on Dispose)</summary>
         public void* Ref(SafeHandle h)
         {
             bool ok = false;

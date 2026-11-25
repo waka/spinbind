@@ -19,23 +19,23 @@ extern "C" {
 
 #ifndef SPB_TYPES_DEFINED
 #define SPB_TYPES_DEFINED
-/* バイト列。ptr は malloc 領域で、末尾に NUL を 1 バイト余分に持つ（len には含まない） */
+/* Byte string. ptr is malloc'd with one extra trailing NUL (not counted in len) */
 typedef struct { uint8_t *ptr; size_t len; } spb_bytes;
-/* 配列。ptr の要素型は戻り値の型で決まる（int64_t / double / spb_bytes）。
-   spb_bytes の配列は文字列の中身まで 1 つの領域にまとめてあり、ptr を解放すれば全部解放される */
+/* Array. The element type of ptr depends on the return type (int64_t / double / spb_bytes).
+   An spb_bytes array holds the string contents in the same block, so freeing ptr frees everything */
 typedef struct { void *ptr; size_t len; } spb_list;
-/* Ruby の例外。cls はクラス名、msg はメッセージ */
+/* Ruby exception: class name and message */
 typedef struct { spb_bytes cls; spb_bytes msg; } spb_error;
 #endif
 #ifndef SPB_RELEASE_FN_DEFINED
 #define SPB_RELEASE_FN_DEFINED
-/* Proc 型の引数の状態を解放する関数。コアが Proc を手放した後（GC で回収されたとき）に、どこかのスレッドで 1 回呼ばれる。
-   プロセスの終了中は呼ばれない */
+/* Releases a Proc argument's state. Called once, on an arbitrary thread, after the core drops the Proc
+   (when the GC collects it). Not called during process exit */
 typedef void (*spb_release_fn)(void *ctx);
 #endif
 
-/* 戻り値: 0 = 成功、1 = 例外（spb_err に内容。spb_hoge_core_error_free で解放）
-   オブジェクトは void * のハンドルで受け渡す（nil は NULL） */
+/* Returns 0 on success, 1 on exception (details in spb_err; free with spb_hoge_core_error_free).
+   Objects are passed as void * handles (nil is NULL) */
 
 /* Hoge.add: (Integer, Integer) -> Integer */
 SPB_API int32_t spb_hoge_core_hoge_add(int64_t a, int64_t b, int64_t *spb_out, spb_error *spb_err);
@@ -73,13 +73,13 @@ SPB_API int32_t spb_hoge_core_todo_list_add(void *self_, const uint8_t *title, s
 /* TodoList#complete: (TodoList, Integer) -> TodoItem */
 SPB_API int32_t spb_hoge_core_todo_list_complete(void *self_, int64_t id, void **spb_out, spb_error *spb_err);
 
-/* TodoList#each_pending のブロック (TodoItem) -> void。0 = 成功、1 = 例外（err の cls / msg は spb_hoge_core_alloc で確保する） */
+/* Block of TodoList#each_pending (TodoItem) -> void. 0 = success, 1 = exception (allocate err's cls / msg with spb_hoge_core_alloc) */
 typedef int32_t (*spb_hoge_core_todo_list_each_pending_block)(void *ctx, void *a0, spb_error *err);
 
 /* TodoList#each_pending: (TodoList) { ... } -> Integer */
 SPB_API int32_t spb_hoge_core_todo_list_each_pending(void *self_, spb_hoge_core_todo_list_each_pending_block spb_blk, void *spb_blk_ctx, int64_t *spb_out, spb_error *spb_err);
 
-/* TodoList#on_change の引数 handler ^(String, TodoItem) -> void（コアが保存して後で呼ぶ）。0 = 成功、1 = 例外（err の cls / msg は spb_hoge_core_alloc で確保する） */
+/* Argument handler ^(String, TodoItem) -> void of TodoList#on_change (the core stores it and calls it later). 0 = success, 1 = exception (allocate err's cls / msg with spb_hoge_core_alloc) */
 typedef int32_t (*spb_hoge_core_todo_list_on_change_handler_proc)(void *ctx, const uint8_t *a0, size_t a0_len, void *a1, spb_error *err);
 
 /* TodoList#on_change: (TodoList, ^(String, TodoItem) -> void) -> void */
@@ -106,25 +106,25 @@ SPB_API int32_t spb_hoge_core_todo_item_complete(void *self_, spb_error *spb_err
 /* TodoItem.new: (Integer, String) -> TodoItem */
 SPB_API int32_t spb_hoge_core_todo_item_new(int64_t id, const uint8_t *title, size_t title_len, void **spb_out, spb_error *spb_err);
 
-/* 公開クラスの番号（子孫が先）。spb_hoge_core_class_of / spb_hoge_core_is_a で使う */
+/* Public class ids (subclasses first), for spb_hoge_core_class_of / spb_hoge_core_is_a */
 enum {
   spb_hoge_core_class_TodoList = 0,
   spb_hoge_core_class_TodoItem = 1
 };
-/* ハンドルの実際のクラスに一番近い公開クラスの番号（不正なハンドルなら -1） */
+/* Id of the nearest public class of the handle's actual class (-1 for an invalid handle) */
 SPB_API int32_t spb_hoge_core_class_of(void *handle);
-/* ハンドルが公開クラス cls か、その子孫のインスタンスなら 1、そうでなければ 0 */
+/* 1 if the handle is an instance of public class cls or a subclass, else 0 */
 SPB_API int32_t spb_hoge_core_is_a(void *handle, int32_t cls);
 
-/* 戻り値として受け取った spb_bytes / spb_list の ptr を解放する */
+/* Frees the ptr of a returned spb_bytes / spb_list */
 SPB_API void spb_hoge_core_free(void *ptr);
-/* ブロックの戻り値の文字列と、ブロックが返す例外の cls / msg を確保する（ライブラリが解放する） */
+/* Allocates a block's returned string and its exception cls / msg (the library frees them) */
 SPB_API void *spb_hoge_core_alloc(size_t n);
-/* オブジェクトのハンドル（void *）。戻り値で受け取ったハンドルは参照を 1 つ持っている。
-   使い終わったら release する。複製するときは retain する */
+/* Object handles (void *). A returned handle owns one reference: release it when done,
+   retain it when duplicating */
 SPB_API void spb_hoge_core_retain(void *handle);
 SPB_API void spb_hoge_core_release(void *handle);
-/* spb_error の中身を解放する */
+/* Frees the contents of an spb_error */
 SPB_API void spb_hoge_core_error_free(spb_error *err);
 
 #ifdef __cplusplus

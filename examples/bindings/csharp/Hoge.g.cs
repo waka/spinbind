@@ -5,11 +5,11 @@ using System.Collections.Generic;
 
 namespace HogeCore
 {
-    /// <summary>Ruby の <c>Hoge</c> モジュール</summary>
+    /// <summary>The Ruby <c>Hoge</c> module</summary>
     public static unsafe class Hoge
     {
         /// <summary><c>Hoge.add</c>: <c>(Integer, Integer) -&gt; Integer</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public static long Add(long a, long b)
         {
             long spbOut = default;
@@ -19,11 +19,11 @@ namespace HogeCore
             return spbOut;
         }
 
-        /// <summary><c>Hoge.add</c> の async 版（スレッドプールで <see cref="Add"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>Hoge.add</c> (runs <see cref="Add"/> on the thread pool)</summary>
         public static global::System.Threading.Tasks.Task<long> AddAsync(long a, long b) => global::System.Threading.Tasks.Task.Run(() => Add(a, b));
 
         /// <summary><c>Hoge.greet</c>: <c>(String) -&gt; String</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public static string Greet(string name)
         {
             using var spbArgs = new ArgBuffer();
@@ -36,11 +36,11 @@ namespace HogeCore
             return Interop.TakeString(spbOut);
         }
 
-        /// <summary><c>Hoge.greet</c> の async 版（スレッドプールで <see cref="Greet"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>Hoge.greet</c> (runs <see cref="Greet"/> on the thread pool)</summary>
         public static global::System.Threading.Tasks.Task<string> GreetAsync(string name) => global::System.Threading.Tasks.Task.Run(() => Greet(name));
 
         /// <summary><c>Hoge.find_index</c>: <c>(Array[Integer], Integer) -&gt; Integer?</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public static long? FindIndex(long[] list, long v)
         {
             using var spbArgs = new ArgBuffer();
@@ -55,11 +55,11 @@ namespace HogeCore
             return spbOut;
         }
 
-        /// <summary><c>Hoge.find_index</c> の async 版（スレッドプールで <see cref="FindIndex"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>Hoge.find_index</c> (runs <see cref="FindIndex"/> on the thread pool)</summary>
         public static global::System.Threading.Tasks.Task<long?> FindIndexAsync(long[] list, long v) => global::System.Threading.Tasks.Task.Run(() => FindIndex(list, v));
 
         /// <summary><c>Hoge.half</c>: <c>(Integer?) -&gt; Float?</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public static double? Half(long? n)
         {
             double spbOut = default;
@@ -71,11 +71,11 @@ namespace HogeCore
             return spbOut;
         }
 
-        /// <summary><c>Hoge.half</c> の async 版（スレッドプールで <see cref="Half"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>Hoge.half</c> (runs <see cref="Half"/> on the thread pool)</summary>
         public static global::System.Threading.Tasks.Task<double?> HalfAsync(long? n) => global::System.Threading.Tasks.Task.Run(() => Half(n));
 
         /// <summary><c>Hoge.positive?</c>: <c>(Integer) -&gt; bool</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public static bool IsPositive(long n)
         {
             byte spbOut = 0;
@@ -85,11 +85,11 @@ namespace HogeCore
             return spbOut != 0;
         }
 
-        /// <summary><c>Hoge.positive?</c> の async 版（スレッドプールで <see cref="IsPositive"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>Hoge.positive?</c> (runs <see cref="IsPositive"/> on the thread pool)</summary>
         public static global::System.Threading.Tasks.Task<bool> IsPositiveAsync(long n) => global::System.Threading.Tasks.Task.Run(() => IsPositive(n));
 
         /// <summary><c>Hoge.lengths</c>: <c>(Array[String]) -&gt; Array[Integer]</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public static long[] Lengths(IReadOnlyList<string> words)
         {
             using var spbArgs = new ArgBuffer();
@@ -102,11 +102,11 @@ namespace HogeCore
             return Interop.TakeLongs(spbOut);
         }
 
-        /// <summary><c>Hoge.lengths</c> の async 版（スレッドプールで <see cref="Lengths"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>Hoge.lengths</c> (runs <see cref="Lengths"/> on the thread pool)</summary>
         public static global::System.Threading.Tasks.Task<long[]> LengthsAsync(IReadOnlyList<string> words) => global::System.Threading.Tasks.Task.Run(() => Lengths(words));
 
         /// <summary><c>Hoge.sum</c>: <c>(Array[Float]) -&gt; Float</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public static double Sum(double[] xs)
         {
             using var spbArgs = new ArgBuffer();
@@ -119,11 +119,11 @@ namespace HogeCore
             return spbOut;
         }
 
-        /// <summary><c>Hoge.sum</c> の async 版（スレッドプールで <see cref="Sum"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>Hoge.sum</c> (runs <see cref="Sum"/> on the thread pool)</summary>
         public static global::System.Threading.Tasks.Task<double> SumAsync(double[] xs) => global::System.Threading.Tasks.Task.Run(() => Sum(xs));
 
         /// <summary><c>Hoge.word_count</c>: <c>(String) -&gt; Hash[String, Integer]</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public static Dictionary<string, long> WordCount(string text)
         {
             using var spbArgs = new ArgBuffer();
@@ -141,11 +141,11 @@ namespace HogeCore
             return Interop.ToDict(spbKeys, spbVals);
         }
 
-        /// <summary><c>Hoge.word_count</c> の async 版（スレッドプールで <see cref="WordCount"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>Hoge.word_count</c> (runs <see cref="WordCount"/> on the thread pool)</summary>
         public static global::System.Threading.Tasks.Task<Dictionary<string, long>> WordCountAsync(string text) => global::System.Threading.Tasks.Task.Run(() => WordCount(text));
 
         /// <summary><c>Hoge.check</c>: <c>(Integer) -&gt; Integer</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public static long Check(long n)
         {
             long spbOut = default;
@@ -155,7 +155,7 @@ namespace HogeCore
             return spbOut;
         }
 
-        /// <summary><c>Hoge.check</c> の async 版（スレッドプールで <see cref="Check"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>Hoge.check</c> (runs <see cref="Check"/> on the thread pool)</summary>
         public static global::System.Threading.Tasks.Task<long> CheckAsync(long n) => global::System.Threading.Tasks.Task.Run(() => Check(n));
 
     }

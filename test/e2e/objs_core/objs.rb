@@ -1,4 +1,4 @@
-# オブジェクトの受け渡しを通す e2e 用コア
+# e2e core for passing objects
 
 class Item
   #: (String, Integer) -> void
@@ -13,7 +13,7 @@ class Item
   #: () -> Integer
   def price = @price
 
-  # クラスメソッド（継承と関係ないクラス）
+  # Class method (on a class unrelated to inheritance)
   #: (String) -> Item
   def self.free(name) = new(name, 0)
 
@@ -22,7 +22,7 @@ class Item
     @price = @price * (100 - pct) / 100
   end
 
-  # 演算子とセッターは公開されない（spinbind は警告を出して飛ばす）
+  # Operators and setters are not exported (spinbind warns and skips them)
   #: (Integer) -> Integer
   def price=(v)
     @price = v
@@ -74,7 +74,7 @@ class TodoList
   def secret = 42
 end
 
-# インスタンスメソッドでオブジェクトの配列を受け渡す（生成時に受け取った配列を持ち続ける）
+# Passes object arrays via instance methods (keeps the array it was created with)
 class Basket
   #: (Array[Item]) -> void
   def initialize(items)
@@ -104,7 +104,7 @@ module Shop
   #: (Item?) -> String
   def self.label(i) = i.nil? ? "(none)" : "#{i.name}: #{i.price}"
 
-  # オブジェクトの配列の受け渡し
+  # Passing object arrays
   #: (Integer) -> Array[Item]
   def self.bundle(n)
     a = []
@@ -115,11 +115,11 @@ module Shop
   #: (Array[Item]) -> Integer
   def self.sum(items) = items.sum { |x| x.price }
 
-  # 受け取った配列から選んで返す（同じ Ruby オブジェクトが返る）
+  # Picks from the received array (returns the same Ruby object)
   #: (Array[Item], Integer) -> Array[Item]
   def self.cheaper(items, limit) = items.select { |x| x.price < limit }
 
-  # オブジェクトを値にする Hash の受け渡し
+  # Passing Hashes with object values
   #: (Integer) -> Hash[String, Item]
   def self.catalog(n)
     h = {}
@@ -130,18 +130,18 @@ module Shop
   #: (Hash[String, Item]) -> Integer
   def self.hprice(h) = h.values.sum { |x| x.price }
 
-  # 受け取った Hash の値をそのまま返す（同じ Ruby オブジェクトが返る）
+  # Returns a value of the received Hash as is (the same Ruby object)
   #: (Hash[String, Item], String) -> Item?
   def self.pick(h, key) = h[key]
 
   #: (Hash[String, Item]?) -> Integer
   def self.hcount(h) = h.nil? ? -1 : h.size
 
-  # クラス番号が 0 でないクラス（TodoList）を値にする Hash
+  # Hash whose values are a class with a nonzero class id (TodoList)
   #: (Hash[String, TodoList]) -> Integer
   def self.caps(h) = h.values.sum { |l| l.cap }
 
-  # Integer をキーにしてオブジェクトを値にする Hash（spinel はキーも boxed にする）
+  # Integer-keyed Hash with object values (Spinel boxes the keys too)
   #: (Integer) -> Hash[Integer, Item]
   def self.id_map(n)
     h = {}
@@ -158,14 +158,14 @@ module Shop
   #: (Hash[Integer, Item]?) -> Integer
   def self.id_count(h) = h.nil? ? -1 : h.size
 
-  # nil 許容のオブジェクトの配列（引数は spinel が配列ごと boxed にする）
+  # Nullable object array (Spinel boxes the whole array argument)
   #: (Array[Item]?) -> Integer
   def self.opt_sum(items) = items.nil? ? -1 : items.sum { |x| x.price }
 
   #: (Integer) -> Array[Item]?
   def self.maybe_bundle(n) = n < 0 ? nil : bundle(n)
 
-  # int64 に入らないキー（境界で TypeError になる）
+  # Key that does not fit in int64 (TypeError at the boundary)
   #: () -> Hash[Integer, Item]
   def self.big_key
     h = {}

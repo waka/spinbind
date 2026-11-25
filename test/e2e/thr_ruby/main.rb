@@ -1,7 +1,7 @@
-# スレッドを使うコア（test/e2e/thr_core）を Ruby から呼ぶ e2e テスト。
-# - 複数の Ruby のスレッドから同時に呼べる（オブジェクトの参照の複製と解放も含む）
-# - 裏の Thread が割り当てを繰り返して GC を起こしている間も、呼び出しが止まらない
-# - 呼び出しから戻った後も Thread が動き続ける（init で起こした Thread も）
+# e2e test calling the threaded core (test/e2e/thr_core) from Ruby.
+# - Callable from several Ruby threads at once (including copying and releasing object references)
+# - Calls keep going while a background Thread allocates heavily and triggers GC
+# - Threads keep running after the call returns (including the one started in init)
 require "thr"
 
 include ThrCore
@@ -19,7 +19,7 @@ ok = hosts.times.map do |t|
     id = t * 1_000_000
     calls.times do |i|
       good = false if Thr.add(i, id) != i + id
-      # オブジェクトを別のスレッドから使う
+      # Use the object from another thread
       tally.bump(1) if i % 100 == 0
     end
     good

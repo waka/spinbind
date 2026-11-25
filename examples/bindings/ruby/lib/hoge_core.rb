@@ -6,7 +6,7 @@ require_relative "hoge_core/hoge"
 
 module HogeCore
   module Spb
-    # spb_hoge_core_class_of の番号の順の公開クラス
+    # Exposed classes indexed by spb_hoge_core_class_of
     CLASSES = [TodoList, TodoItem].freeze
   end
 end

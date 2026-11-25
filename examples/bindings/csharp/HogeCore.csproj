@@ -9,7 +9,7 @@
     <AssemblyName>HogeCore</AssemblyName>
   </PropertyGroup>
 
-  <!-- ネイティブライブラリ。参照するアプリの出力ディレクトリにコピーされる -->
+  <!-- Native libraries, copied to the referencing app's output directory -->
   <ItemGroup>
     <None Include="../native/linux-x64/libhoge_core.so" Link="libhoge_core.so" Condition="Exists('../native/linux-x64/libhoge_core.so') And $([MSBuild]::IsOSPlatform('Linux')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64'" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     <None Include="../native/linux-arm64/libhoge_core.so" Link="libhoge_core.so" Condition="Exists('../native/linux-arm64/libhoge_core.so') And $([MSBuild]::IsOSPlatform('Linux')) And '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'" CopyToOutputDirectory="PreserveNewest" Visible="false" />

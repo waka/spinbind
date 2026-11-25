@@ -1,7 +1,7 @@
-# spinel 本体と PIC ランタイムの場所を探す。
+# Locates spinel and the PIC runtime.
 #
-# spinel:     SPINEL_PATH（実行ファイルか、それを含むディレクトリ）→ PATH
-# ランタイム: SPINEL_HDR_DIR → spinel の位置からたどる（spin と同じ規則）
+# spinel:  SPINEL_PATH (executable or its directory), then PATH
+# runtime: SPINEL_HDR_DIR, then relative to spinel (same rule as spin)
 module Spinbind
   class Toolchain
     attr_reader :spinel, :spin, :runtime_dir
@@ -16,14 +16,14 @@ module Spinbind
         cands = File.directory?(env) ? [File.join(env, "spinel"), File.join(env, "bin", "spinel")] : [env]
         cands.each do |c|
           next unless File.file?(c) && File.executable?(c)
-          # シンボリックリンクは実体の場所に解決する（spin やランタイムを実体の隣から探すため）
+          # Resolve symlinks so spin and the runtime are found next to the real binary.
           return File.symlink?(c) ? File.realpath(c) : File.expand_path(c)
         end
-        raise Error, "SPINEL_PATH=#{env} に spinel の実行ファイルが見つかりません"
+        raise Error, "spinel executable not found at SPINEL_PATH=#{env}"
       end
       found = Util.which("spinel")
       if found == ""
-        raise Error, "spinel が見つかりません。PATH に通すか、SPINEL_PATH に spinel の実行ファイル（またはそのディレクトリ）を指定してください"
+        raise Error, "spinel not found (add it to PATH, or set SPINEL_PATH to the spinel executable or its directory)"
       end
       found = File.realpath(found) if File.symlink?(found)
       File.expand_path(found)
@@ -35,20 +35,20 @@ module Spinbind
       @runtime_dir = find_runtime_dir
     end
 
-    # プロジェクトの依存関係から決まる spinel のフラグ（-I など）を `spin flags` で得る。
-    # spin は空白で区切った語の並びで出力する（Makefile の $(shell spin flags) と同じく、空白を含むパスには対応しない）。
-    # 依存パッケージから来る値なので、語ごとに引用してからコマンドに入れる（シェルの記号を解釈させない）
+    # spinel flags (-I etc.) from the project's dependencies, via `spin flags`.
+    # Output is space-separated, so paths with spaces are unsupported (as with $(shell spin flags)).
+    # The words come from dependencies, so each is quoted to keep shell metacharacters inert.
     def spin_flags(root, scratch)
       tmp = File.join(scratch, "spin_flags.txt")
       cmd = "cd " + Util.shq(root) + " && " + Util.shq(@spin) + " flags > " + Util.shq(tmp)
-      raise Error, "`spin flags` に失敗しました（spin.toml の依存関係を確認してください）" unless Util.run(cmd, false)
+      raise Error, "`spin flags` failed (check the dependencies in spin.toml)" unless Util.run(cmd, false)
       out = File.read(tmp).strip
       File.delete(tmp)
       Util.shq_all(out.split(" ").reject { |w| w == "" }).join(" ")
     end
 
-    # Spinel を更新した後に再ビルドを忘れていないか。ランタイムのヘッダ（spinel_rt.h）より古い
-    # spinel / PIC ランタイムのパスを返す。インストール時のコピー順のずれは許す（60 秒）
+    # Detects a forgotten rebuild after updating Spinel: returns spinel / PIC runtime paths older
+    # than spinel_rt.h. Allows 60 s of slack for install copy order.
     def stale_parts
       return [] if @runtime_dir == ""
       hdr = File.join(@runtime_dir, "spinel_rt.h")
@@ -57,22 +57,22 @@ module Spinbind
       parts.select { |p| File.exist?(p) && File.mtime(p).to_i < limit }
     end
 
-    # PIC ランタイムのアーカイブ。ステップ 2（ネイティブビルド）で使う
+    # PIC runtime archive, used by the native build.
     def runtime_pic_lib
-      raise Error, "Spinel のランタイムが見つかりません。SPINEL_HDR_DIR にランタイムの lib ディレクトリを指定してください" if @runtime_dir == ""
+      raise Error, "Spinel runtime not found (set SPINEL_HDR_DIR to the runtime's lib directory)" if @runtime_dir == ""
       a = File.join(@runtime_dir, "libspinel_rt_pic.a")
-      raise Error, "#{a} がありません。Spinel のソースで `make runtime-pic` を実行してください" unless File.exist?(a)
+      raise Error, "#{a} not found (run `make runtime-pic` in the Spinel source)" unless File.exist?(a)
       a
     end
 
     private
 
-    # spin は spinel と同じ場所にあるものを優先し、無ければ PATH から探す
+    # Prefers the spin next to spinel, then PATH.
     def find_spin
       sib = File.join(File.dirname(@spinel), "spin")
       return sib if File.file?(sib) && File.executable?(sib)
       found = Util.which("spin")
-      raise Error, "spin が見つかりません（spinel と同じディレクトリか PATH に置いてください）" if found == ""
+      raise Error, "spin not found (put it in the same directory as spinel or in PATH)" if found == ""
       found
     end
 

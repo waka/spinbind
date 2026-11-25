@@ -1,8 +1,8 @@
-# ブロック（呼び出しの中で使い切るもの）を Ruby のブロックで通す e2e テスト（test/e2e/blk_core）。
-# - ブロックの中で外の変数を書き換えてよい
-# - ブロックの例外は、呼び出しが失敗したときに元の例外のまま投げ直される
-# - break はメソッドの戻り値に、next はブロックの値に、throw は catch へ（Ruby と同じ意味）
-# - 再入（ブロックの中からコアを呼ぶ。ブロックの入れ子も）と、ブロックの外へ持ち出したオブジェクト
+# e2e test for blocks (used up within the call) as Ruby blocks (test/e2e/blk_core).
+# - Blocks may mutate outer variables
+# - A block's exception is rethrown as the original when the call fails
+# - break returns from the method, next gives the block value, throw goes to catch (as in Ruby)
+# - Reentrancy (calling the core from a block, nested blocks) and objects kept after the block
 require "blk"
 
 include BlkCore
@@ -21,7 +21,7 @@ puts "pick: #{Blk.pick(["a", "bb", "ccc"]) { |s| s.length > 1 }.inspect}"
 puts "render: #{Blk.render(3) { |i, f| "#{i}:#{f}" }}"
 puts "scale: #{Blk.scale(1.5) { |x| x + 1.0 }}"
 
-# ブロックの例外: 元の例外がそのまま投げ直される
+# A block's exception is rethrown as is
 calls = 0
 begin
   Blk.each_n(5) do |i|
@@ -57,14 +57,14 @@ begin
 rescue LocalJumpError => e
   puts "no block: #{e.message}"
 end
-# ブロックの戻り値の型の誤り
+# Wrong block return type
 begin
   Blk.map_sum(2) { |i| "x" }
 rescue TypeError => e
   puts "bad block value: #{e.message}"
 end
 
-# オブジェクト・再入・入れ子
+# Objects, reentrancy, nesting
 bag = Bag.build(3) { |i| "item#{i}" }
 names = []
 hits = 0
@@ -77,24 +77,24 @@ r2 = bag.each_item do |item|
   kept = item
 end
 puts "each_item: ret=#{r2} names=#{names.inspect} hits=#{hits} inner=#{inner}"
-# ブロックの外に持ち出したオブジェクト
+# Object kept after the block
 puts "kept: #{kept.name} hit=#{kept.hit}"
 puts "count_if: #{bag.count_if(2) { |name, k| name.length + k > 6 }}"
-# 中の呼び出しの例外が外の呼び出しの例外になる
+# An inner call's exception becomes the outer call's exception
 begin
   Blk.each_n(1) { Blk.each_n(1) { raise KeyError, "inner" } }
 rescue KeyError => e
   puts "nested error: #{e.class}: #{e.message}"
 end
-# 入れ子のブロックの中からの break は、内側の呼び出しの戻り値
+# break inside a nested block is the inner call's return value
 r = Blk.each_n(2) { |i| Blk.each_n(5) { |j| break j * 10 if j == 2 } }
 puts "nested break: #{r}"
 puts "plain: #{Blk.plain(41)}"
-# 深い入れ子（ブロックの中からコアを呼び、その中でまたブロック）
+# Deep nesting (block calls the core, which takes another block)
 def deep(n) = n == 0 ? 1 : BlkCore::Blk.map_sum(1) { deep(n - 1) }
 puts "deep: #{deep(50)}"
-# ブロックは別の Fiber で動くが、呼び出し元の Fiber ローカルな値（Thread.current[:x]）と Fiber の storage（Fiber[:x]）は
-# ブロックの中から読め、ブロックの中で書いたものは呼び出し元に戻る（例外で終わっても）
+# Blocks run in another Fiber, yet the caller's fiber-locals (Thread.current[:x]) and Fiber storage (Fiber[:x])
+# are readable in the block, and writes come back to the caller (even when it ends in an exception)
 Thread.current[:locale] = "ja"
 Fiber[:request_id] = 42
 seen = []
@@ -116,7 +116,7 @@ end
 Thread.current[:locale] = nil
 Blk.each_n(1) { Thread.current[:from_block] = nil }
 puts "locals cleared: #{[Thread.current[:locale], Thread.current[:from_block]].inspect}"
-# 入れ子のブロックでも同じ
+# Same for nested blocks
 Thread.current[:depth] = 0
 Blk.each_n(1) { Thread.current[:depth] += 1; Blk.each_n(1) { Thread.current[:depth] += 1 } }
 puts "nested locals: #{Thread.current[:depth]}"

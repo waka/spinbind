@@ -1,13 +1,13 @@
-// 保存して後で呼ぶ Proc を Rust のクロージャで通す e2e テスト（test/e2e/cb_core）。
-// - クロージャはコアが保存し、後の呼び出しの中から呼ばれる（Fn + Send + Sync + 'static）
-// - クロージャが返した Err は、クロージャを呼んだ呼び出しの Err になる。panic は RuntimeError になる
-// - 再入（クロージャの中からコアを呼ぶ）、文字列・オブジェクトの受け渡し
-// - コアが手放すと（GC で回収されると）クロージャが drop される。終了時に残っているものは drop されない
+// e2e test for stored Procs as Rust closures (test/e2e/cb_core).
+// - The core stores closures (Fn + Send + Sync + 'static) and calls them from later calls
+// - An Err from a closure becomes the Err of the call that invoked it; a panic becomes RuntimeError
+// - Reentrancy (calling the core from a closure), passing strings and objects
+// - Closures are dropped when the core releases them (GC); ones still held at exit are not dropped
 use cb::{bus, Button, Error, Item};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
-// drop されたら名前を出す（クロージャに閉じ込めて、いつ解放されたかを見る）
+// Prints its name on drop, to see when a captured closure is released
 struct Guard(&'static str);
 impl Drop for Guard {
     fn drop(&mut self) {
@@ -18,7 +18,7 @@ impl Drop for Guard {
 fn handler(name: &'static str, sum: Arc<AtomicI64>) -> impl Fn(i64) -> cb::Result<()> + Send + Sync + 'static {
     let g = Guard(name);
     move |x| {
-        // g.0 だけでなく Guard ごとクロージャに取り込む（edition 2021 はフィールド単位で取り込む）
+        // Capture the whole Guard, not just g.0 (edition 2021 captures per field)
         let g = &g;
         if x == 99 {
             return Err(Error { class: "ArgumentError".into(), message: "rejected by the host".into() });
@@ -39,10 +39,10 @@ fn main() -> cb::Result<()> {
     bus::emit(4)?;
     println!("sums {} {}", a.load(Ordering::SeqCst), b.load(Ordering::SeqCst));
 
-    // クロージャが返した Err
+    // Err returned by a closure
     println!("{:?}", bus::emit(99).err().map(|e| e.to_string()));
 
-    // 戻り値のあるクロージャと、クロージャの中からの再入
+    // Closure with a return value, and reentrancy from inside it
     let g = Guard("fn");
     bus::set_fn(move |x| {
         let _g = &g;
@@ -57,7 +57,7 @@ fn main() -> cb::Result<()> {
     })?;
     bus::emit(5)?;
 
-    // 文字列を受け取って返すクロージャ
+    // Closure taking and returning a string
     let g = Guard("fmt");
     bus::set_fmt(move |s| {
         let _g = &g;
@@ -65,7 +65,7 @@ fn main() -> cb::Result<()> {
     })?;
     println!("format {}", bus::format("hi")?);
 
-    // オブジェクトを受け取るクロージャ（借りたハンドル）
+    // Closure taking an object (borrowed handle)
     let g = Guard("filter");
     bus::set_filter(move |it| {
         let _g = &g;
@@ -73,12 +73,12 @@ fn main() -> cb::Result<()> {
     })?;
     println!("count {}", bus::count(&["apple", "bob", "avocado"])?);
 
-    // panic は RuntimeError になる
+    // A panic becomes RuntimeError
     bus::set_fn(|x| if x < 0 { panic!("negative: {}", x) } else { Ok(x) })?;
     println!("{:?}", bus::apply(-1).err().map(|e| e.to_string()));
     println!("apply {}", bus::apply(2)?);
 
-    // nil 許容のクロージャ: Option<Box<dyn Fn>>（None に型注釈は要らない）
+    // Nullable closure: Option<Box<dyn Fn>> (None needs no type annotation)
     let g = Guard("hook");
     bus::set_hook(Some(Box::new(move |s| {
         let g = &g;
@@ -89,7 +89,7 @@ fn main() -> cb::Result<()> {
     bus::set_hook(None)?;
     println!("fired {}", bus::fire_hook("y")?);
 
-    // Proc を返すメソッド: call で呼び、Drop で手放す
+    // Method returning a Proc: invoke with call, release with Drop
     let add5 = cb::maker::adder(5)?;
     println!("adder {}", add5.call(10)?);
     let apple = Item::new("apple")?;
@@ -101,11 +101,11 @@ fn main() -> cb::Result<()> {
     let may = cb::maker::maybe(true)?;
     let none = cb::maker::maybe(false)?;
     println!("maybe {}, none is {}", may.map_or(Ok(-1), |p| p.call(4))?, if none.is_none() { "nil" } else { "not nil" });
-    // インスタンスメソッドが返す Proc（self を閉じ込める）。Item を手放した後も呼べる
+    // Proc returned by an instance method (captures self); still callable after the Item is dropped
     let greet = apple.greeter()?;
     drop(apple);
     println!("greeter {}", greet.call("hello")?);
-    // ホストが渡したクロージャがそのまま返ってくる。別のスレッドへ送っても呼べる
+    // The host's closure comes back as is, and is callable from another thread
     let g = Guard("keep");
     cb::maker::keep(move |x| {
         let _g = &g;
@@ -114,7 +114,7 @@ fn main() -> cb::Result<()> {
     let kept = cb::maker::kept()?;
     println!("kept {}", std::thread::spawn(move || kept.call(41)).join().unwrap()?);
 
-    // new で渡したクロージャと、インスタンスメソッドでの差し替え
+    // Closure passed to new, and replacing it from an instance method
     let g = Guard("click1");
     let btn = Button::new("ok", move |label, n| {
         let g = &g;
@@ -130,13 +130,13 @@ fn main() -> cb::Result<()> {
     })?;
     btn.click()?;
 
-    // コアが手放すと drop される（Button が持つ click2 は残る）
+    // Dropped when the core releases it (click2, held by Button, stays)
     println!("cleared {}", bus::clear()?);
     drop(btn);
     bus::clear()?;
     println!("after button");
 
-    // 終了時にまだ保存されているクロージャは drop されない
+    // Closures still stored at exit are not dropped
     bus::on(handler("last", a.clone()))?;
     println!("exit");
     Ok(())

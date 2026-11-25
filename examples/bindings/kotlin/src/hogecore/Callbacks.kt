@@ -3,7 +3,7 @@
 
 package hogecore
 
-/** `TodoList#each_pending` のブロック（`(TodoItem) -> Unit`） */
+/** `TodoList#each_pending` block (`(TodoItem) -> Unit`) */
 internal class SpbCb12_b(private val f: (TodoItem) -> Unit) {
     @Volatile @JvmField var thrown: Throwable? = null
 
@@ -17,7 +17,7 @@ internal class SpbCb12_b(private val f: (TodoItem) -> Unit) {
         }
 }
 
-/** `TodoList#on_change` のProc（`(String, TodoItem) -> Unit`） */
+/** `TodoList#on_change` Proc (`(String, TodoItem) -> Unit`) */
 internal class SpbCb13_0(private val f: (String, TodoItem) -> Unit) {
     fun call(a0: ByteArray, a1: Long): Any? =
         try {

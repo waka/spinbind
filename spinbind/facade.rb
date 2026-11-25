@@ -1,8 +1,8 @@
-# [spinbind] classes に書いたクラスを公開するための「ファサード」を作る。
+# Generates the "facade" that exports the classes listed in [spinbind] classes.
 #
-# spinel --ext-entry が公開できるのはモジュールの def self.xxx だけなので、
-# クラスの new と public インスタンスメソッドを、型付きのモジュール関数として包んだ
-# Ruby を build/spinbind/spinbind_facade.rb に生成する:
+# spinel --ext-entry can only export module `def self.xxx` methods, so class new and
+# public instance methods are wrapped as typed module functions in a generated
+# build/spinbind/spinbind_facade.rb:
 #
 #   module SpinbindFacade
 #     #: (Integer) -> TodoList
@@ -11,17 +11,17 @@
 #     def self.todo_list__add(self_, title) = self_.add(title)
 #   end
 #
-# どのメソッドが public かは `spinel --ext-class C` が出すメソッド表から、
-# 定義の場所・引数名は `--emit-types` から、型は定義直前の inline RBS から取る。
+# Public methods come from the method table printed by `spinel --ext-class C`,
+# locations and param names from `--emit-types`, types from the inline RBS above each def.
 require "json"
 
 module Spinbind
-  # ファサードの 1 関数が元のクラスの何に当たるか
+  # Maps one facade function back to what it wraps.
   class FacadeFn
     attr_reader :cls, :rmeth, :role, :name, :location, :block
 
-    # role: "ctor"（new）、"method"、"cmethod"、"fn"（ブロックを取るモジュール関数。cls はモジュール名）。
-    # location は元のソースの RBS 注釈の場所。block はブロックの型（Sig）、無ければ nil
+    # role: "ctor" (new), "method", "cmethod", "fn" (block-taking module function; cls is the module).
+    # location: the RBS annotation in the original source. block: block Sig, or nil.
     def initialize(cls, rmeth, role, name, location, block = nil, procs = {})
       @cls = cls
       @rmeth = rmeth
@@ -32,12 +32,12 @@ module Spinbind
       @procs = procs
     end
 
-    # Proc 型の引数の名前 -> [その型（Sig）, nil 許容か]。ファサードの関数では、それぞれ 3 つの整数
-    # （spb_<名前>_fp / spb_<名前>_ctx / spb_<名前>_rel）になっている
+    # Proc param name -> [Sig, nullable]. In the facade function each becomes three integers
+    # (spb_<name>_fp / spb_<name>_ctx / spb_<name>_rel).
     attr_reader :procs
-    # Proc を返すメソッドなら [その型（Sig）, nil 許容か]（ファサードの関数は Proc の表の番号を返す）
+    # [Sig, nullable] for a Proc-returning method (the facade function returns a Proc table index).
     attr_accessor :ret_proc
-    # role が "proc_call" / "proc_drop"（返した Proc を呼ぶ / 手放す関数）のとき、Proc を返したメソッドの role
+    # For "proc_call" / "proc_drop": the role of the method that returned the Proc.
     attr_accessor :proc_of
 
     def entry
@@ -47,36 +47,37 @@ module Spinbind
 
   module Facade
     MODULE = "SpinbindFacade"
-    # ブロックの中から呼ぶ shim の関数（FFI）を宣言するモジュール
+    # Declares the shim functions (FFI) called from inside blocks.
     BLOCK_MODULE = "SpinbindBlock"
-    # ブロックに渡されたオブジェクトを shim に渡すためのスロット。spinel の FFI は Ruby のオブジェクトを
-    # ポインタとして渡せないので、ブロックの中でスロットに入れ、shim が take_* を C から呼んで取り出す
+    # Slots for handing block arguments that are objects to the shim. Spinel's FFI can't pass Ruby
+    # objects as pointers, so the block stores them here and the shim calls take_* from C.
     SLOT_MODULE = "SpinbindSlot"
-    # Proc 型の引数のホストの関数ポインタと状態を持つクラス（ファイナライザで解放を知らせる）
+    # Holds the host function pointer and state of a Proc param; its finalizer signals release.
     CALLBACK_CLASS = "SpinbindCallback"
-    # メソッドが返した Proc を、ホストに渡した番号で引く表
+    # Table of Procs returned by methods, keyed by the index handed to the host.
     PROCS_MODULE = "SpinbindProcs"
-    # concurrent: ホストからの依頼を実行する Spinel の Thread の組（shim の待ち行列から受け取って実行する）
+    # concurrent: pool of Spinel Threads that run host requests taken from the shim's queue.
     POOL_MODULE = "SpinbindPool"
-    # pool の Thread の数の下限（依頼が無い間もこれだけは残る。shim の SPB__POOL_MIN はこの値から生成する）
+    # Minimum pool size, kept even when idle; the shim's SPB__POOL_MIN is generated from it.
     POOL_MIN = 2
     FILE = "spinbind_facade.rb"
 
-    # 公開するクラスごとにメソッド表を調べ、ファサードの Ruby を書き出す。
-    # [ファサードのパス, FacadeFn の配列] を返す
+    # Reads each exported class's method table and writes the facade Ruby.
+    # Returns [facade_path, FacadeFns, exported parents, wrapped entries, hidden entries]
+    # (facade_path is nil when no facade is needed).
     def self.generate(config, tc, flags, scratch)
       warnings = []
       errors = []
       fns = []
-      # ffi: SpinbindBlock の ffi_func の行、slots: SpinbindSlot の中身、takes: 公開する take_* の名前
-      # helpers: Proc 型の引数のラムダを作るファサードの関数
-      # registry: SpinbindProcs の中身、procfns: 返した Proc を呼ぶ / 手放すファサードの関数
+      # ffi: SpinbindBlock ffi_func lines; slots: SpinbindSlot body; takes: exported take_* names;
+      # helpers: facade functions that build lambdas for Proc params;
+      # registry: SpinbindProcs body; procfns: facade functions that call / release returned Procs.
       ffi = { "ffi" => [], "slots" => [], "takes" => [], "helpers" => [], "registry" => [], "procfns" => [] }
       body = ""
-      # 先にクラスごとのメソッド表を作る（存在しないクラスはここでクラス名付きのエラーにする）
+      # Build method tables first so missing classes are reported by name.
       tables = {}
       missing = []
-      # クラス番号 -> クラス名、クラス番号 -> 親クラスの番号（継承したメソッドの定義元と、initialize をたどるのに使う）
+      # class id -> name and class id -> superclass id (to find inherited methods' owners and initialize).
       hier = { "names" => {}, "supers" => {} }
       config.classes.each do |cls|
         rows = method_rows(config, tc, flags, scratch, cls, hier)
@@ -87,29 +88,29 @@ module Spinbind
         end
       end
       unless missing.empty?
-        raise Error, "[spinbind] classes のクラスが見つかりません: #{missing.join(", ")}（entry から require で届くトップレベルのクラスか確認してください）"
+        raise Error, "[spinbind] classes not found: #{missing.join(", ")} (check that they are top-level classes reachable by require from the entry)"
       end
       defs = instance_defs(config, tc, flags, scratch)
       config.classes.each do |cls|
         rows = tables[cls]
-        # ブロックを取るメソッドは、ブロックなし / ありの 2 行が載る（1 行目だけを処理する）。
-        # 名前はインスタンスメソッド（Cls#m）とクラスメソッド（Cls.m）で区別する（同じ名前を両方に持てる）
+        # Block-taking methods appear twice (without / with block); only the first row is used.
+        # Keys distinguish instance (Cls#m) and class (Cls.m) methods, which may share a name.
         with_block = rows.select { |r| r[4] }.map { |r| (r[3] ? "." : "#") + r[0] }.uniq
         seen = []
         rows.each do |r|
           name = r[0]
           key = (r[3] ? "." : "#") + name
-          # 演算子（==、+、[] など）とセッター（name=）は、ファサードの関数名にも呼び出しの形にもできない
+          # Operators (==, +, [] ...) and setters (name=) can't be facade function names or plain calls.
           unless plain_method_name?(name)
             unless seen.include?(key)
-              warnings.push("#{cls}#{key}: 演算子とセッターはまだ公開できないので飛ばします（公開するなら普通の名前のメソッドを用意してください）")
+              warnings.push("#{cls}#{key}: skipped, since operators and setters cannot be exported yet (add a method with a plain name to export it)")
               seen.push(key)
             end
             next
           end
           if seen.include?(key)
             next if with_block.include?(key)
-            errors.push("#{cls}#{key}: 省略可能引数・可変長引数のあるメソッドは公開できません")
+            errors.push("#{cls}#{key}: methods with optional or rest arguments cannot be exported")
             next
           end
           seen.push(key)
@@ -120,11 +121,11 @@ module Spinbind
           end
         end
         if fns.none? { |f| f.cls == cls && f.role == "ctor" }
-          errors.push("#{cls}: new が見つかりません（private_class_method :new や、組み込みクラスの継承は未対応です）")
+          errors.push("#{cls}: new not found (private_class_method :new and inheriting from built-in classes are not supported)")
         end
       end
-      # ブロックを取るモジュール関数（注釈にブロックの型があるもの）。spinel はブロックを取るメソッドを呼び出し元に
-      # 埋め込んでコンパイルするので、そのままでは関数として公開できない。ファサードの中でブロックを渡して呼ぶ
+      # Block-taking module functions (annotated with a block type). spinel inlines block-taking methods
+      # into their callers, so they can't be exported directly; the facade calls them with a block.
       wrapped = []
       config.entries.each do |ent|
         d = defs[ent]
@@ -150,9 +151,9 @@ module Spinbind
         body += fn_source(fn, mod, r[0], r[1], pr[1], pr[0])
       end
 
-      warnings.each { |w| $stderr.puts "spinbind: 警告: " + w }
-      raise Error, "公開できないクラスのメソッドがあります:\n  " + errors.join("\n  ") unless errors.empty?
-      # クラスもブロックを取る関数も無く、concurrent でもなければ、ファサードは作らない（元の入口をそのまま使う）
+      warnings.each { |w| $stderr.puts "spinbind: warning: " + w }
+      raise Error, "some class methods cannot be exported:\n  " + errors.join("\n  ") unless errors.empty?
+      # No classes, no block/Proc functions and not concurrent: no facade, use the original entry.
       return [nil, [], {}, []] if fns.empty? && config.concurrent == 0
 
       rel = config.entry
@@ -160,8 +161,8 @@ module Spinbind
       path = File.join(scratch, FILE)
       cbclass = ""
       unless ffi["helpers"].empty?
-        # 解放の関数は、ラムダを作った後に別のメソッドで作る（同じメソッドの中で作ると、ラムダと環境を共有して
-        # SpinbindCallback がいつまでも回収されない）
+        # The release proc is built in a separate method: built alongside the lambda it would share
+        # its environment and keep SpinbindCallback alive forever.
         ffi["ffi"].push("  ffi_func :spb__cbrel_#{config.lib_name}, [:size_t, :size_t], :void\n")
         ffi["helpers"].push("  def self.spb_fin(spb_rel, spb_ctx) = proc { |_spb_id| #{BLOCK_MODULE}.spb__cbrel_#{config.lib_name}(spb_rel, spb_ctx) }\n")
         cbclass = "class #{CALLBACK_CLASS}\n" \
@@ -180,12 +181,13 @@ module Spinbind
       [path, fns, exported_parents(config, tables, hier), wrapped, hidden]
     end
 
-    # concurrent: ホストからの依頼を実行する Spinel の Thread の組。各 Thread は shim の待ち行列から依頼を受け取り
-    # （spb__take_<lib>。blocking: worker の上で待つ。最大 1 ms で戻るので、そのときは同じ worker のほかの Thread に順番を譲る）、
-    # 実行する（spb__exec_<lib>。world の中で _try）。受け取った後、待っている Thread がほかにいなければ 1 本足す
-    # （spb__grow_<lib>。同時の依頼が増えても、ブロックの中から入れ子で呼んでも、待つ Thread が常に残る）。
-    # 続けて IDLE_ROUNDS 回（約 50 ms）依頼を受け取らなければ、下限より多い分は終わる（spb__retire_<lib>）。
-    # hold: 依頼を終えたときに、待ち行列を見張る役を押さえたか（続けて来る依頼を、眠っている Thread を起こさずに拾う）
+    # concurrent: pool of Spinel Threads running host requests. Each Thread takes a request from the
+    # shim's queue (spb__take_<lib>, blocking on a worker; returns within 1 ms so other Threads on the
+    # same worker get a turn) and runs it (spb__exec_<lib>, _try inside the world). After taking one,
+    # it adds a Thread if no other is waiting (spb__grow_<lib>), so a waiter always remains even under
+    # concurrent or nested calls from blocks. After ~50 idle rounds (~50 ms), Threads above the minimum
+    # retire (spb__retire_<lib>). hold: whether this Thread kept the queue-watcher role after finishing,
+    # so follow-up requests are picked up without waking a sleeping Thread.
     def self.pool_source(lib)
       <<RB
 module #{POOL_MODULE}
@@ -214,7 +216,7 @@ module #{POOL_MODULE}
     nil
   end
 
-  # ブロック・Proc のホストの関数が終わるのを待つ（最大 1 ms ずつ。その合間に同じ worker のほかの Thread に順番を譲る）
+  # Waits for the host's block / Proc function, 1 ms at a time, yielding to other Threads on the same worker.
   def self.await(j)
     while #{POOL_MODULE}.spb__bwait_#{lib}(j) == 0
       Thread.pass
@@ -236,15 +238,15 @@ end
 RB
     end
 
-    # ブロックの引数・戻り値の型と、FFI の型・ブロックの中で渡す式。整数とポインタは :size_t で渡す
-    # （FFI の :long は C の long で、Windows では 32 ビットになる。:size_t はどちらでも 64 ビット）
+    # Block param / return kinds and their FFI types. Integers and pointers use :size_t, since
+    # FFI's :long is C long, which is 32-bit on Windows.
     BLOCK_ARG_KINDS = ["int", "float", "bool", "str", "obj"]
     BLOCK_RET_FFI = { "void" => ":void", "int" => ":size_t", "float" => ":double", "bool" => ":bool", "str" => ":binstr" }
 
-    # ブロックを取るメソッドの呼び出しを、ファサードでブロック付きにする。ブロックの中では、FFI で shim の関数
-    # spb__blk_<lib>_<ファサードの関数名> を呼び、それがホストの関数を呼ぶ。ホストの関数ポインタと状態は、
-    # ファサードの関数の末尾の 2 つの整数（spb_blk_fp / spb_blk_ctx）で受け取る。
-    # [ファサードの引数名, 引数の RBS, ブロック付きの呼び出し] を返す（対応していない型ならエラーを積んで nil）
+    # Makes the facade call a block-taking method with a block. The block calls the shim function
+    # spb__blk_<lib>_<facade_fn> over FFI, which calls the host function. The host function pointer
+    # and state arrive as the facade function's last two integers (spb_blk_fp / spb_blk_ctx).
+    # Returns [param names, param RBS, call with block], or nil (with an error) for unsupported types.
     def self.block_call(config, fname, names, rbs_params, call, block, label, errors, ffi)
       g = block_glue(config, fname, "spb__blk_" + config.lib_name + "_" + fname, block, label, errors, ffi, "spb_blk_fp", "spb_blk_ctx")
       return nil if g.nil?
@@ -253,9 +255,9 @@ RB
       [names + ["spb_blk_fp", "spb_blk_ctx"], rbs_params + ["Integer", "Integer"], call2]
     end
 
-    # ブロック（またはラムダ）の中身: 引数をスロットに入れるか FFI の引数にして、shim の関数 ffn を呼ぶ。
-    # ffn の宣言を ffi["ffi"] に積み、[ブロックの引数名, 中身の式] を返す（対応していない型ならエラーを積んで nil）。
-    # id はスロットの名前に使う（shim の sp_SpinbindSlot_s_take_<id>_<i> と合わせる）
+    # Body of a block (or lambda): passes args via slots or FFI and calls the shim function ffn.
+    # Pushes ffn's declaration to ffi["ffi"] and returns [block param names, body], or nil on unsupported types.
+    # id names the slots and must match the shim's sp_SpinbindSlot_s_take_<id>_<i>.
     def self.block_glue(config, id, ffn, block, label, errors, ffi, fp, ctx)
       specs = []
       args = []
@@ -268,7 +270,7 @@ RB
         b = "spb_b#{i}"
         bnames.push(b)
         if k.nil? || k[1] || !BLOCK_ARG_KINDS.include?(k[0])
-          errors.push("#{label}: ブロックの引数の型 `#{p}` は受け渡せません（Integer / Float / bool / String / classes のクラス。nil 許容は不可）")
+          errors.push("#{label}: block argument type `#{p}` cannot be passed (Integer / Float / bool / String / class in classes; not nilable)")
           return nil
         end
         if k[0] == "int"
@@ -284,7 +286,7 @@ RB
           specs.push(":binstr", ":size_t")
           args.push(b, b + ".bytesize")
         else
-          # オブジェクトはスロット経由（FFI の引数にはしない）
+          # Objects go through a slot, not an FFI arg.
           slot = "#{id}_#{i}"
           ffi["slots"].push("  @#{slot} = nil\n" \
                             "  #: (#{k[2]}) -> void\n  def self.put_#{slot}(o) = (@#{slot} = o; nil)\n" \
@@ -297,12 +299,12 @@ RB
       rk = Types.base(block.ret) == "void" ? ["void", false, ""] : Types.kind_of(block.ret, config.classes)
       ret = rk.nil? || rk[1] ? nil : BLOCK_RET_FFI[rk[0]]
       if ret.nil?
-        errors.push("#{label}: ブロックの戻り値の型 `#{block.ret}` は受け渡せません（void / Integer / Float / bool / String）")
+        errors.push("#{label}: block return type `#{block.ret}` cannot be passed (void / Integer / Float / bool / String)")
         return nil
       end
       if config.concurrent > 0
-        # concurrent: ホストの関数の実行を、依頼を出す（ffn）、終わるのを待つ（SpinbindPool.await。C の中で待ち続けずに
-        # 同じ worker のほかの Thread に順番を譲る）、結果を受け取る（ffn__end。ホストの例外はここで raise）に分ける
+        # concurrent: split the host call into submit (ffn), wait (SpinbindPool.await, yielding to other
+        # Threads on the worker instead of blocking in C) and fetch the result (ffn__end, which raises host exceptions).
         ffi["ffi"].push("  ffi_func :#{ffn}, [:size_t, :size_t#{specs.map { |x| ", " + x }.join}], :size_t\n")
         ffi["ffi"].push("  ffi_func :#{ffn}__end, [:size_t], #{ret}\n")
         return [bnames, "#{puts_.join}spb_j = #{BLOCK_MODULE}.#{ffn}(#{fp}, #{ctx}#{args.map { |x| ", " + x }.join}); " \
@@ -312,11 +314,11 @@ RB
       [bnames, "#{puts_.join}#{BLOCK_MODULE}.#{ffn}(#{fp}, #{ctx}#{args.map { |x| ", " + x }.join})"]
     end
 
-    # Proc 型の引数（コアが保存して後で呼ぶもの）を、ホストの関数ポインタ・状態・解放の関数の 3 つの整数
-    # （spb_<名前>_fp / _ctx / _rel）に置き換える。元のメソッドには、ファサードの中で作ったラムダを渡す。
-    # ラムダは関数ポインタと状態を SpinbindCallback に入れて閉じ込め、そのファイナライザがホストに解放を知らせる
-    # （ラムダが GC で回収されると SpinbindCallback も回収される）。
-    # [ファサードの引数名, 引数の RBS, 元の引数名 -> 渡す式, 名前 -> Sig] を返す（エラーなら nil）
+    # Replaces each Proc param (stored by the core and called later) with three integers: host function
+    # pointer, state and release function (spb_<name>_fp / _ctx / _rel). The original method gets a lambda
+    # built in the facade that captures a SpinbindCallback; its finalizer tells the host to release once
+    # the lambda is collected.
+    # Returns [param names, param RBS, original name -> arg expr, name -> Sig], or nil on error.
     def self.proc_parts(config, fname, names, rbs, label, errors, ffi)
       out_n = []
       out_r = []
@@ -332,11 +334,11 @@ RB
         end
         psig = Rbs.proc_sig(t, label)
         unless psig.block.nil?
-          errors.push("#{label}: ブロックを取る Proc 型はまだ公開できません")
+          errors.push("#{label}: Proc types that take a block cannot be exported yet")
           return nil
         end
         id = fname + "_" + n
-        g = block_glue(config, id, "spb__cb_#{lib}_#{id}", psig, "#{label} の引数 #{n}", errors, ffi, "spb_h.fp", "spb_h.ctx")
+        g = block_glue(config, id, "spb__cb_#{lib}_#{id}", psig, "argument #{n} of #{label}", errors, ffi, "spb_h.fp", "spb_h.ctx")
         return nil if g.nil?
         lam = g[0].empty? ? "-> { #{g[1]} }" : "->(#{g[0].join(", ")}) { #{g[1]} }"
         ffi["helpers"].push("  def self.spb_mk_#{id}(spb_fp, spb_ctx, spb_rel)\n" \
@@ -346,15 +348,15 @@ RB
         out_n.push("spb_#{n}_fp", "spb_#{n}_ctx", "spb_#{n}_rel")
         out_r.push("Integer", "Integer", "Integer")
         mk = "#{MODULE}.spb_mk_#{id}(spb_#{n}_fp, spb_#{n}_ctx, spb_#{n}_rel)"
-        # nil 許容の Proc: ホストが関数ポインタに NULL（0）を渡したら nil
+        # Nilable Proc: a NULL (0) function pointer means nil.
         argmap[n] = Rbs.nullable_proc?(t) ? "(spb_#{n}_fp == 0 ? nil : #{mk})" : mk
         procs[n] = [psig, Rbs.nullable_proc?(t)]
       end
       [out_n, out_r, argmap, procs]
     end
 
-    # 公開クラスごとの、一番近い「公開された祖先のクラス」（無ければ ""）。親を公開していなければ、
-    # さらに上をたどる（Puppy < Dog < Animal で Dog を公開しなければ、Puppy の親は Animal）
+    # Nearest exported ancestor of each exported class ("" if none), skipping unexported ones
+    # (Puppy < Dog < Animal with Dog unexported: Puppy's parent is Animal).
     def self.exported_parents(config, tables, hier)
       parents = {}
       config.classes.each do |cls|
@@ -374,9 +376,9 @@ RB
       parents
     end
 
-    # クラスメソッド（def self.xxx）。ファサードの関数から Cls.xxx を呼ぶ（子クラスなら子から呼ぶので、
-    # 継承したクラスメソッドの中の new や self も子クラスになる）。注釈は定義したクラスから親をたどって探す
-    # （spinel は子クラス向けに別の実装を作ることがあり、表の定義元が def のあるクラスと違うことがある）
+    # Class method (def self.xxx). The facade calls Cls.xxx on the subclass itself, so new / self in an
+    # inherited class method refer to the subclass. The annotation is searched up from the defining class,
+    # since spinel may specialize for subclasses so the table's owner differs from the class with the def.
     def self.cmethod_source(config, cls, r, defs, hier, fns, errors, warnings, takes_block, ffi)
       name = r[0]
       d = nil
@@ -388,12 +390,12 @@ RB
         cur = hier["supers"][cur]
       end
       if d.nil?
-        errors.push("#{cls}.#{name}: クラスメソッドの定義が見つかりません（def self.#{name} で定義してください）")
+        errors.push("#{cls}.#{name}: class method definition not found (define it with def self.#{name})")
         return ""
       end
       sig = Rbs.annotation_at(d.file, d.line, config.root)
       if sig.nil?
-        errors.push("#{cls}.#{name}: inline RBS 注釈がありません（spinel の推論では `#: #{d.signature}`。公開しないなら private_class_method にしてください）")
+        errors.push("#{cls}.#{name}: missing inline RBS annotation (spinel infers `#: #{d.signature}`; make it private_class_method if it should not be exported)")
         return ""
       end
       fname = Names.snake(cls) + "__s__" + Names.meth_ident(name)
@@ -411,7 +413,7 @@ RB
       fn_source(fn, cls, b[0], b[1], pr[1], pr[0])
     end
 
-    # 識別子として使えるメソッド名か（英小文字か _ で始まり、英数字と _、末尾に ? か ! が 1 つ付いてもよい）
+    # Usable as an identifier: starts with a lowercase letter or _, alphanumerics and _, optional trailing ? or !.
     def self.plain_method_name?(name)
       return false if name.empty?
       first = name[0]
@@ -428,12 +430,12 @@ RB
       true
     end
 
-    # メソッド表の 1 行分のファサード関数の Ruby を返す（公開しないなら ""）
+    # Facade Ruby for one method table row ("" if not exported).
     def self.member_source(config, cls, r, defs, hier, fns, errors, warnings, takes_block, ffi)
       name = r[0]
       if r[3]
         return cmethod_source(config, cls, r, defs, hier, fns, errors, warnings, takes_block, ffi) unless name == "new"
-        # initialize は、無ければ親クラスをたどって探す（継承した initialize の引数を使う）
+        # Look up initialize through superclasses to use an inherited one's params.
         d = nil
         cur = r[5]
         while d.nil? && !cur.nil? && cur >= 0
@@ -444,7 +446,7 @@ RB
         end
         sig = d.nil? ? Sig.new([], "void", "#{cls}.new") : Rbs.annotation_at(d.file, d.line, config.root)
         if sig.nil?
-          errors.push("#{cls}#initialize: inline RBS 注釈がありません（spinel の推論では `#: #{d.signature}`。戻り値は void と書いてください）")
+          errors.push("#{cls}#initialize: missing inline RBS annotation (spinel infers `#: #{d.signature}`; write void as the return type)")
           return ""
         end
         params = d.nil? ? [] : d.params
@@ -455,23 +457,23 @@ RB
         fns.push(fn)
         return fn_source(fn, cls, pp[0], pp[1], cls, "#{cls}.new(#{params.map { |n| pp[2][n] || n }.join(", ")})")
       end
-      # 継承したメソッドは、定義したクラス（表の 3 列目の番号）の def から注釈を取る
+      # Inherited methods take the annotation from the defining class (third column of the table).
       owner = cls
       if r[2] != r[5]
         owner = hier["names"][r[2]]
         if owner.nil?
-          warnings.push("#{cls}##{name}: 継承したメソッドの定義元のクラスが分からないので飛ばします")
+          warnings.push("#{cls}##{name}: skipped, since the class defining this inherited method is unknown")
           return ""
         end
       end
       d = defs[owner + "#" + name]
       if d.nil?
-        warnings.push("#{cls}##{name}: def で定義されていないメソッド（attr_* など）はまだ公開できないので飛ばします")
+        warnings.push("#{cls}##{name}: skipped, since methods not defined with def (attr_* etc.) cannot be exported yet")
         return ""
       end
       sig = Rbs.annotation_at(d.file, d.line, config.root)
       if sig.nil?
-        errors.push("#{cls}##{name}: inline RBS 注釈がありません（spinel の推論では `#: #{d.signature}`。公開しないなら private にしてください）")
+        errors.push("#{cls}##{name}: missing inline RBS annotation (spinel infers `#: #{d.signature}`; make it private if it should not be exported)")
         return ""
       end
       fname = Names.snake(cls) + "__" + Names.meth_ident(name)
@@ -489,29 +491,29 @@ RB
       fn_source(fn, cls, b[0], b[1], pr[1], pr[0])
     end
 
-    # ブロックを取るかどうかに応じて、ファサードの引数と呼び出しを決める（[引数名, 引数の RBS, 呼び出し]、飛ばすなら nil）
+    # Facade params and call depending on whether the method takes a block: [names, RBS, call], or nil to skip.
     def self.block_parts(config, label, fname, names, rbs, call, sig, takes_block, errors, warnings, ffi)
       if takes_block && sig.block.nil?
-        warnings.push("#{label}: ブロックを取るメソッドは、注釈にブロックの型（`#: (...) { (T) -> U } -> R`）を書くと公開できます。今は飛ばします")
+        warnings.push("#{label}: skipped for now (a method that takes a block can be exported by writing the block type in the annotation: `#: (...) { (T) -> U } -> R`)")
         return nil
       end
       if !takes_block && !sig.block.nil?
-        errors.push("#{label}: 注釈にブロックの型がありますが、メソッドはブロックを取りません（yield も &block もありません）")
+        errors.push("#{label}: the annotation has a block type, but the method takes no block (no yield or &block)")
         return nil
       end
       return [names, rbs, call] if sig.block.nil?
       block_call(config, fname, names, rbs, call, sig.block, label, errors, ffi)
     end
 
-    # Proc を返すメソッド。返した Proc を SpinbindProcs の表に入れて番号（Integer。nil なら 0）を返すようにし、
-    # 番号の Proc を呼ぶ関数（<関数名>__call）と手放す関数（<関数名>__drop）をファサードに足す。
-    # [呼び出し, ファサードの関数の戻り値の RBS] を返す（Proc を返さないならそのまま。エラーなら nil）
+    # Proc-returning method: stores the Proc in SpinbindProcs and returns its index (Integer; 0 for nil),
+    # and adds <fn>__call / <fn>__drop facade functions to call / release it.
+    # Returns [call, facade return RBS] (unchanged if no Proc is returned), or nil on error.
     def self.proc_ret(config, fn, sig, call, label, errors, ffi, fns)
       t = sig.ret
       return [call, t] unless Rbs.proc_type?(t)
       psig = Rbs.proc_sig(t, label)
       unless psig.block.nil?
-        errors.push("#{label}: ブロックを取る Proc 型はまだ返せません")
+        errors.push("#{label}: Proc types that take a block cannot be returned yet")
         return nil
       end
       nullable = Rbs.nullable_proc?(t)
@@ -542,15 +544,15 @@ RB
         "  def self.#{fn.name}(#{names.join(", ")}) = #{call}\n"
     end
 
-    # `spinel --ext-class <cls> -c` のメソッド表を読む。
-    # 各行は [名前, 引数の数, 定義したクラスの id, 特異メソッドか, ブロックを取るか, このクラスの id]。
-    # クラスが見つからないなど spinel が失敗したら nil
+    # Reads the method table from `spinel --ext-class <cls> -c`.
+    # Rows: [name, arity, defining class id, singleton?, takes block?, this class id].
+    # nil if spinel fails (e.g. class not found).
     def self.method_rows(config, tc, flags, scratch, cls, hier)
       out = File.join(scratch, "classes_" + cls + ".c")
       cmd = Util.shq(tc.spinel) + " " + flags + " " + Util.shq(config.entry_path) +
             " -c --no-line-map --force --ext-init spb_discover --ext-class " + Util.shq(cls) +
             " -o " + Util.shq(out) + " > /dev/null"
-      # 失敗したら nil（spinel のエラーは表示しない。呼び出し側でクラス名付きのエラーにする）
+      # spinel's errors are hidden; the caller reports the class by name.
       return nil unless Util.run(cmd + " 2> /dev/null", false)
       text = File.read(out)
       rows = []
@@ -567,16 +569,16 @@ RB
         next if q.nil?
         name = l[13, q - 13]
         cols = l[q + 8, l.length - q - 8].split(",").map { |x| x.strip }
-        # cols: 引数の数, 定義したクラス, 特異メソッドか, サンク, ブロックか }
+        # cols: arity, defining class, singleton?, thunk, block? }
         rows.push([name, cols[0].to_i, cols[1].to_i, cols[2] == "1", cols[4].to_s.start_with?("1"), own])
       end
-      raise Error, "クラス #{cls} のメソッド表を読めませんでした（spinel の出力形式が変わった可能性があります）" if own < 0
+      raise Error, "cannot read the method table of class #{cls} (spinel's output format may have changed)" if own < 0
       read_hierarchy(text, hier)
       rows
     end
 
-    # 生成 C の sp_class_to_s（`case 1:return SPL("Dog");`）と sp_class_superclass（`case 1: return ((sp_Class){0});`）
-    # から、クラス番号 -> 名前と、クラス番号 -> 親クラスの番号を読む（ユーザーのクラスは番号が 0 以上）
+    # Reads class id -> name and class id -> superclass id from the generated C's sp_class_to_s
+    # (`case 1:return SPL("Dog");`) and sp_class_superclass (`case 1: return ((sp_Class){0});`). User classes have ids >= 0.
     def self.read_hierarchy(text, hier)
       in_super = false
       text.split("\n").each do |line|
@@ -615,25 +617,25 @@ RB
       true
     end
 
-    # `--emit-types --ext-class` から、公開候補クラスのインスタンスメソッドの定義情報を集める（"Cls#meth" => DefInfo）
+    # Collects method definitions of candidate classes from `--emit-types --ext-class` ("Cls#meth" => DefInfo).
     def self.instance_defs(config, tc, flags, scratch)
       out = File.join(scratch, "classes_types.json")
-      # モジュール関数（entries）も、ブロックを取るかを注釈から調べるので、--ext-entry で残す
+      # Keep module functions (entries) via --ext-entry too, to check their annotations for blocks.
       cmd = Util.shq(tc.spinel) + " " + flags + " " + Util.shq(config.entry_path) + " --emit-types --ext-init spb_discover"
       cmd += " --ext-class " + Util.shq(config.classes.join(",")) unless config.classes.empty?
       cmd += " --ext-entry " + Util.shq(config.entries.join(",")) unless config.entries.empty?
       cmd += " -o " + Util.shq(out) + " > /dev/null 2> /dev/null"
-      raise Error, "spinel --emit-types（クラスの解析）に失敗しました" unless Util.run(cmd, false)
+      raise Error, "spinel --emit-types (class analysis) failed" unless Util.run(cmd, false)
       types = JSON.parse(File.read(out))["types"]
       found = {}
       i = 0
       while i < types.length
         t = types[i]
-        # 公開しない親クラスの def も集める（子クラスに継承したメソッドの注釈を、定義元から取るため）。
-        # インスタンスメソッドは "Cls#meth"、クラスメソッドは "Cls.meth" で引く
+        # Unexported superclasses are included so inherited methods get annotations from their owner.
+        # Keys: "Cls#meth" for instance methods, "Cls.meth" for class methods.
         if t["kind"] == "DefNode" && t["owner"].to_s != ""
-          sig = Rbs.parse_sig(t["signature"].to_s, "spinel の推論")
-          # 引数のレコードは DefNode の直後に、引数の数だけ並ぶ
+          sig = Rbs.parse_sig(t["signature"].to_s, "spinel inference")
+          # Parameter records follow the DefNode, one per param.
           params = []
           j = i + 1
           while j < types.length && params.length < sig.params.length

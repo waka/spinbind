@@ -1,8 +1,8 @@
-// スレッドを使うコア（test/e2e/thr_core）を C# から呼ぶ e2e テスト。
-// - 複数のスレッド（Parallel.For）から同時に呼べる
-// - 裏の Thread が割り当てを繰り返して GC を起こしている間も、呼び出しが止まらない
-// - 呼び出しから戻った後も Thread が動き続ける（init で起こした Thread も）
-// - Dispose しなかったハンドルは、ファイナライザのスレッドから解放される
+// e2e test calling the threaded core (test/e2e/thr_core) from C#.
+// - Callable from several threads (Parallel.For) at once
+// - Calls keep going while a background Thread allocates heavily and triggers GC
+// - Threads keep running after the call returns (including the one started in init)
+// - Handles never disposed are released from the finalizer thread
 using System.Diagnostics;
 using ThrCore;
 
@@ -12,7 +12,7 @@ const long ChurnN = 300_000;
 
 using var tally = new Tally();
 
-// 裏の Thread を起こしてすぐ戻る
+// Start a background Thread and return at once
 Console.WriteLine($"churn returned {Thr.Churn(ChurnN, tally)}");
 
 Parallel.For(0, Hosts, new ParallelOptions { MaxDegreeOfParallelism = Hosts }, t =>
@@ -27,7 +27,7 @@ Parallel.For(0, Hosts, new ParallelOptions { MaxDegreeOfParallelism = Hosts }, t
 });
 Console.WriteLine($"hosts: {Hosts} threads x {Calls} calls ok");
 
-// 呼び出しから戻った後も Thread が動き続け、いずれ終わる
+// The Thread keeps running after the call returns and eventually finishes
 var sw = Stopwatch.StartNew();
 while (Thr.Churned() < ChurnN)
 {
@@ -38,13 +38,13 @@ Console.WriteLine($"churned {Thr.Churned()}");
 Console.WriteLine($"tally {tally.Value()}");
 Console.WriteLine($"gc ran: {(Thr.GcCount() > 0 ? "yes" : "no")}");
 
-// init で起こした Thread は、呼び出しが無い間も動いている
+// The Thread started in init keeps running with no calls in flight
 long t0 = Thr.Ticks();
 Thread.Sleep(100);
 long t1 = Thr.Ticks();
 Console.WriteLine($"ticker advances: {(t1 > t0 ? "yes" : "no")}");
 
-// 例外はそのまま返る
+// Exceptions come back unchanged
 try
 {
     Thr.Fail("boom");
@@ -55,7 +55,7 @@ catch (SpinelException e)
     Console.WriteLine($"fail: {e.ClassName}: {e.RubyMessage}");
 }
 
-// Dispose せずに捨てたものは、ファイナライザのスレッドから解放される
+// Objects dropped without Dispose are released from the finalizer thread
 for (int i = 0; i < 10_000; i++)
 {
     _ = new Tally();

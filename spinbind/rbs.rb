@@ -1,13 +1,12 @@
-# エクスポートするメソッドの inline RBS 注釈（`#: (Integer) -> String`）を読む。
+# Reads the inline RBS annotation (`#: (Integer) -> String`) of exported methods.
 #
-# メソッドの場所は spinel --emit-types から分かっているので、ここではその定義の
-# 直前にあるコメント行から `#:` 注釈を探して解析するだけ。
-# 契約ヘッダでも --emit-types でも `String` と `String?` が区別できないため、
-# nil 許容かどうかはこの注釈を正とする。
+# Method locations come from spinel --emit-types; this just parses the `#:` comment right
+# above each def. Neither the contract header nor --emit-types distinguishes `String`
+# from `String?`, so this annotation is authoritative for nilability.
 module Spinbind
   class Sig
-    # params: RBS の型表記の配列（Proc 型の引数は `^(Integer) -> void` のまま）。
-    # block: ブロックの型（`{ (String) -> bool }`）の Sig、無ければ nil
+    # params: RBS type strings (Proc params kept as `^(Integer) -> void`).
+    # block: Sig of the block type (`{ (String) -> bool }`), or nil.
     attr_reader :params, :ret, :location, :block
 
     def initialize(params, ret, location, block = nil)
@@ -17,7 +16,7 @@ module Spinbind
       @block = block
     end
 
-    # Proc 型の引数の位置
+    # Indexes of Proc-typed params.
     def proc_indexes
       out = []
       @params.each_with_index { |p, i| out.push(i) if Rbs.proc_type?(p) }
@@ -26,7 +25,7 @@ module Spinbind
   end
 
   module Rbs
-    # file の line 行目（1 始まり）にある def の直前の `#:` 注釈を読む。無ければ nil
+    # Reads the `#:` annotation just above the def at file:line (1-based); nil if absent.
     def self.annotation_at(file, line, root)
       rel = file.start_with?(root + "/") ? file[root.length + 1, file.length - root.length - 1] : file
       lines = File.read(file).split("\n", -1)
@@ -40,39 +39,39 @@ module Spinbind
       nil
     end
 
-    # "(Integer, String?) -> Array[Integer]" を分解する。ブロックの型
-    # （"(Integer) { (String) -> bool } -> Integer"）も読む（ブロックの中にブロックは書けない）
+    # Parses "(Integer, String?) -> Array[Integer]", including a block type
+    # ("(Integer) { (String) -> bool } -> Integer"); blocks cannot nest.
     def self.parse_sig(s, location, in_block = false)
-      raise Error, "#{location}: RBS 注釈は `(引数) -> 戻り値` の形で書いてください: #{s}" unless s.start_with?("(")
+      raise Error, "#{location}: an RBS annotation must be in the form `(args) -> ret`: #{s}" unless s.start_with?("(")
       close = matching_paren(s, 0)
-      raise Error, "#{location}: RBS 注釈の括弧が閉じていません: #{s}" if close < 0
+      raise Error, "#{location}: unclosed parenthesis in RBS annotation: #{s}" if close < 0
       inner = s[1, close - 1].strip
       rest = s[close + 1, s.length - close - 1].strip
       block = nil
       if rest.start_with?("?{")
-        raise Error, "#{location}: 省略可能なブロック（`?{ ... }`）はエクスポートできません: #{s}"
+        raise Error, "#{location}: optional blocks (`?{ ... }`) cannot be exported: #{s}"
       end
       if rest.start_with?("{")
-        raise Error, "#{location}: ブロックの型の中にブロックは書けません: #{s}" if in_block
+        raise Error, "#{location}: a block type cannot contain a block: #{s}" if in_block
         e = matching_brace(rest, 0)
-        raise Error, "#{location}: RBS 注釈のブロックの `{` が閉じていません: #{s}" if e < 0
+        raise Error, "#{location}: unclosed `{` of the block in RBS annotation: #{s}" if e < 0
         block = parse_sig(rest[1, e - 1].strip, location, true)
         rest = rest[e + 1, rest.length - e - 1].strip
       end
-      raise Error, "#{location}: RBS 注釈に `-> 戻り値` がありません: #{s}" unless rest.start_with?("->")
+      raise Error, "#{location}: RBS annotation has no `-> ret`: #{s}" unless rest.start_with?("->")
       ret = rest[2, rest.length - 2].strip
       params = []
       split_top(inner).each do |p|
         p = p.strip
         next if p == ""
         if p.start_with?("?") || p.start_with?("*") || p.include?(":")
-          raise Error, "#{location}: 省略可能引数・可変長引数・キーワード引数はエクスポートできません: #{p}"
+          raise Error, "#{location}: optional, rest or keyword arguments cannot be exported: #{p}"
         end
         if p.start_with?("(^")
-          raise Error, "#{location}: ブロックの型の中に Proc 型は書けません: #{p}" if in_block
+          raise Error, "#{location}: a block type cannot contain a Proc type: #{p}" if in_block
           params.push(nullable_proc_param(p, location))
         elsif p.start_with?("^")
-          raise Error, "#{location}: ブロックの型の中に Proc 型は書けません: #{p}" if in_block
+          raise Error, "#{location}: a block type cannot contain a Proc type: #{p}" if in_block
           params.push(proc_param(p, location))
         else
           params.push(drop_param_name(p))
@@ -81,7 +80,7 @@ module Spinbind
       Sig.new(params, ret, location, block)
     end
 
-    # Proc 型（`^(Integer) -> void`）か、nil 許容の Proc 型（`(^(Integer) -> void)?`）か
+    # Proc type (`^(Integer) -> void`) or nilable Proc type (`(^(Integer) -> void)?`)?
     def self.proc_type?(t)
       t.start_with?("^") || t.start_with?("(^")
     end
@@ -90,29 +89,29 @@ module Spinbind
       t.start_with?("(^")
     end
 
-    # nil 許容の Proc 型の引数（`(^(Integer) -> void)?`、名前付きなら `(^(Integer) -> void)? handler`）を、名前を除いた型にする
+    # Strips the param name from a nilable Proc param (`(^(Integer) -> void)? handler`).
     def self.nullable_proc_param(p, location)
       close = matching_paren(p, 0)
       rest = close < 0 ? "" : p[close + 1, p.length - close - 1].strip
       unless rest.start_with?("?")
-        raise Error, "#{location}: nil 許容の Proc 型は `(^(引数) -> 戻り値)?` の形で書いてください: #{p}"
+        raise Error, "#{location}: a nilable Proc type must be in the form `(^(args) -> ret)?`: #{p}"
       end
       "(" + proc_param(p[1, close - 1].strip, location) + ")?"
     end
 
-    # Proc 型の引数（`^(Integer) -> void` や、名前付きの `^(Integer) -> void handler`）を、名前を除いた型にする
+    # Strips the param name from a Proc param (`^(Integer) -> void handler`).
     def self.proc_param(p, location)
       close = matching_paren(p, 1)
-      raise Error, "#{location}: Proc 型は `^(引数) -> 戻り値` の形で書いてください: #{p}" if p[1] != "(" || close < 0
+      raise Error, "#{location}: a Proc type must be in the form `^(args) -> ret`: #{p}" if p[1] != "(" || close < 0
       rest = p[close + 1, p.length - close - 1].strip
-      raise Error, "#{location}: ブロックを取る Proc 型はまだ公開できません: #{p}" if rest.start_with?("{")
-      raise Error, "#{location}: Proc 型に `-> 戻り値` がありません: #{p}" unless rest.start_with?("->")
+      raise Error, "#{location}: Proc types that take a block cannot be exported yet: #{p}" if rest.start_with?("{")
+      raise Error, "#{location}: Proc type has no `-> ret`: #{p}" unless rest.start_with?("->")
       ret = split_top_space(rest[2, rest.length - 2].strip)
-      raise Error, "#{location}: Proc 型の戻り値がありません: #{p}" if ret.empty?
+      raise Error, "#{location}: Proc type has no return type: #{p}" if ret.empty?
       p[0, close + 1] + " -> " + ret[0]
     end
 
-    # Proc 型（`^(Integer) -> void` か `(^(Integer) -> void)?`）を、引数と戻り値の Sig にする
+    # Proc type (`^(Integer) -> void` or `(^(Integer) -> void)?`) -> Sig of params and return.
     def self.proc_sig(t, location)
       t = t[1, t.length - 3].strip if nullable_proc?(t)
       parse_sig(t[1, t.length - 1].strip, location, true)
@@ -130,7 +129,7 @@ module Spinbind
       -1
     end
 
-    # "Integer count" のように名前付きで書かれた引数から型だけを取り出す
+    # Type part of a named param such as "Integer count".
     def self.drop_param_name(p)
       parts = split_top_space(p)
       return p if parts.length < 2
@@ -151,7 +150,7 @@ module Spinbind
       -1
     end
 
-    # 括弧の外にあるカンマで分割する
+    # Splits on commas outside brackets.
     def self.split_top(s)
       out = []
       d = 0
@@ -170,7 +169,7 @@ module Spinbind
       out
     end
 
-    # 括弧の外にある空白で分割する
+    # Splits on whitespace outside brackets.
     def self.split_top_space(s)
       out = []
       d = 0

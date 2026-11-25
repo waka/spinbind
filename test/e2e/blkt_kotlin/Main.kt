@@ -1,7 +1,7 @@
-// スレッドを使うコアで、ブロックを Kotlin のラムダで通す e2e テスト（test/e2e/blkt_core）。
-// - ラムダは呼び出したスレッドで動く
-// - ラムダの中からコアを呼べる。さらにラムダを渡して呼べる（入れ子）
-// - 複数のスレッドから同時にラムダを渡して呼べる
+// e2e test for blocks in a threaded core as Kotlin lambdas (test/e2e/blkt_core).
+// - Lambdas run on the calling thread
+// - A lambda can call the core, and can pass another lambda (nesting)
+// - Several threads can pass lambdas at the same time
 import blkt.Blkt
 import kotlin.concurrent.thread
 

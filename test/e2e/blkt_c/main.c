@@ -1,7 +1,7 @@
-/* スレッドを使うコアでブロックを C から通す e2e テスト（test/e2e/blkt_core）。
-   - ブロックのホストの関数は、呼び出したスレッドで動く（ディスパッチスレッドから依頼が戻ってくる）
-   - ブロックの中からコアを呼べる。ブロックの中から、さらにブロックを渡して呼べる（入れ子）
-   - 複数のホストスレッドから同時にブロックを渡して呼べる */
+/* e2e test for blocks in a threaded core from C (test/e2e/blkt_core).
+   - The block's host function runs on the calling thread (the dispatch thread hands the request back)
+   - A block can call the core, and can pass another block (nesting)
+   - Several host threads can pass blocks at the same time */
 #include "blkt.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -21,12 +21,12 @@ static int32_t on_inner(void *ctx, int64_t i, int64_t *out, spb_error *e) {
 static int32_t on_i(void *ctx, int64_t i, int64_t *out, spb_error *e) {
   st *s = ctx;
   if (!pthread_equal(pthread_self(), s->caller)) s->wrong_thread = 1;
-  /* 入れ子: ブロックの中から、ブロックを渡してコアを呼ぶ */
+  /* Nesting: call the core with a block from inside a block */
   if (s->nest) {
     int64_t r;
     if (spb_blkt_blkt_each_n(3, on_inner, s, &r, e)) return 1;
   }
-  /* 再入: ブロックの中からコアを呼ぶ */
+  /* Reentrancy: call the core from inside a block */
   return spb_blkt_blkt_add(s->base, i, out, e);
 }
 
@@ -42,7 +42,7 @@ static void *host(void *arg) {
   return NULL;
 }
 
-/* ブロックの中で待つ間も、コアの Thread は GC を起こしながら進む（ディスパッチスレッドは world の外で待つ） */
+/* While a block waits, the core Thread keeps running and triggering GC (the dispatch thread waits outside the world) */
 typedef struct { int64_t before, after, gc_before, gc_after; } churn_st;
 static int32_t on_wait(void *ctx, int64_t i, int64_t *out, spb_error *e) {
   churn_st *c = ctx;

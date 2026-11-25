@@ -1,4 +1,4 @@
-// オブジェクトの受け渡しを Kotlin から通す e2e テスト
+// e2e test for passing objects from Kotlin
 import objs.Basket
 import objs.Item
 import objs.Shop
@@ -12,11 +12,11 @@ fun main() {
     println("name/price: ${apple.name()} ${apple.price()}")
     println("total: ${Shop.total(apple, pear)} ${Shop.total(apple, null)}")
 
-    // 同じ Ruby オブジェクトが返ると sameObject が真になる
+    // sameObject is true when the same Ruby object comes back
     val cheap = Shop.cheapest(apple, pear)
     println("cheapest is pear: ${cheap.sameObject(pear)}")
 
-    // 状態の変化は、同じオブジェクトを指す別の参照からも見える
+    // State changes are visible through other references to the same object
     val alias = apple
     apple.discount(50)
     println("label via alias: ${Shop.label(alias)}")
@@ -40,12 +40,12 @@ fun main() {
         println("full: ${e.className}: ${e.message}")
     }
 
-    // 大量に作って捨てる（Cleaner で手放す → GC で回収）。持っている参照は生き残る
+    // Create and drop many (Cleaner releases, GC collects); held references survive
     for (i in 0 until 100_000) Item("tmp-$i", i.toLong())
     Runtime.getRuntime().gc()
     println("pear still alive: ${pear.name()}")
 
-    // close で先に手放す。以後は使えない
+    // close releases early; the object is unusable afterwards
     val gone = Item("gone", 1)
     gone.close()
     gone.close()
@@ -56,18 +56,18 @@ fun main() {
         println("closed: ${e.message}")
     }
 
-    // 別スレッドからも使える
+    // Usable from another thread
     val shared = TodoList(10_000)
     (0 until 4).map { t -> thread { for (i in 0 until 1000) shared.add("t$t-$i") } }.forEach { it.join() }
     println("threads: ${shared.items().size}")
 
-    // オブジェクトの配列
+    // Object arrays
     val bundle = Shop.bundle(3)
     println("bundle: ${bundle.size} items, sum ${Shop.sum(bundle)}")
     val cheaper = Shop.cheaper(listOf(bundle[0], bundle[2], apple), 25)
     println("cheaper: ${cheaper.size} items, first is bundle[0]: ${cheaper[0].sameObject(bundle[0])}")
 
-    // コンストラクタとインスタンスメソッドでの配列。一時的な Item は Basket が持つので生き残る
+    // Arrays via constructor and instance methods; temporary Items survive because Basket holds them
     val basket = Basket(listOf(Item("x", 5), Item("y", 50)))
     for (i in 0 until 100_000) Item("t-$i", i.toLong())
     Runtime.getRuntime().gc()
@@ -75,7 +75,7 @@ fun main() {
     val names = basket.cheaperThan(10).map { it.name() }
     println("basket: $n items, cheaper_than(10): $names, items: ${basket.items().size}")
 
-    // オブジェクトを値にする Hash
+    // Hash with object values
     val cat = Shop.catalog(2)
     println("catalog: ${cat.size} entries ${cat.keys.sorted()}, hprice ${Shop.hprice(cat)}")
     println("pick(k1) is the same object: ${Shop.pick(cat, "k1")!!.sameObject(cat["k1"]!!)}")
@@ -86,7 +86,7 @@ fun main() {
     println("id_map: ${ids.keys.sorted()}, id_total ${Shop.idTotal(ids)}")
     println("id_pick(20) is the same object: ${Shop.idPick(ids, 20)!!.sameObject(ids[20L]!!)}")
     println("id_count: ${Shop.idCount(null)} ${Shop.idCount(mapOf(1L to apple, 2L to pear))}")
-    // nil 許容のオブジェクトの配列
+    // Nullable object array
     println("opt_sum: ${Shop.optSum(listOf(apple, pear))} ${Shop.optSum(null)}")
     println("maybe_bundle: ${Shop.maybeBundle(-1)?.size} ${Shop.maybeBundle(2)?.size}")
     try {

@@ -1,5 +1,5 @@
 [package]
 name = "spinbind"
 version = "0.1.0"
-# 動作確認用の C などを、spinbind に依存するプロジェクトのビルドに巻き込まない
+# Keep test C sources and the like out of builds of projects that depend on spinbind
 exclude = ["examples", "scripts", "test"]

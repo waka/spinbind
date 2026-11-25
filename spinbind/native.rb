@@ -1,8 +1,8 @@
-# ネイティブライブラリをビルドする。
+# Builds the native libraries.
 #
-# コンパイルに必要なフラグは `spinel --print-build -c` が出す材料（cflag / include /
-# define / link / runtime / lib）を基にし、プラットフォームごとの差（PIC 版ランタイム、
-# Windows 用ランタイムとフラグ）は Platform::* が埋める。
+# Compile flags come from the build info printed by `spinel --print-build -c` (cflag / include /
+# define / link / runtime / lib); Platform::* fills in per-platform differences (PIC runtime,
+# Windows runtime and flags).
 module Spinbind
   class BuildInfo
     attr_reader :cflags, :includes, :defines, :links, :runtime, :libs
@@ -40,29 +40,29 @@ module Spinbind
 
   module Native
     PLATFORMS = ["linux", "windows", "macos", "ios", "android"]
-    # 各プラットフォームをビルドできるホストの OS（windows は Linux から mingw-w64 でクロスビルドする。
-    # macos は macOS の上だけ。ios は macOS の上で Xcode の clang で、android は Linux か macOS の上で NDK の clang でクロスビルドする）
+    # Host OSes that can build each platform. windows: cross-built on Linux with mingw-w64; macos: macOS only;
+    # ios: cross-built on macOS with Xcode's clang; android: cross-built on Linux or macOS with the NDK's clang.
     BUILD_HOSTS = { "linux" => ["linux"], "windows" => ["linux"], "macos" => ["macos"], "ios" => ["macos"], "android" => ["linux", "macos"] }
 
-    # 静的ライブラリで公開するシンボル。Kotlin の JNI のグルー（Java_*）は JVM が読み込む共有ライブラリでしか使わないので、
-    # 静的ライブラリではローカルにする（静的ライブラリが公開するのは spb_<lib>_* だけ）
+    # Symbols exported from the static library. The Kotlin JNI glue (Java_*) is only used from the
+    # shared library the JVM loads, so it stays local here; static libraries export only spb_<lib>_*.
     def self.static_exports(exports)
       exports.reject { |e| e.start_with?("Java_") }
     end
 
-    # 静的リンクする側が追加でリンクすべきシステムライブラリ（<lib>.libs。1 行 1 フラグ）を書く
+    # Writes <lib>.libs: extra system libraries static linkers must add, one flag per line.
     def self.write_libs(out_dir, lib, info)
       File.write(File.join(out_dir, lib + ".libs"), info.libs.join("\n") + "\n")
     end
 
-    # 非 PIC のアーカイブ / オブジェクトのパスを PIC 版に変える（foo.a -> foo_pic.a）
+    # Non-PIC archive / object path -> PIC variant (foo.a -> foo_pic.a).
     def self.pic_path(path)
       dot = path.rindex(".")
       return path + "_pic" if dot.nil?
       path[0, dot] + "_pic" + path[dot, path.length - dot]
     end
 
-    # spin がパッケージの C をコンパイルして置くキャッシュ（spin と同じ規則）
+    # Cache where spin puts compiled package C (same rule as spin).
     def self.spin_native_cache
       d = ENV["SPIN_NATIVE_CACHE"].to_s
       return File.expand_path(d) if d != ""
@@ -71,42 +71,42 @@ module Spinbind
       File.join(base, "spin", "native")
     end
 
-    # spin パッケージが同梱する C のオブジェクト（spin のキャッシュの中）を、
-    # "<パッケージ>-<版> の <パス>.c" の形で読める名前にする。キャッシュの外のものは nil
+    # Readable name for an object built from C bundled in a spin package (inside spin's cache),
+    # used in the error message. nil for objects outside the cache.
     def self.carried_c_name(obj)
       cache = spin_native_cache + "/"
       return nil unless obj.start_with?(cache)
       rest = obj[cache.length, obj.length - cache.length]
       slash = rest.index("/")
       return nil if slash.nil?
-      # ディレクトリ名は <パッケージ>-<版>-<コンパイラ>。最後の - から後ろ（コンパイラ）を落とす
+      # Directory name is <package>-<version>-<compiler>; drop the compiler part.
       dir = rest[0, slash]
       dash = dir.rindex("-")
       pkg = dash.nil? ? dir : dir[0, dash]
       rel = rest[slash + 1, rest.length - slash - 1]
       rel = rel[0, rel.length - 2] + ".c" if rel.end_with?(".o")
-      pkg + " の " + rel
+      rel + " in " + pkg
     end
 
-    # spin パッケージが同梱する C にはつながないことを、どのパッケージが原因かと、どうすればよいかを添えて伝える
+    # Error explaining that bundled package C can't be linked, naming the package and the workaround.
     def self.carried_c_error(objs, rid)
       names = objs.map { |o| carried_c_name(o) }.compact.uniq
       return nil if names.empty?
-      Error.new("spin パッケージが同梱する C（#{names.join("、")}）は、spinbind では使えません（#{rid}）。\n" \
-                "  spin はパッケージの C を実行ファイル向けにしかコンパイルしないため、共有ライブラリ用の位置独立コード（-fPIC）や\n" \
-                "  Windows 向けのオブジェクトがありません。そのパッケージを使わないようにする（C を同梱しないパッケージに替える）か、\n" \
-                "  その C のライブラリをホスト（Rust / C#）から直接使ってください")
+      Error.new("C bundled with spin packages (#{names.join(", ")}) cannot be used with spinbind (#{rid})\n" \
+                "  spin compiles a package's C only for executables, so there is no position-independent code (-fPIC)\n" \
+                "  for a shared library and no object for Windows. Stop using that package (switch to one that bundles\n" \
+                "  no C), or use that C library directly from the host (Rust / C#)")
     end
 
-    # プラットフォームの名前から、ビルドする規則の一覧を作る（ios は実機用とシミュレーター用の 2 つ）。
-    # scratch はプラットフォームごとの作業ディレクトリの親
+    # Platform rules to build for a platform name (ios and android yield two: device and simulator/emulator).
+    # scratch is the parent of the per-platform work directories.
     def self.platforms(name, tc, scratch)
       return [Platform::Linux.new(sub(scratch, name))] if name == "linux"
       return [Platform::Windows.new(tc, sub(scratch, name))] if name == "windows"
       return [Platform::Macos.new(tc, sub(scratch, name))] if name == "macos"
       return [Platform::Ios.new(tc, sub(scratch, "ios"), false), Platform::Ios.new(tc, sub(scratch, "iossimulator"), true)] if name == "ios"
       return [Platform::Android.new(tc, sub(scratch, "android-arm64"), "arm64"), Platform::Android.new(tc, sub(scratch, "android-x64"), "x64")] if name == "android"
-      raise Error, "[spinbind] platforms の未知の値です: #{name}（#{PLATFORMS.join(" / ")}）"
+      raise Error, "unknown value in [spinbind] platforms: #{name} (#{PLATFORMS.join(" / ")})"
     end
 
     def self.sub(parent, name)
@@ -115,10 +115,10 @@ module Spinbind
       d
     end
 
-    # 公開ヘッダを書き、各プラットフォームのライブラリを作る。作ったファイルのパスを返す
+    # Writes the public header and builds each platform's library; returns the output paths.
     def self.build(config, tc, model, info, core_c)
-      # スレッドを使うコア（-DSP_THREADS）は、shim がディスパッチスレッド方式になる（C のプリプロセッサで切り替わる）。
-      # ランタイムの mt 版は各プラットフォームの runtime_inputs が選ぶ
+      # For threaded cores (-DSP_THREADS) the shim switches to a dispatch thread via the preprocessor.
+      # Each platform's runtime_inputs picks the mt runtime.
       lib = config.lib_name
       native_dir = File.join(config.out_dir, "native")
       Util.mkdir_p(native_dir)
@@ -130,7 +130,7 @@ module Spinbind
                 ["spb_#{lib}_free", "spb_#{lib}_alloc", "spb_#{lib}_error_free", "spb_#{lib}_retain", "spb_#{lib}_release"]
       exports += ["spb_#{lib}_class_of", "spb_#{lib}_is_a"] unless model.classes.empty?
 
-      # Kotlin のグルー（JNI）。Linux・macOS・Android 向けのライブラリに一緒にリンクする
+      # Kotlin JNI glue, linked into the Linux, macOS and Android libraries.
       jni_c = ""
       if config.targets.include?("kotlin")
         jni_c = File.join(config.build_dir, lib + "_jni.c")
@@ -138,13 +138,13 @@ module Spinbind
       end
 
       outs = [header]
-      # このホストでビルドできないプラットフォームは、警告を出して飛ばす（同じ spin.toml を Linux と macOS の両方で使えるように）
+      # Skip platforms this host can't build, with a warning, so one spin.toml works on both Linux and macOS.
       host = Util.host_os(config.build_dir)
       buildable = config.platforms.select { |p| BUILD_HOSTS[p].include?(host) }
       (config.platforms - buildable).each do |p|
-        $stderr.puts "spinbind: 警告: #{p} 向けのネイティブライブラリは、このホスト（#{host}）ではビルドできないので飛ばします"
+        $stderr.puts "spinbind: warning: skipping the native library for #{p}, which cannot be built on this host (#{host})"
       end
-      raise Error, "[spinbind] platforms に、このホスト（#{host}）でビルドできるものがありません（#{config.platforms.join(" / ")}）" if buildable.empty?
+      raise Error, "[spinbind] platforms has nothing buildable on this host (#{host}) (#{config.platforms.join(" / ")})" if buildable.empty?
       pfs = []
       buildable.each do |name|
         platforms(name, tc, config.build_dir).each { |pf| pfs.push(pf) }
@@ -163,11 +163,11 @@ module Spinbind
         end
         srcs.each do |src|
           obj = File.join(scratch, File.basename(src, ".c") + ".o")
-          # コンパイラは make の CC と同じく、引数を含むコマンドとして扱う（ccache cc なども使える）
+          # Like make's CC, the compiler is a command that may include args (e.g. ccache cc).
           f = flags
           f = flags + Generator::Kotlin.jni_cflags(pf.rid, scratch) if src == jni_c
           cmd = pf.cc + " -c " + f.join(" ") + " " + Util.shq(src) + " -o " + Util.shq(obj)
-          raise Error, "#{File.basename(src)} の #{pf.rid} 向けコンパイルに失敗しました" unless Util.run(cmd, true)
+          raise Error, "compiling #{File.basename(src)} for #{pf.rid} failed" unless Util.run(cmd, true)
           objs.push(obj)
         end
         outs.concat(pf.link(lib, objs + pf.runtime_inputs(info), info, pf_exports, out_dir, scratch))

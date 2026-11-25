@@ -1,4 +1,4 @@
-// オブジェクトの受け渡しを C# から通す e2e テスト
+// e2e test for passing objects from C#
 using ObjsCore;
 
 using var apple = new Item("apple", 120);
@@ -6,7 +6,7 @@ using var pear = new Item("pear", 90);
 Console.WriteLine($"name/price: {apple.Name()} {apple.Price()}");
 Console.WriteLine($"total: {Shop.Total(apple, pear)} {Shop.Total(apple, null)}");
 
-// 同じ Ruby オブジェクトが返ると SameObject が真になる
+// SameObject is true when the same Ruby object comes back
 using (var cheap = Shop.Cheapest(apple, pear))
 {
     Console.WriteLine($"cheapest is pear: {cheap.SameObject(pear)}");
@@ -37,7 +37,7 @@ catch (SpinelException e)
     Console.WriteLine($"full: {e.ClassName}: {e.RubyMessage}");
 }
 
-// Dispose 済みの参照は使えない
+// Disposed references cannot be used
 var gone = new Item("gone", 1);
 gone.Dispose();
 try
@@ -49,7 +49,7 @@ catch (ObjectDisposedException)
     Console.WriteLine("disposed: ObjectDisposedException");
 }
 
-// Dispose せずに捨てたものはファイナライザで解放される。持っている参照は生き残る
+// Objects dropped without Dispose are freed by the finalizer; held references survive
 for (int i = 0; i < 100_000; i++)
 {
     _ = new Item($"tmp-{i}", i);
@@ -62,7 +62,7 @@ for (int i = 0; i < 100_000; i++)
 }
 Console.WriteLine($"pear still alive: {pear.Name()}");
 
-// 複数スレッドから使う
+// Used from several threads
 using var shared = new TodoList(10_000);
 Parallel.For(0, 4, t =>
 {
@@ -70,12 +70,12 @@ Parallel.For(0, 4, t =>
 });
 Console.WriteLine($"threads: {shared.Items().Length}");
 
-// オブジェクトの配列: Item[] で受け取り、IReadOnlyList<Item> で渡す
+// Object arrays: received as Item[], passed as IReadOnlyList<Item>
 var bundle = Shop.Bundle(3);
 Console.WriteLine($"bundle: {bundle.Length} items, sum {Shop.Sum(bundle)}");
 var cheapArr = Shop.Cheaper(new List<Item> { bundle[0], bundle[2], apple }, 25);
 Console.WriteLine($"cheaper: {cheapArr.Length} items, first is bundle[0]: {cheapArr[0].SameObject(bundle[0])}");
-// Dispose 済みの要素は渡せない
+// Disposed elements cannot be passed
 bundle[1].Dispose();
 try
 {
@@ -89,7 +89,7 @@ catch (ObjectDisposedException)
 foreach (var b in bundle) b.Dispose();
 foreach (var c in cheapArr) c.Dispose();
 
-// インスタンスメソッドとコンストラクタでの配列。Dispose した Item も Basket が持つので生き残る
+// Arrays via instance methods and constructor; disposed Items survive because Basket holds them
 var x = new Item("x", 5);
 var y = new Item("y", 50);
 using var basket = new Basket(new[] { x, y });
@@ -107,7 +107,7 @@ var bc = basket.CheaperThan(10);
 Console.WriteLine($"basket: {bn} items, cheaper_than(10): {string.Join(",", bc.Select(i => i.Name()))}, items: {basket.Items().Length}");
 foreach (var c in bc) c.Dispose();
 
-// オブジェクトを値にする Hash: Dictionary<string, Item> で受け取り、IEnumerable<KeyValuePair<string, Item>> で渡す
+// Hash with object values: received as Dictionary<string, Item>, passed as IEnumerable<KeyValuePair<string, Item>>
 var cat = Shop.Catalog(2);
 Console.WriteLine($"catalog: {cat.Count} entries ({string.Join(",", cat.Keys.OrderBy(k => k))}), hprice {Shop.Hprice(cat)}");
 using (var picked = Shop.Pick(cat, "k1"))
@@ -118,7 +118,7 @@ Console.WriteLine($"pick(zz): {Shop.Pick(new Dictionary<string, Item> { ["a"] = 
 Console.WriteLine($"hcount: {Shop.Hcount(null)} {Shop.Hcount(new Dictionary<string, Item> { ["a"] = apple, ["b"] = pear })}");
 foreach (var v in cat.Values) v.Dispose();
 
-// Integer をキーにしてオブジェクトを値にする Hash
+// Integer-keyed Hash with object values
 var ids = Shop.IdMap(2);
 Console.WriteLine($"id_map: {string.Join(",", ids.Keys.OrderBy(k => k))}, id_total {Shop.IdTotal(ids)}");
 using (var ip = Shop.IdPick(ids, 20))
@@ -126,7 +126,7 @@ using (var ip = Shop.IdPick(ids, 20))
     Console.WriteLine($"id_pick(20) is the same object: {ip!.SameObject(ids[20])}");
 }
 Console.WriteLine($"id_count: {Shop.IdCount(null)} {Shop.IdCount(new Dictionary<long, Item> { [1] = apple, [2] = pear })}");
-// nil 許容のオブジェクトの配列
+// Nullable object array
 Console.WriteLine($"opt_sum: {Shop.OptSum(new[] { apple, pear })} {Shop.OptSum(null)}");
 var mb = Shop.MaybeBundle(2);
 Console.WriteLine($"maybe_bundle: {Shop.MaybeBundle(-1) is null} {mb?.Length}");
@@ -142,6 +142,6 @@ catch (SpinelException e)
 }
 foreach (var v in ids.Values) v.Dispose();
 
-// クラスメソッド（静的メソッド）
+// Class methods (static)
 using var free = Item.Free("gift");
 Console.WriteLine($"Item.Free: {free.Name()} {free.Price()}");

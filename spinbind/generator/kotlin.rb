@@ -1,29 +1,30 @@
-# Kotlin のバインディング（JNI）を生成する。アルファ版。
+# Generates the Kotlin (JNI) binding. Alpha.
 #
-# - bindings/kotlin/src/<package>/ に Kotlin のソースを置く。Ruby のモジュールは object、公開クラスは class、
-#   例外は SpinelException、nil 許容は T?。Integer は Long、Float は Double
-# - JNI のグルー（C）は spinbind が生成して、ネイティブライブラリ（lib<lib>.so / .dylib）に一緒にリンクする。
-#   Kotlin 側は System.loadLibrary("<lib>") で読み込む。グルーを入れるのは Linux・macOS・Android 向けだけ
-# - 文字列は UTF-8 の ByteArray で受け渡す（JNI の NewStringUTF は変形した UTF-8 なので使わない）
-# - オブジェクトは Cleaner で手放す（close() で先に手放すこともできる）。呼び出しの間は reachabilityFence で回収させない
-# - Android 向けをビルドしていれば、bindings/kotlin/jniLibs/<ABI>/lib<lib>.so に置く（アプリの jniLibs に足す）
-# - ブロックと Proc は Kotlin の関数型で受け渡す。型ごとに生成するアダプター（SpbCb<番号>_<引数>）の call を、
-#   グルーの中継の関数が JNI で呼ぶ。呼ばれたスレッドが JVM につながっていなければ daemon としてつなぐ
-#   （Proc はコアの Thread から呼ばれることがある）。失敗は SpbFail を返して Ruby の例外にする
-# - メソッドが返した Proc は <Owner><Method>Proc クラスに包み、invoke で呼ぶ。Cleaner か close() で手放す
+# - Kotlin sources go in bindings/kotlin/src/<package>/. Ruby modules become objects, public classes become
+#   classes, exceptions SpinelException, nilable types T?. Integer is Long, Float is Double
+# - spinbind generates the JNI glue (C) and links it into the native library (lib<lib>.so / .dylib), which
+#   Kotlin loads with System.loadLibrary("<lib>"). The glue is only built for Linux, macOS and Android
+# - Strings cross as UTF-8 ByteArrays (JNI's NewStringUTF uses modified UTF-8, so it is avoided)
+# - Objects are released by a Cleaner (or early by close()); reachabilityFence keeps them alive during a call
+# - Android builds are copied to bindings/kotlin/jniLibs/<ABI>/lib<lib>.so (to add to the app's jniLibs)
+# - Blocks and Procs are Kotlin function types. A per-type adapter (SpbCb<n>_<arg>) has a `call` that the
+#   glue's trampoline invokes over JNI. A thread not attached to the JVM is attached as a daemon (Procs may be
+#   called from a core Thread). Failures return SpbFail and become Ruby exceptions
+# - A Proc returned by a method is wrapped in a <Owner><Method>Proc class, called with invoke and released
+#   by a Cleaner or close()
 module Spinbind
   module Generator::Kotlin
     KEYWORDS = ["as", "break", "class", "continue", "do", "else", "false", "for", "fun", "if", "in", "interface", "is",
                 "null", "object", "package", "return", "super", "this", "throw", "true", "try", "typealias", "typeof",
                 "val", "var", "when", "while"]
-    # Android の ABI の名前（jniLibs のディレクトリ名）
+    # Android ABI names (the jniLibs directory names)
     ANDROID_ABIS = { "android-arm64" => "arm64-v8a", "android-x64" => "x86_64" }
 
     def self.ident(name)
       KEYWORDS.include?(name) ? "`" + name + "`" : name
     end
 
-    # Ruby のメソッド名 -> Kotlin の関数名（valid? -> isValid、save! -> saveBang）
+    # Ruby method name -> Kotlin function name (valid? -> isValid, save! -> saveBang)
     def self.func_name(meth)
       return ident("is" + Names.pascal(meth[0, meth.length - 1])) if meth.end_with?("?")
       return ident(Names.camel(meth[0, meth.length - 1]) + "Bang") if meth.end_with?("!")
@@ -34,22 +35,21 @@ module Spinbind
       ident(Names.camel(p.name))
     end
 
-    # グルーを入れるプラットフォーム（rid の頭）
+    # Platforms that get the JNI glue (by rid prefix)
     def self.jni_platform?(rid)
       rid.start_with?("linux-") || rid.start_with?("osx-") || rid.start_with?("android-")
     end
 
-    # グルーが呼ぶ（Kotlin から見える）メソッド。番号は SpbNative の f<番号>（返した Proc を呼ぶ・手放す関数も含む）
+    # Entries the glue exposes; index i is SpbNative.f<i> (includes the call/drop functions for returned Procs)
     def self.natives(model)
       model.entries
     end
 
-    # ブロック・Proc のアダプターのクラス名（suffix はブロックなら "b"、Proc の引数なら引数の位置）
+    # Adapter class name for a block/Proc (suffix is "b" for a block, or the argument position for a Proc)
     def self.cb_class(idx, suffix)
       "SpbCb" + idx.to_s + "_" + suffix.to_s
     end
 
-    # ブロック・Proc の引数と戻り値の Kotlin の型
     def self.cb_arg_type(t)
       { "int" => "Long", "float" => "Double", "bool" => "Boolean", "str" => "String" }[t.kind] || t.cls
     end
@@ -62,7 +62,7 @@ module Spinbind
       "(#{bsig.params.map { |t| cb_arg_type(t) }.join(", ")}) -> #{cb_ret_type(bsig.ret)}"
     end
 
-    # アダプターの call の JNI の型（引数）と、Kotlin の型
+    # JNI signature of the adapter's `call`, and the Kotlin parameter type it receives
     def self.cb_jni_sig(bsig)
       "(" + bsig.params.map { |t| { "int" => "J", "float" => "D", "bool" => "Z", "str" => "[B" }[t.kind] || "J" }.join + ")Ljava/lang/Object;"
     end
@@ -71,9 +71,9 @@ module Spinbind
       { "int" => "Long", "float" => "Double", "bool" => "Boolean", "str" => "ByteArray" }[t.kind] || "Long"
     end
 
-    # ---- JNI の名前 ----
+    # ---- JNI names ----
 
-    # JNI の名前の規則で、パッケージとクラスを関数名にする（_ は _1、. は _）
+    # JNI name mangling for package/class (_ -> _1, . -> _)
     def self.jni_mangle(s)
       out = ""
       s.each_char do |c|
@@ -92,7 +92,7 @@ module Spinbind
       "Java_" + jni_mangle(config.kotlin_package) + "_SpbNative_" + name
     end
 
-    # 公開するグルーの関数
+    # Exported glue functions
     def self.jni_exports(config, model)
       out = []
       natives(model).each_with_index { |_e, i| out.push(jni_func(config, "f" + i.to_s)) }
@@ -101,8 +101,8 @@ module Spinbind
       out
     end
 
-    # Linux と macOS で、JDK の jni.h の場所を -I の指定にする（JAVA_HOME か、PATH の javac から探す）。
-    # Android は NDK の sysroot に jni.h があるので要らない
+    # -I flags for the JDK's jni.h on Linux/macOS (from JAVA_HOME or the javac on PATH).
+    # Not needed on Android: the NDK sysroot has jni.h
     def self.jni_cflags(rid, scratch)
       return [] if rid.start_with?("android-")
       home = ENV["JAVA_HOME"].to_s
@@ -116,13 +116,13 @@ module Spinbind
       end
       inc = File.join(home, "include")
       if home == "" || !File.exist?(File.join(inc, "jni.h"))
-        raise Error, "Kotlin のグルー（JNI）を #{rid} 向けにビルドするには JDK の jni.h が必要です（JAVA_HOME に JDK のディレクトリを指定するか、javac を PATH に入れてください）"
+        raise Error, "building the Kotlin glue (JNI) for #{rid} needs the JDK's jni.h (set JAVA_HOME to the JDK directory or put javac on PATH)"
       end
       md = rid.start_with?("osx-") ? "darwin" : "linux"
       ["-I" + Util.shq(inc), "-I" + Util.shq(File.join(inc, md))]
     end
 
-    # ---- Kotlin の型 ----
+    # ---- Kotlin types ----
 
     def self.kt_type(t)
       base = case t.kind
@@ -142,12 +142,12 @@ module Spinbind
              when "str_obj_hash" then "Map<String, #{t.cls}>"
              when "int_obj_hash" then "Map<Long, #{t.cls}>"
              when "proc" then "(#{fn_type(t.sig)})"
-             else raise Error, "Kotlin はまだ型 `#{t.rbs}` に対応していません"
+             else raise Error, "Kotlin does not support type `#{t.rbs}` yet"
              end
       t.nullable ? base + "?" : base
     end
 
-    # Hash のキーと値の種類（"str" / "int" / "obj"）
+    # Key and value kinds of a Hash ("str" / "int" / "obj")
     def self.hash_parts(kind)
       return ["str", "int"] if kind == "str_int_hash"
       return ["str", "str"] if kind == "str_str_hash"
@@ -157,20 +157,20 @@ module Spinbind
       ["int", "obj"]
     end
 
-    # 配列の要素の JNI の型（Kotlin の external の型と C の型）
+    # JNI array type for elements: [Kotlin external type, C type]
     def self.elem_native(part)
       part == "str" ? ["Array<ByteArray>", "jobjectArray"] : ["LongArray", "jlongArray"]
     end
 
-    # ---- 1 メソッド分（Kotlin の external の宣言、C のグルー、Kotlin の呼び出し） ----
+    # ---- Per entry: Kotlin external declaration, C glue, Kotlin call ----
 
-    # e の引数ごとに、external の引数（Kotlin）、グルーの引数（C）、Kotlin から渡す式、グルーでの変換を作る
+    # Per argument: external params (Kotlin), glue params (C), Kotlin argument expressions and glue conversions
     class Plan
       attr_reader :kparams, :cparams, :kargs, :cdecls, :cpre, :cargs, :cfree, :fences, :late, :cbs
 
       def initialize
-        @late = []   # 呼び出しの直前に置く文（ブロック・Proc のグローバル参照。ほかの引数の準備で失敗しても漏らさない）
-        @cbs = []    # 中継の関数を作るブロック・Proc: [アダプターのクラス名, BlockSig]
+        @late = []   # statements right before the call (block/Proc global refs, so a failure preparing other args cannot leak them)
+        @cbs = []    # blocks/Procs needing a trampoline: [adapter class name, BlockSig]
         @kparams = []
         @cparams = []
         @kargs = []
@@ -234,8 +234,8 @@ module Spinbind
           pl.cargs.push("b#{i}.nil") if nn
           pl.cfree.push("spbj_free_strs(&b#{i});")
         when "proc"
-          # Proc: アダプターのグローバル参照を ctx にして、中継の関数と解放の関数と一緒に渡す。
-          # 解放はネイティブ側が 1 回呼ぶ（コアが Proc を手放した後か、渡す前に呼び出しが失敗したとき）
+          # Proc: pass a global ref to the adapter as ctx, with the trampoline and a release function.
+          # The native side calls release exactly once (after the core drops the Proc, or if the call fails before handing it over)
           cc = cb_class(idx, i)
           pl.cbs.push([cc, t.sig])
           pl.kparams.push("#{a}: #{cc}?")
@@ -290,10 +290,10 @@ module Spinbind
           pl.cargs.push("b#{i}k.nil") if nn
           pl.fences.push(n) if vp == "obj"
         else
-          raise Error, "#{e.ruby_name}: Kotlin はまだ引数の型 `#{t.rbs}` に対応していません"
+          raise Error, "#{e.ruby_name}: Kotlin does not support argument type `#{t.rbs}` yet"
         end
       end
-      # ブロック: 呼び出しの間だけのグローバル参照（ブロックは呼び出したスレッドで呼ばれるが、ローカル参照は使わない）
+      # Block: a global ref held for the duration of the call (the block runs on the calling thread, but a local ref is not used)
       if e.block
         cc = cb_class(idx, "b")
         pl.cbs.push([cc, e.block])
@@ -308,7 +308,7 @@ module Spinbind
       pl
     end
 
-    # 戻り値の external の型（Kotlin）と JNI の型（C）
+    # Return type: [Kotlin external type, JNI C type]
     def self.ret_native(t)
       case t.kind
       when "void" then ["Unit", "void"]
@@ -325,7 +325,7 @@ module Spinbind
       end
     end
 
-    # C: 戻り値の出力引数の宣言、spb 関数に渡す出力引数、成功したときに戻り値を作る文
+    # C: out-param declarations, out-args for the spb function, and statements building the result on success
     def self.ret_c(lib, t)
       decls = []
       args = []
@@ -354,7 +354,7 @@ module Spinbind
         f = { "int_array" => "longs", "float_array" => "doubles", "str_array" => "strs", "obj_array" => "handles" }[t.kind]
         make.push("r = spbj_new_#{f}(env, &out);", "spb_#{lib}_free(out.ptr);")
       when "proc"
-        # 返した Proc の番号（nil なら 0）
+        # Id of the returned Proc (0 for nil)
         decls.push("int64_t out = 0;")
         args.push("&out")
         make.push("r = (jlong)out;")
@@ -379,12 +379,11 @@ module Spinbind
       [decls, args, make]
     end
 
-    # 1 メソッド分のグルー
     def self.jni_entry(config, lib, e, idx)
       pl = plan(e, idx)
       _kt, jt = ret_native(e.ret)
       decls, oargs, make = ret_c(lib, e.ret)
-      # インスタンスメソッドのレシーバ、返した Proc を呼ぶ関数の Proc の番号
+      # Receiver: the handle for instance methods, the Proc id for proc_call
       recv = []
       recv = ["jlong self_"] if e.role == "method" || e.role == "proc_call"
       recv_arg = []
@@ -396,7 +395,7 @@ module Spinbind
       body = ""
       body += ret_init
       body += "  spb_error err = {{0}};\n"
-      # called: ネイティブの関数を呼んだか（呼んだ後の Proc の参照は、ネイティブ側が解放の関数で手放す）
+      # called: whether the native function ran (after that, the native side releases Proc refs via the release function)
       body += "  int called = 0;\n"
       (pl.cdecls + decls).each { |d| body += "  " + d + "\n" }
       body += "  (void)spbj_cls;\n  (void)called;\n"
@@ -414,8 +413,8 @@ module Spinbind
         "JNIEXPORT #{jt} JNICALL #{jni_func(config, "f" + idx.to_s)}(#{cparams.join(", ")}) {\n#{body}}\n"
     end
 
-    # ブロック・Proc の中継の関数。ctx はアダプターのグローバル参照。引数をまとめて、JVM の上で（spbj_run）
-    # アダプターの call を呼び、結果を出力に書く
+    # Block/Proc trampoline. ctx is a global ref to the adapter. Packs the arguments, calls the adapter's
+    # `call` on a JVM thread (spbj_run) and writes the result to the out-param
     def self.cb_c(cc, bsig, e)
       cps = Generator::Shim.sig_c_params(bsig)
       names = cps.map { |d| Generator::Shim.param_name(d) }
@@ -427,13 +426,13 @@ module Spinbind
                 when "float" then "  v[#{i}].d = (jdouble)a->a#{i};\n"
                 when "bool" then "  v[#{i}].z = a->a#{i} ? JNI_TRUE : JNI_FALSE;\n"
                 when "str" then "  v[#{i}].l = spbj_new_bytes(env, a->a#{i}, a->a#{i}_len);\n"
-                # 借りたハンドル（アダプターが retain して包む）
+                # Borrowed handle (the adapter retains and wraps it)
                 else "  v[#{i}].j = (jlong)(intptr_t)a->a#{i};\n"
                 end
       end
       kind = { "void" => "'v'", "int" => "'i'", "float" => "'f'", "bool" => "'b'", "str" => "'s'" }[bsig.ret.kind]
       out = bsig.ret.kind == "void" ? "NULL" : "a->out"
-      what = e.block && cc.end_with?("_b") ? "#{e.ruby_name} のブロック" : "#{e.ruby_name} の Proc"
+      what = e.block && cc.end_with?("_b") ? "#{e.ruby_name} block" : "#{e.ruby_name} Proc"
       fields = cps.map { |d| "  #{d};\n" }.join + "  int32_t rc;\n"
       fill = names.map { |nm| "  a.#{nm} = #{nm};\n" }.join
       "/* #{what} */\ntypedef struct {\n#{fields}} spbj_#{cc}_args;\n\n" \
@@ -468,8 +467,8 @@ module Spinbind
       end
       <<C
 /* Generated by spinbind. Do not edit.
-   Kotlin のバインディング（#{config.kotlin_package}.SpbNative）から呼ばれる JNI のグルー。
-   引数を spb_#{lib}_* の形に組み立てて呼び、戻り値を Java の配列や箱に入れ直す。例外は SpinelException にする */
+   JNI glue called by the Kotlin binding (#{config.kotlin_package}.SpbNative). Converts arguments for
+   spb_#{lib}_*, converts results back to Java arrays/boxes, and throws errors as SpinelException. */
 #include <jni.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -477,11 +476,10 @@ module Spinbind
 #include <string.h>
 #include "#{lib}.h"
 
-/* バイト列（文字列）。nil は Kotlin の null */
+/* Byte string; nil is Kotlin null */
 typedef struct { uint8_t *ptr; size_t len; uint8_t nil; } spbj_buf;
-/* 数・ハンドルの配列（ptr の要素は int64_t / double / void *） */
+/* Array of numbers or handles (elements are int64_t / double / void *) */
 typedef struct { void *ptr; size_t len; uint8_t nil; } spbj_nums;
-/* 文字列の配列 */
 typedef struct { uint8_t **ptrs; size_t *lens; size_t len; uint8_t nil; } spbj_strs;
 
 static void spbj_oom(JNIEnv *env) {
@@ -490,7 +488,7 @@ static void spbj_oom(JNIEnv *env) {
   if (c != NULL) (*env)->ThrowNew(env, c, "spinbind: out of memory");
 }
 
-/* n 個ぶん確保する（0 個でも NULL にしない） */
+/* Never returns NULL for n == 0 */
 static void *spbj_alloc(JNIEnv *env, size_t n, size_t size) {
   void *p = calloc(n == 0 ? 1 : n, size);
   if (p == NULL) spbj_oom(env);
@@ -530,7 +528,7 @@ static int spbj_get_doubles(JNIEnv *env, jdoubleArray a, spbj_nums *o) {
   return !(*env)->ExceptionCheck(env);
 }
 
-/* ハンドル（Kotlin では Long）の配列を void * の配列にする */
+/* Handles (Long in Kotlin) -> void * array */
 static int spbj_get_handles(JNIEnv *env, jlongArray a, spbj_nums *o) {
   o->nil = a == NULL;
   if (a == NULL) return 1;
@@ -555,7 +553,7 @@ static void spbj_free_strs(spbj_strs *s) {
   free(s->lens);
 }
 
-/* byte[] の配列を、文字列の配列（各要素を複製）にする */
+/* byte[][] -> string array (each element copied) */
 static int spbj_get_strs(JNIEnv *env, jobjectArray a, spbj_strs *o) {
   o->nil = a == NULL;
   if (a == NULL) return 1;
@@ -624,7 +622,7 @@ static jobjectArray spbj_new_strs(JNIEnv *env, const spb_list *l) {
   return a;
 }
 
-/* Hash の戻り値（キーの配列と値の配列の組） */
+/* Hash result: a [keys, values] pair of arrays */
 static jobjectArray spbj_new_pair(JNIEnv *env, jobject k, jobject v) {
   if (k == NULL || v == NULL) return NULL;
   jclass oc = (*env)->FindClass(env, "java/lang/Object");
@@ -648,7 +646,7 @@ static jobject spbj_box_long(JNIEnv *env, jlong x) { jvalue v; v.j = x; return s
 static jobject spbj_box_double(JNIEnv *env, double x) { jvalue v; v.d = x; return spbj_box(env, "java/lang/Double", "(D)Ljava/lang/Double;", v); }
 static jobject spbj_box_bool(JNIEnv *env, int x) { jvalue v; v.z = x ? JNI_TRUE : JNI_FALSE; return spbj_box(env, "java/lang/Boolean", "(Z)Ljava/lang/Boolean;", v); }
 
-/* Ruby の例外を SpinelException にして投げる（err は解放する） */
+/* Throws the Ruby error as SpinelException (frees err) */
 static void spbj_throw(JNIEnv *env, spb_error *err) {
   jbyteArray c = spbj_new_bytes(env, err->cls.ptr, err->cls.len);
   jbyteArray m = c == NULL ? NULL : spbj_new_bytes(env, err->msg.ptr, err->msg.len);
@@ -662,19 +660,19 @@ static void spbj_throw(JNIEnv *env, spb_error *err) {
   if (ex != NULL) (*env)->Throw(env, (jthrowable)ex);
 }
 
-/* ---- ブロック・Proc ---- */
+/* ---- Blocks and Procs ---- */
 
 static JavaVM *spbj_vm;
-/* SpbFail（アダプターが失敗を返すときの値）と、戻り値を取り出すメソッド。ブロック・Proc を渡す呼び出しの初めに、
-   JVM のスレッドの上で用意する（JVM につないだだけのスレッドの FindClass は、アプリのクラスを見つけられない）。
-   JNI_OnLoad は使わない（静的ライブラリにも残り、spinbind のライブラリを 2 つ静的リンクすると名前が衝突する） */
+/* SpbFail (what an adapter returns on failure) and the unboxing methods. Looked up at the start of a call that
+   passes a block/Proc, on a JVM thread: FindClass on a merely attached thread cannot see the app's classes.
+   No JNI_OnLoad: it would stay in the static library and clash when two spinbind libraries are linked statically. */
 static jclass spbj_fail_cls;
 static jfieldID spbj_fail_cls_f, spbj_fail_msg_f;
 static jmethodID spbj_long_value, spbj_double_value, spbj_bool_value;
 static int spbj_ready;
 static pthread_mutex_t spbj_init_mu = PTHREAD_MUTEX_INITIALIZER;
 
-/* 失敗したら例外を投げたまま 0 を返す */
+/* Returns 0 with an exception pending on failure */
 static int spbj_init(JNIEnv *env) {
   if (__atomic_load_n(&spbj_ready, __ATOMIC_ACQUIRE)) return 1;
   pthread_mutex_lock(&spbj_init_mu);
@@ -700,10 +698,10 @@ static int spbj_init(JNIEnv *env) {
   return spbj_ready;
 }
 
-/* JVM につながっていないスレッドからの呼び出しを実行する中継スレッド（JVM に daemon としてつないだ pthread）。
-   コアの Thread はワーカーのスレッドの上のファイバー（独自のスタック）で動くので、そこから JVM にはつなげない。
-   依頼したスレッドは終わるまで待つ。空いている中継スレッドが無ければ増やす（Kotlin の関数の中からコアを呼び、
-   そこからまた Proc が呼ばれても止まらないように） */
+/* Bridge threads (pthreads attached to the JVM as daemons) run calls coming from threads not attached to the JVM.
+   Core Threads run as fibers (with their own stacks) on worker threads and cannot attach to the JVM themselves.
+   The requesting thread waits for completion. A new bridge thread is started when none is idle, so a Kotlin
+   function that calls back into the core, which calls a Proc again, does not deadlock. */
 typedef struct spbj_job {
   void (*fn)(JNIEnv *, void *);
   void *arg;
@@ -739,7 +737,7 @@ static void *spbj_bridge_main(void *unused) {
     spbj_head = j->next;
     if (spbj_head == NULL) spbj_tail = NULL;
     pthread_mutex_unlock(&spbj_mu);
-    /* env が無ければ（JVM につなげなかった）実行しない（依頼した側が失敗にする） */
+    /* No env (attach failed): skip; the requester reports the failure */
     if (env != NULL) j->fn(env, j->arg);
     pthread_mutex_lock(&spbj_mu);
     j->ran = env != NULL;
@@ -777,8 +775,8 @@ static int spbj_bridge(void (*fn)(JNIEnv *, void *), void *arg) {
   return j.ran;
 }
 
-/* fn を JVM の上で実行する。このスレッドが JVM のスレッド（ホストの呼び出しの中）ならその場で、
-   そうでなければ中継スレッドで実行する。実行できなければ 0 */
+/* Runs fn on a JVM thread: inline if this thread is attached (inside a host call), otherwise on a bridge thread.
+   Returns 0 if it could not run. */
 static int spbj_run(void (*fn)(JNIEnv *, void *), void *arg) {
   JNIEnv *env = NULL;
   if (spbj_vm == NULL) return 0;
@@ -789,7 +787,7 @@ static int spbj_run(void (*fn)(JNIEnv *, void *), void *arg) {
   return spbj_bridge(fn, arg);
 }
 
-/* spb_#{lib}_alloc で確保した UTF-8（ネイティブ側が解放する） */
+/* UTF-8 allocated with spb_#{lib}_alloc (freed by the native side) */
 static spb_bytes spbj_alloc_bytes(const uint8_t *p, size_t n) {
   spb_bytes b = {0};
   b.ptr = (uint8_t *)spb_#{lib}_alloc(n + 1);
@@ -806,7 +804,7 @@ static int32_t spbj_cb_fail(spb_error *err, const char *msg) {
   return 1;
 }
 
-/* byte[] を spb_#{lib}_alloc の領域に写す（null は空文字列） */
+/* Copies byte[] into spb_#{lib}_alloc memory (null becomes an empty string) */
 static spb_bytes spbj_take_bytes(JNIEnv *env, jbyteArray a) {
   spb_bytes b = {0};
   jsize n = a == NULL ? 0 : (*env)->GetArrayLength(env, a);
@@ -818,8 +816,8 @@ static spb_bytes spbj_take_bytes(JNIEnv *env, jbyteArray a) {
   return b;
 }
 
-/* アダプターの call の結果を出力に書く（kind: v = なし、i / f / b / s = Integer / Float / bool / String）。
-   SpbFail なら Ruby の例外にする */
+/* Writes the adapter's result to out (kind: v = none, i / f / b / s = Integer / Float / bool / String).
+   SpbFail becomes a Ruby exception. */
 static int32_t spbj_cb_finish(JNIEnv *env, jobject r, int kind, void *out, spb_error *err) {
   if ((*env)->ExceptionCheck(env)) {
     (*env)->ExceptionClear(env);
@@ -845,7 +843,7 @@ static int32_t spbj_cb_finish(JNIEnv *env, jobject r, int kind, void *out, spb_e
   return 0;
 }
 
-/* Proc の ctx（アダプターのグローバル参照）を手放す。どのスレッドからも呼ばれうる */
+/* Releases a Proc ctx (global ref to the adapter). May be called from any thread. */
 static void spbj_release_ref_run(JNIEnv *env, void *ctx) {
   (*env)->DeleteGlobalRef(env, (jobject)ctx);
 }
@@ -867,14 +865,14 @@ JNIEXPORT void JNICALL #{jni_func(config, "retain")}(JNIEnv *env, jclass c, jlon
 C
     end
 
-    # ---- Kotlin のソース ----
+    # ---- Kotlin sources ----
 
     def self.generate(config, model)
       lib = config.lib_name
       dir = File.join(config.out_dir, "kotlin")
       src = File.join(dir, "src", config.kotlin_package.gsub(".", "/"))
       Util.mkdir_p(src)
-      # 前回の生成物（.kt）を消す。モジュールやクラスを外したときに古いファイルがコンパイルされないように
+      # Remove previously generated .kt files so stale modules/classes are not compiled
       Dir.children(src).each do |f|
         path = File.join(src, f)
         File.delete(path) if File.file?(path) && f.end_with?(".kt")
@@ -896,7 +894,7 @@ C
       dir
     end
 
-    # Android 向けのライブラリを、jniLibs/<ABI>/ に置く（アプリの jniLibs にそのまま足せる形）
+    # Copy Android libraries to jniLibs/<ABI>/ (ready to add to the app's jniLibs)
     def self.jni_libs(config, dir)
       jl = File.join(dir, "jniLibs")
       Util.run("rm -rf " + Util.shq(jl), true)
@@ -904,7 +902,7 @@ C
         so = File.join(config.out_dir, "native", rid, "lib" + config.lib_name + ".so")
         next unless File.exist?(so)
         Util.mkdir_p(File.join(jl, abi))
-        raise Error, "#{so} を jniLibs に置けませんでした" unless Util.run("cp " + Util.shq(so) + " " + Util.shq(File.join(jl, abi)), true)
+        raise Error, "failed to copy #{so} into jniLibs" unless Util.run("cp " + Util.shq(so) + " " + Util.shq(File.join(jl, abi)), true)
       end
     end
 
@@ -927,18 +925,18 @@ C
 import java.lang.ref.Cleaner
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Ruby 側で raise された例外 */
+/** An exception raised in Ruby */
 public class SpinelException(
-    /** 例外クラス名（ArgumentError など） */
+    /** Exception class name (e.g. ArgumentError) */
     public val className: String,
-    /** 例外メッセージ */
+    /** Exception message */
     public override val message: String,
 ) : RuntimeException("$className: $message") {
-    // JNI のグルーが、UTF-8 のクラス名とメッセージから作る
+    // Built by the JNI glue from the UTF-8 class name and message
     internal constructor(cls: ByteArray, msg: ByteArray) : this(cls.decodeToString(), msg.decodeToString())
 }
 
-/** ネイティブライブラリ（lib#{lib}）の関数。グルー（JNI）が実装する */
+/** Functions of the native library (lib#{lib}), implemented by the JNI glue */
 internal object SpbNative {
     init {
         System.loadLibrary("#{lib}")
@@ -948,7 +946,7 @@ internal object SpbNative {
     @JvmStatic external fun retain(h: Long)
 #{class_of}#{natives}}
 
-/** 公開クラスの new と区別するための印（ハンドルから包むコンストラクタに付ける） */
+/** Marker that distinguishes the wrap-a-handle constructor from the public `new` constructor */
 public class SpbMark internal constructor() {
     internal companion object {
         val mark = SpbMark()
@@ -959,7 +957,7 @@ internal object SpbRuntime {
     val cleaner: Cleaner = Cleaner.create()
 }
 
-/** ハンドル（や返した Proc の番号）を 1 回だけ手放す（Cleaner と close の両方から呼ばれる） */
+/** Releases a handle (or returned Proc id) exactly once; called from both the Cleaner and close() */
 internal class SpbCell(val handle: Long, private val rel: (Long) -> Unit) : Runnable {
     private val done = AtomicBoolean(false)
 
@@ -970,13 +968,13 @@ internal class SpbCell(val handle: Long, private val rel: (Long) -> Unit) : Runn
             try {
                 rel(handle)
             } catch (e: SpinelException) {
-                // Cleaner のスレッドでは投げる先が無い
+                // Nowhere to throw on the Cleaner thread
             }
         }
     }
 }
 
-/** ブロック・Proc として渡した関数が投げたもの。グルーが Ruby の例外（cls / msg）にする */
+/** Something thrown by a function passed as a block/Proc; the glue turns it into a Ruby exception (cls / msg) */
 internal class SpbFail(@JvmField val cls: ByteArray, @JvmField val msg: ByteArray) {
     companion object {
         fun of(e: Throwable): SpbFail =
@@ -988,13 +986,13 @@ internal class SpbFail(@JvmField val cls: ByteArray, @JvmField val msg: ByteArra
     }
 }
 
-/** 借りたハンドルに参照を 1 つ足す（包んだオブジェクトが Cleaner で手放す） */
+/** Adds a reference to a borrowed handle (released by the wrapping object's Cleaner) */
 internal fun spbRetained(h: Long): Long {
     SpbNative.retain(h)
     return h
 }
 
-/** 不正な UTF-8 は置き換えずに EncodingError にする */
+/** Invalid UTF-8 raises EncodingError instead of being replaced */
 internal fun spbStr(b: ByteArray, what: String = "returned from Ruby"): String =
     try {
         b.decodeToString(throwOnInvalidSequence = true)
@@ -1014,9 +1012,9 @@ internal fun <K, V> spbMap(ks: List<K>, vs: List<V>): Map<K, V> {
 KT
     end
 
-    # ブロック・Proc のアダプター。call はグルーから JNI で呼ばれ、結果（Long / Double / Boolean / UTF-8 の ByteArray、
-    # 戻り値が無ければ null）か、投げたものを SpbFail にして返す。ブロックのアダプターは、投げた元のものも覚える
-    # （呼び出しが失敗したら、Kotlin の呼び出し側でそれを投げ直す）
+    # Block/Proc adapters. The glue calls `call` over JNI; it returns the result (Long / Double / Boolean /
+    # UTF-8 ByteArray, or null for no value) or wraps whatever was thrown in SpbFail. Block adapters also keep
+    # the original throwable so the Kotlin caller can rethrow it when the call fails.
     def self.callbacks_kt(config, model)
       body = ""
       natives(model).each_with_index do |e, idx|
@@ -1041,10 +1039,10 @@ KT
                 end
           thrown = block ? "    @Volatile @JvmField var thrown: Throwable? = null\n\n" : ""
           keep = block ? "            if (thrown == null) thrown = e\n" : ""
-          kind = block ? "ブロック" : "Proc"
+          kind = block ? "block" : "Proc"
           body += <<KT
 
-/** `#{e.ruby_name}` の#{kind}（`#{fn_type(bsig)}`） */
+/** `#{e.ruby_name}` #{kind} (`#{fn_type(bsig)}`) */
 internal class #{cc}(private val f: #{fn_type(bsig)}) {
 #{thrown}    fun call(#{ps.join(", ")}): Any? =
         try {
@@ -1059,7 +1057,6 @@ KT
       body == "" ? "" : header(config) + body
     end
 
-    # メソッドが返した Proc を包むクラス。中身は Proc の番号。invoke で呼び、Cleaner か close() で手放す
     def self.procs_kt(config, model, entries)
       body = ""
       entries.each do |e|
@@ -1071,7 +1068,7 @@ KT
         rbs = t.nullable ? t.rbs[1, t.rbs.length - 3] : t.rbs
         body += <<KT
 
-/** `#{e.ruby_name}` が返す Proc（`#{rbs}`）。関数のように呼ぶ（invoke）。GC で回収されるか close() で手放す（コアの GC の対象に戻る） */
+/** Proc returned by `#{e.ruby_name}` (`#{rbs}`). Call it like a function (invoke). Released on GC or close(), making it collectable by the core GC again */
 public class #{name} internal constructor(spbH: Long) : AutoCloseable {
     private val spbCell = SpbCell(spbH) { SpbNative.f#{di}(it) }
     private val spbCleanable = SpbRuntime.cleaner.register(this, spbCell)
@@ -1082,7 +1079,7 @@ public class #{name} internal constructor(spbH: Long) : AutoCloseable {
             return spbCell.handle
         }
 
-    /** Proc をすぐに手放す（以後は呼べない） */
+    /** Releases the Proc now; it cannot be called afterwards */
     public override fun close() {
         spbCleanable.clean()
     }
@@ -1099,14 +1096,14 @@ KT
 
 import java.lang.ref.Reference
 
-/** Ruby の `#{mod}` モジュール */
+/** Ruby module `#{mod}` */
 public object #{mod} {
 #{body.chomp}
 }
 KT
     end
 
-    # 公開クラス。根のクラスがハンドルを持ち、Cleaner で手放す。Ruby の継承は Kotlin のクラスの継承にする
+    # Public class. The root class owns the handle and releases it via a Cleaner; Ruby inheritance maps to Kotlin inheritance
     def self.class_kt(config, model, cls)
       parent = model.parent(cls)
       body = ""
@@ -1116,7 +1113,7 @@ KT
         if e.role == "cmethod"
           cbody += "\n" + indent(func_kt(config, model, e))
         elsif e.role == "ctor"
-          # new: 公開のコンストラクタと、ハンドルを作る companion の関数（companion はクラスメソッドと共有する）
+          # new: a public constructor plus a companion function creating the handle (the companion is shared with class methods)
           ctor, mk = ctor_kt(config, model, e)
           body += "\n" + ctor
           cbody += "\n" + indent(mk)
@@ -1135,7 +1132,7 @@ KT
       head = if parent == ""
                <<KT
 /**
- * Ruby の `#{cls}` クラスのインスタンス（への参照）。GC で回収されるか close() で、Ruby 側の参照を手放す
+ * Reference to an instance of Ruby class `#{cls}`. The Ruby reference is released on GC or close()
  */
 public #{open}class #{cls} internal constructor(spbH: Long, @Suppress("UNUSED_PARAMETER") spbMark: SpbMark) : AutoCloseable {
     private val spbCell = SpbCell(spbH, SpbNative::release)
@@ -1147,17 +1144,17 @@ public #{open}class #{cls} internal constructor(spbH: Long, @Suppress("UNUSED_PA
             return spbCell.handle
         }
 
-    /** Ruby 側の参照をすぐに手放す（以後このオブジェクトは使えない） */
+    /** Releases the Ruby reference now; this object is unusable afterwards */
     public override fun close() {
         spbCleanable.clean()
     }
 
-    /** 同じ Ruby オブジェクトを指しているか（Ruby の `equal?`） */
+    /** Whether both refer to the same Ruby object (Ruby `equal?`) */
     public fun sameObject(other: #{cls}): Boolean = spbHandle == other.spbHandle
 KT
              else
                <<KT
-/** Ruby の `#{cls}` クラス（`#{parent}` の子クラス）のインスタンス（への参照） */
+/** Reference to an instance of Ruby class `#{cls}` (subclass of `#{parent}`) */
 public #{open}class #{cls} internal constructor(spbH: Long, spbMark: SpbMark) : #{parent}(spbH, spbMark) {
 KT
              end
@@ -1169,16 +1166,15 @@ KT
       s.split("\n").map { |l| l == "" ? l : "    " + l }.join("\n") + "\n"
     end
 
-    # new: 公開のコンストラクタ（ハンドルを作って、ハンドルから包むコンストラクタに渡す）と、ハンドルを作る関数
+    # new: the public constructor (creates a handle and passes it to the wrapping constructor) and the handle-creating function
     def self.ctor_kt(config, model, e)
       sig = e.host_params.map { |p| "#{param_name(p)}: #{kt_type(p.ty)}" }
       names = e.host_params.map { |p| param_name(p) }
       rbs = "(#{e.host_params.map { |p| p.ty.rbs }.join(", ")}) -> #{e.ret.rbs}"
-      doc = "    /**\n     * `#{e.ruby_name}`: `#{rbs}`\n     * @throws SpinelException Ruby 側で例外が raise されたとき\n     */\n"
+      doc = "    /**\n     * `#{e.ruby_name}`: `#{rbs}`\n     * @throws SpinelException if Ruby raises an exception\n     */\n"
       [doc + "    public constructor(#{sig.join(", ")}) : this(spbNew(#{names.join(", ")}), SpbMark.mark)\n", func_kt(config, model, e)]
     end
 
-    # 1 メソッド分の関数
     def self.func_kt(config, model, e)
       idx = natives(model).index(e)
       pl = plan(e, idx)
@@ -1199,7 +1195,7 @@ KT
              when "int_array", "float_array" then r.nullable ? "spbR?.toList()" : "spbR.toList()"
              when "str_array" then r.nullable ? "spbR?.let { spbStrs(it) }" : "spbStrs(spbR)"
              when "proc"
-               # 返した Proc の番号（nil なら 0）を、手放すクラスに包む
+               # Wrap the returned Proc id (0 for nil) in its releasing class
                r.nullable ? "if (spbR == 0L) null else #{Names.proc_struct(e)}(spbR)" : "#{Names.proc_struct(e)}(spbR)"
              when "obj"
                if e.role == "ctor"
@@ -1218,13 +1214,13 @@ KT
                       when "int" then "(it[1] as LongArray).toList()"
                       else "(it[1] as LongArray).map { h -> spbWrap#{r.cls}(h) }"
                       end
-               # 値を先に包む（キーの UTF-8 の検査で投げても、包んだ値は Cleaner で手放される）
+               # Wrap values first so they are released by the Cleaner even if key UTF-8 validation throws
                "spbR#{r.nullable ? "?" : ""}.let { val spbV = #{vals}; spbMap(#{keys}, spbV) }"
              end
       fences = pl.fences.map { |n| e.host_params.any? { |p| param_name(p) == n && p.ty.nullable } ? "#{n}?.let { Reference.reachabilityFence(it) }" : "Reference.reachabilityFence(#{n})" }
       fences.unshift("Reference.reachabilityFence(this)") if e.role == "method" || e.role == "proc_call"
       lines = []
-      # ブロック: アダプターに包んで渡す。呼び出しが失敗して、ブロックが投げていれば、その元のものを投げ直す
+      # Block: wrap in the adapter; if the call fails and the block threw, rethrow the original throwable
       lines.push("val spbBlk = #{cb_class(idx, "b")}(#{bn})") if e.block
       if fences.empty? && !e.block
         if conv.nil?
@@ -1245,7 +1241,7 @@ KT
       rbs = "(#{e.host_params.map { |p| p.ty.rbs }.join(", ")}) -> #{r.rbs}"
       code = lines.map { |l| "        " + l }.join("\n") + "\n    }\n"
       if e.role == "ctor"
-        # new: ハンドルを作る private な関数（コンストラクタから呼ぶ）
+        # new: private handle-creating function called by the constructor
         return "    private fun spbNew(#{sig.join(", ")}): Long {\n" + code
       end
       rtype = ""
@@ -1253,10 +1249,10 @@ KT
         rtype = ": " + (r.proc? ? Names.proc_struct(e) + (r.nullable ? "?" : "") : kt_type(r))
       end
       if e.role == "proc_call"
-        return "    /**\n     * Proc を呼ぶ: `#{rbs}`\n     * @throws SpinelException Ruby 側で例外が raise されたとき\n     */\n" \
+        return "    /**\n     * Calls the Proc: `#{rbs}`\n     * @throws SpinelException if Ruby raises an exception\n     */\n" \
                "    public operator fun invoke(#{sig.join(", ")})#{rtype} {\n" + code
       end
-      doc = "    /**\n     * `#{e.ruby_name}`: `#{rbs}`\n     * @throws SpinelException Ruby 側で例外が raise されたとき\n     */\n"
+      doc = "    /**\n     * `#{e.ruby_name}`: `#{rbs}`\n     * @throws SpinelException if Ruby raises an exception\n     */\n"
       name = func_name(e.role == "fn" ? e.meth : e.rmeth)
       jvm = e.role == "method" ? "" : "    @JvmStatic\n"
       doc + jvm + "    public fun #{name}(#{sig.join(", ")})#{rtype} {\n" + code

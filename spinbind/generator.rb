@@ -1,6 +1,6 @@
-# 生成器（spinbind/generator/*.rb）を入れるモジュール。
-#   Shim: 平坦な C ABI の shim（.c と公開ヘッダ）。Rust / Csharp / Swift / Ruby: 各言語のバインディング
-# 各ファイルは module Generator::Xxx と書く（生成するコードのテンプレートの字下げを変えないため）
+# Namespace for the generators (spinbind/generator/*.rb).
+#   Shim: the flat C ABI shim (.c and public header). Rust / Csharp / Swift / Ruby / Kotlin: bindings.
+# Each file uses `module Generator::Xxx` so the code templates keep their indentation.
 module Spinbind
   module Generator
   end

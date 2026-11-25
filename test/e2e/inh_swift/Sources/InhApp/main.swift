@@ -1,6 +1,6 @@
-// 継承とポリモーフィズムを Swift から通す e2e テスト（test/e2e/inh_core）
-// - Ruby の継承は Swift のクラスの継承。Dog は Animal の引数に渡せる
-// - 親の型で返ったものも、実際のクラスのオブジェクトなので as? / is で子として扱える
+// e2e test for inheritance and polymorphism from Swift (test/e2e/inh_core)
+// - Ruby inheritance maps to Swift class inheritance; a Dog can be passed as an Animal
+// - Values returned as the parent type are objects of their actual class (as? / is work)
 import InhCore
 
 do {
@@ -8,21 +8,21 @@ do {
     let cat = try Zoo.cat(n: "tama")
     let pup = try Puppy(name: "chibi")
 
-    // 親のメソッドを子で呼ぶ（Animal#speak は Ruby 側で子の実装に振り分けられる）
+    // Parent methods called on subclasses (Animal#speak dispatches to the subclass in Ruby)
     print("dog: \(try dog.name()) \(try dog.speak()) \(try dog.fetch())")
     print("puppy: \(try pup.name()) \(try pup.speak()) \(try pup.fetch())")
     print("cat: \(try cat.name()) \(try cat.speak())")
     print("hear: \(try Zoo.hear(a: dog)) / \(try Zoo.hear(a: cat)) / \(try Zoo.hear(a: pup))")
     print("walk(puppy): \(try Zoo.walk(d: pup))")
 
-    // 親の型で返ったものを as? / is で調べる
+    // Check values returned as the parent type with as? / is
     let a0 = try Zoo.any(i: 0)
     let a1 = try Zoo.any(i: 1)
     print("is: a0 is Dog=\(a0 is Dog) a1 is Dog=\(a1 is Dog) a1 is Cat=\(a1 is Cat)")
     print("downcast: \(try (a0 as! Dog).fetch())")
     if let _ = a1 as? Dog { print("unexpected Dog") } else { print("not a Dog: \(try a1.name())") }
 
-    // アップキャストと同一性
+    // Upcasts and identity
     let asAnimal: Animal = pup
     print("upcast same object: \(asAnimal.sameObject(pup))")
     print("round trip: \(try (asAnimal as! Puppy).speak())")
@@ -36,7 +36,7 @@ do {
     print("dogs: \(dogs.count) / walk_all: \(try Zoo.walkAll(xs: dogs))")
     print("walk_all(dogs): \(try Zoo.walkAll(xs: [dog, try Dog(name: "x")]))")
     print("cats: \(try Zoo.cats().map { try $0.name() }.joined(separator: ","))")
-    // クラスメソッド。継承したものも子クラスから呼べ、子から呼ぶと Ruby 側も子から呼ぶ
+    // Class methods: inherited ones work on subclasses, and the core sees the call on the subclass
     print("Dog.create is Dog: \(try Dog.create(name: "made") is Dog), Puppy.create is Puppy: \(try Puppy.create(name: "pp") is Puppy)")
     print("Cat.add: \(try Cat.add(a: 2, b: 3)) / Dog.kind: \(try Dog.kind()) / Puppy.kind: \(try Puppy.kind())")
     let num = try Zoo.numbered()

@@ -1,4 +1,4 @@
-# タスク管理: クラスとオブジェクト、ブロック、保存して後で呼ぶ Proc、例外の使用例
+# Todo list: example of classes and objects, blocks, stored Procs and exceptions
 
 class TodoItem
   #: (Integer, String) -> void
@@ -17,7 +17,7 @@ class TodoItem
   #: () -> bool
   def done? = @done
 
-  # 完了にする（TodoList#complete から呼ぶ）
+  # Marks it done (called from TodoList#complete)
   #: () -> void
   def complete
     @done = true
@@ -37,7 +37,7 @@ class TodoList
   #: () -> String
   def name = @name
 
-  # タスクを足して返す。空のタイトルは ArgumentError
+  # Adds a todo and returns it. An empty title raises ArgumentError
   #: (String) -> TodoItem
   def add(title)
     raise ArgumentError, "title must not be empty" if title.empty?
@@ -48,7 +48,7 @@ class TodoList
     task
   end
 
-  # id のタスクを完了にして返す。無ければ KeyError
+  # Completes the todo with this id and returns it. KeyError if missing
   #: (Integer) -> TodoItem
   def complete(id)
     task = @tasks.find { |t| t.id == id }
@@ -58,7 +58,7 @@ class TodoList
     task
   end
 
-  # 未完了のタスクを順にブロックに渡し、その数を返す
+  # Yields each open todo in order and returns their count
   #: () { (TodoItem) -> void } -> Integer
   def each_pending
     n = 0
@@ -70,7 +70,7 @@ class TodoList
     n
   end
 
-  # 変更を知らせる Proc を登録する（保存しておき、add と complete のたびに呼ぶ）
+  # Registers a change listener (stored and called on every add and complete)
   #: (^(String, TodoItem) -> void) -> void
   def on_change(handler)
     @handlers << handler

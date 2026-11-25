@@ -1,10 +1,9 @@
-# Swift のパッケージ（SwiftPM）を生成する。
+# Generates the Swift package (SwiftPM).
 #
-# - bindings/swift/ に Package.swift、C のヘッダを読み込む module map（Sources/C<Module>/）、
-#   安全な API（Sources/<Module>/）を置く
-# - Ruby のモジュールは enum の static func、例外は throws（SpinelError）、nil 許容は Optional
-# - 引数ラベルは Ruby の引数名（snake_case は camelCase）。Integer は Int（64 ビットの環境だけが対象）
-# - ネイティブライブラリは静的リンクする（bindings/native/<rid>/lib<lib>.a）
+# - Package.swift, a module map for the C header (Sources/C<Module>/) and the safe API (Sources/<Module>/)
+# - Ruby modules become enums with static funcs; raise becomes throws (SpinelError); nilable becomes Optional
+# - Argument labels are the Ruby parameter names in camelCase. Integer maps to Int (64-bit targets only)
+# - The native library is linked statically (bindings/native/<rid>/lib<lib>.a)
 module Spinbind
   module Generator::Swift
     KEYWORDS = ["associatedtype", "class", "deinit", "enum", "extension", "fileprivate", "func", "import", "init",
@@ -14,12 +13,12 @@ module Spinbind
                 "throw", "switch", "where", "while", "Any", "as", "await", "false", "is", "nil", "self", "Self",
                 "super", "throws", "true", "try", "async", "some", "any", "consume", "copy", "borrowing", "consuming"]
 
-    # 予約語はバッククォートで囲む
+    # Escape keywords with backticks
     def self.ident(name)
       KEYWORDS.include?(name) ? "`" + name + "`" : name
     end
 
-    # Ruby のメソッド名 -> Swift の関数名（valid? -> isValid、save! -> saveBang）
+    # Ruby method name -> Swift function name (valid? -> isValid, save! -> saveBang)
     def self.func_name(meth)
       return ident("is" + Names.pascal(meth[0, meth.length - 1])) if meth.end_with?("?")
       return ident(Names.camel(meth[0, meth.length - 1]) + "Bang") if meth.end_with?("!")
@@ -30,7 +29,7 @@ module Spinbind
       config.swift_module
     end
 
-    # Swift の型（引数・戻り値）
+    # Swift type for parameters and return values
     def self.sw_type(t)
       base = case t.kind
              when "int" then "Int"
@@ -49,12 +48,12 @@ module Spinbind
              when "str_obj_hash" then "[String: #{t.cls}]"
              when "int_obj_hash" then "[Int: #{t.cls}]"
              when "proc" then "(#{proc_fn_type(t.sig, true)})"
-             else raise Error, "Swift はまだ型 `#{t.rbs}` に対応していません"
+             else raise Error, "Swift does not support type `#{t.rbs}` yet"
              end
       t.nullable ? base + "?" : base
     end
 
-    # ブロック・Proc の引数の Swift の型
+    # Swift type of a block / Proc argument
     def self.block_arg_type(t)
       { "int" => "Int", "float" => "Double", "bool" => "Bool", "str" => "String" }[t.kind] || t.cls
     end
@@ -63,13 +62,13 @@ module Spinbind
       t.kind == "void" ? "Void" : block_arg_type(t)
     end
 
-    # クロージャの型。sendable なら Proc（後でどのスレッドから呼ばれるか分からない）
+    # Closure type. sendable for Procs, which may later be called from any thread
     def self.proc_fn_type(bsig, sendable)
       (sendable ? "@Sendable " : "") + "(#{bsig.params.map { |t| block_arg_type(t) }.join(", ")}) throws -> #{block_ret_type(bsig.ret)}"
     end
 
-    # 中継の @convention(c) クロージャ。state は ctx から取り出す状態（ブロックは SpbBlockState、Proc は SpbProcBox）、
-    # run は状態の実行のメソッド。C の引数の名前は Generator::Shim.sig_c_params と同じ
+    # @convention(c) trampoline closure. state is the type behind ctx (SpbBlockState for blocks, SpbProcBox for Procs),
+    # run is its method to invoke. C parameter names match Generator::Shim.sig_c_params.
     def self.tramp_closure(bsig, state, run)
       names = Generator::Shim.sig_c_params(bsig).map { |d| Generator::Shim.param_name(d) }
       cargs = []
@@ -79,7 +78,7 @@ module Spinbind
                    when "float" then "a#{i}"
                    when "bool" then "a#{i} != 0"
                    when "str" then "try spbDecode(a#{i}, a#{i}_len, \"passed to the block\")"
-                   # 借りたハンドルに参照を 1 つ足して包む（外へ持ち出してよい）
+                   # AddRef the borrowed handle so the wrapper may escape the closure
                    else "spbWrap#{t.cls}(spbRetained(a#{i}!))"
                    end)
       end
@@ -93,8 +92,8 @@ module Spinbind
       "{ #{names.join(", ")} in Unmanaged<#{state}>.fromOpaque(ctx!).takeUnretainedValue().#{run}(err, { f in try f(#{cargs.join(", ")}) }, #{put}) }"
     end
 
-    # 生成先は bindings/swift/<Module>/。SwiftPM はパッケージをディレクトリ名で見分けるので、
-    # bindings/swift/ に直接置くと、アプリのディレクトリ名も swift のときに同じパッケージとみなされてしまう
+    # Output goes to bindings/swift/<Module>/: SwiftPM identifies packages by directory name, so placing it
+    # directly in bindings/swift/ would clash with an app directory also named swift.
     def self.generate(config, model, info)
       mod = module_name(config)
       dir = File.join(config.out_dir, "swift", mod)
@@ -103,7 +102,7 @@ module Spinbind
       src = File.join(dir, "Sources", mod)
       Util.mkdir_p(csrc)
       Util.mkdir_p(src)
-      # 前回の生成物（.swift）を消す。モジュールを外したときに古いファイルがコンパイルされないように
+      # Delete previous .swift output so files for removed modules aren't compiled
       Dir.children(src).each do |f|
         path = File.join(src, f)
         File.delete(path) if File.file?(path) && f.end_with?(".swift")
@@ -128,12 +127,12 @@ module Spinbind
       dir
     end
 
-    # Package.swift。xcframework があればそれを binaryTarget で使う（macOS と iOS）。無ければネイティブライブラリを、
-    # このファイルからの相対位置（../../native/<rid>/）から静的リンクする。unsafeFlags を使うので、アプリからはパスで依存する（.package(path:)）
+    # Package.swift. Uses the xcframework as a binaryTarget when present (macOS / iOS); otherwise links the static
+    # library from ../../native/<rid>/. That path needs unsafeFlags, so apps must depend on it via .package(path:).
     def self.package_swift(config, info)
       mod = module_name(config)
       lib = config.lib_name
-      # iOS 向けのライブラリは、spinbind がその版を最小としてビルドする
+      # spinbind builds the iOS library with this minimum version
       platforms = config.platforms.include?("ios") ? "\n    platforms: [.iOS(\"#{Platform::Ios::MIN_VERSION}\")]," : ""
       <<SW
 // swift-tools-version:5.9
@@ -143,18 +142,18 @@ import Foundation
 
 let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 
-// macOS と iOS では、このディレクトリの C#{mod}.xcframework（spinbind が macOS の上で作る）があればそれを使う。
-// iOS 向けのビルドでも、このマニフェストは macOS の上で評価されるので、iOS は xcframework が必須（下の rid の静的ライブラリは使えない）。
-// binaryTarget なので unsafeFlags が要らず、git の URL で依存しても、Xcode のプロジェクトからでも使える。
-// 静的ライブラリが必要とするシステムライブラリは、隣の C#{mod}.libs から読む
+// On macOS / iOS, use C#{mod}.xcframework (built by spinbind on macOS) if present. The manifest is evaluated
+// on macOS even for iOS builds, so iOS requires the xcframework (the rid static library below won't work).
+// As a binaryTarget it needs no unsafeFlags, so it works via a git URL dependency or from an Xcode project.
+// System libraries required by the static library are read from C#{mod}.libs next to it.
 #if os(macOS)
 let useXCFramework = FileManager.default.fileExists(atPath: here.appendingPathComponent("C#{mod}.xcframework").path)
 #else
 let useXCFramework = false
 #endif
 
-// それ以外（Linux と、xcframework の無い macOS）は、bindings/native/<rid>/lib#{lib}.a を静的リンクする
-// （このファイルからの相対位置）。システムライブラリは同じ場所の #{lib}.libs から読む
+// Otherwise (Linux, or macOS without the xcframework) link bindings/native/<rid>/lib#{lib}.a statically,
+// relative to this file. System libraries are read from #{lib}.libs in the same directory.
 let native = here.appendingPathComponent("../../native").standardized.path
 #if os(Linux) && arch(x86_64)
 let rid = "linux-x64"
@@ -168,8 +167,8 @@ let rid = "osx-x64"
 let rid = "unsupported"
 #endif
 
-// <lib>.libs（静的ライブラリが必要とするシステムライブラリ）から、ライブラリ（-l<名前>）とフレームワーク（-framework <名前>）だけを取り出す。
-// それ以外の語はリンカに渡さない（依存パッケージの ffi_lib から来る値なので、任意のリンカの指定を混ぜさせない）
+// Extract only -l<name> and -framework <name> from <lib>.libs. Anything else is dropped: the values come from
+// dependencies' ffi_lib, so arbitrary linker flags must not get through.
 func readLibs(_ path: String) -> (libs: [String], frameworks: [String]) {
     let ws = ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").split(whereSeparator: { $0.isWhitespace }).map(String.init)
     var libs: [String] = [], frameworks: [String] = []
@@ -204,9 +203,9 @@ let package = Package(
 SW
     end
 
-    # macOS の上で、bindings/native の静的ライブラリから C<Module>.xcframework を作る（ヘッダと module map を入れる）。
-    # 入れるのは macOS（osx-arm64 と osx-x64 の両方があれば lipo で 1 つにまとめる）、iOS の実機（ios-arm64）、
-    # iOS シミュレーター（iossimulator-arm64）のうち、あるもの。xcodebuild が無ければ（コマンドラインツールだけなど）警告して飛ばす
+    # On macOS, builds C<Module>.xcframework (with header and module map) from whichever static libraries exist:
+    # macOS (osx-arm64 + osx-x64 merged with lipo), iOS device (ios-arm64), iOS simulator (iossimulator-arm64).
+    # Warns and skips if xcodebuild is missing (e.g. Command Line Tools only).
     def self.xcframework(config, model, dir, info)
       return unless Util.host_os(config.build_dir) == "macos"
       lib = config.lib_name
@@ -217,7 +216,7 @@ SW
       ios = ["ios-arm64", "iossimulator-arm64"].map { |r| File.join(native, r, file) }.select { |f| File.exist?(f) }
       return if macs.empty? && ios.empty?
       if Util.which("xcodebuild") == ""
-        $stderr.puts "spinbind: 警告: xcodebuild が無いので C#{mod}.xcframework を作りません（Xcode を入れると作れます）"
+        $stderr.puts "spinbind: warning: xcodebuild not found; skipping C#{mod}.xcframework (install Xcode to build it)"
         return
       end
       stage = File.join(config.build_dir, "xcframework")
@@ -230,7 +229,7 @@ SW
       libs = ios.dup
       if macs.length > 1
         a = File.join(stage, file)
-        raise Error, "lipo で静的ライブラリをまとめられませんでした" unless Util.run("lipo -create " + macs.map { |l| Util.shq(l) }.join(" ") + " -output " + Util.shq(a), true)
+        raise Error, "failed to combine the static libraries with lipo" unless Util.run("lipo -create " + macs.map { |l| Util.shq(l) }.join(" ") + " -output " + Util.shq(a), true)
         libs.unshift(a)
       elsif macs.length == 1
         libs.unshift(macs[0])
@@ -239,7 +238,7 @@ SW
       Util.run("rm -rf " + Util.shq(out), true)
       cmd = "xcodebuild -create-xcframework " + libs.map { |l| "-library " + Util.shq(l) + " -headers " + Util.shq(hdrs) }.join(" ") +
             " -output " + Util.shq(out) + " > /dev/null"
-      raise Error, "C#{mod}.xcframework を作れませんでした（xcodebuild -create-xcframework）" unless Util.run(cmd, true)
+      raise Error, "failed to create C#{mod}.xcframework (xcodebuild -create-xcframework)" unless Util.run(cmd, true)
       File.write(File.join(dir, "C" + mod + ".libs"), info.libs.join("\n") + "\n")
       puts "spinbind: " + out
     end
@@ -252,7 +251,7 @@ SW
 import #{cmod}
 import Dispatch
 
-/// 同期版の呼び出しを裏のスレッドで実行して待つ（async 版の関数が使う）
+/// Runs a synchronous call on a background thread and awaits it (used by the async variants)
 @available(macOS 10.15, iOS 13.0, *)
 func spbAsync<T: Sendable>(_ f: @escaping @Sendable () throws -> T) async throws -> T {
     try await withCheckedThrowingContinuation { (c: CheckedContinuation<T, Error>) in
@@ -260,11 +259,11 @@ func spbAsync<T: Sendable>(_ f: @escaping @Sendable () throws -> T) async throws
     }
 }
 
-/// Ruby 側で raise された例外
+/// An exception raised in Ruby
 public struct SpinelError: Error, CustomStringConvertible, Sendable, Equatable {
-    /// 例外クラス名（ArgumentError など）
+    /// The Ruby exception class name (e.g. ArgumentError)
     public let className: String
-    /// 例外メッセージ
+    /// The exception message
     public let message: String
 
     public init(className: String, message: String) {
@@ -275,7 +274,7 @@ public struct SpinelError: Error, CustomStringConvertible, Sendable, Equatable {
     public var description: String { className + ": " + message }
 }
 
-/// 1 回の呼び出しの引数を置くメモリ。free でまとめて解放する（呼ぶ側は defer で free する）
+/// Memory for one call's arguments, freed together by free() (callers defer it)
 final class SpbArgs {
     private var allocs: [UnsafeMutableRawPointer] = []
 
@@ -327,13 +326,13 @@ final class SpbArgs {
     }
 }
 
-/// 借りたハンドルに参照を 1 つ足す（包んだオブジェクトの deinit で release される）
+/// AddRefs a borrowed handle (released by the wrapping object's deinit)
 func spbRetained(_ h: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     spb_#{lib}_retain(h)
     return h
 }
 
-/// spb_#{lib}_alloc で確保して UTF-8 で書く（ネイティブ側がコピーして解放する）
+/// Writes UTF-8 into spb_#{lib}_alloc memory (native code copies and frees it)
 func spbAllocBytes(_ s: String) -> spb_bytes {
     let u = Array(s.utf8)
     guard let p = spb_#{lib}_alloc(u.count)?.assumingMemoryBound(to: UInt8.self) else { return spb_bytes() }
@@ -347,7 +346,7 @@ private func spbSetErr(_ err: UnsafeMutablePointer<spb_error>?, _ cls: String, _
     err.pointee.msg = spbAllocBytes(msg)
 }
 
-/// 投げられたエラーを Ruby の例外のクラス名とメッセージにする（SpinelError はそのクラス、それ以外は RuntimeError）
+/// Converts a thrown error to a Ruby exception class and message (SpinelError keeps its class, others become RuntimeError)
 private func spbSetThrown(_ err: UnsafeMutablePointer<spb_error>?, _ error: Error) {
     if let e = error as? SpinelError {
         spbSetErr(err, e.className, e.message)
@@ -356,7 +355,7 @@ private func spbSetThrown(_ err: UnsafeMutablePointer<spb_error>?, _ error: Erro
     }
 }
 
-/// ブロックとして渡したクロージャと、その実行の状態（1 回の呼び出しの間だけ使う）
+/// A closure passed as a block and its execution state (lives for a single call)
 final class SpbBlockState<F> {
     let f: F
     private var busy = false
@@ -364,7 +363,7 @@ final class SpbBlockState<F> {
 
     init(_ f: F) { self.f = f }
 
-    /// 中継のクロージャから呼ぶ。結果を put で書くか、投げたエラーを Ruby の例外にする（0 = 成功、1 = 例外）
+    /// Called from the trampoline. Writes the result via put, or converts a thrown error (0 = ok, 1 = exception)
     func run<T>(_ err: UnsafeMutablePointer<spb_error>?, _ call: (F) throws -> T, _ put: (T) -> Void) -> Int32 {
         if busy {
             spbSetErr(err, "RuntimeError", "spinbind: the block was called again while it was running")
@@ -382,7 +381,7 @@ final class SpbBlockState<F> {
         }
     }
 
-    /// 呼び出しの後始末。失敗していて、クロージャが投げていれば、その元のエラーを投げ直す
+    /// Post-call cleanup: if the call failed and the closure threw, rethrow the original error
     func done(_ rc: Int32, _ err: inout spb_error) throws {
         if rc != 0, let t = thrown {
             spb_#{lib}_error_free(&err)
@@ -392,13 +391,13 @@ final class SpbBlockState<F> {
     }
 }
 
-/// Proc（コアが保存して後で呼ぶ）として渡したクロージャ。ネイティブ側が解放を呼ぶまで保持される
+/// A closure passed as a Proc (stored by the core, called later). Kept alive until native code releases it
 final class SpbProcBox<F>: @unchecked Sendable {
     let f: F
 
     init(_ f: F) { self.f = f }
 
-    /// 中継のクロージャから呼ぶ（どのスレッドからでも、同時にでも呼ばれうる）
+    /// Called from the trampoline (possibly from any thread, concurrently)
     func run<T>(_ err: UnsafeMutablePointer<spb_error>?, _ call: (F) throws -> T, _ put: (T) -> Void) -> Int32 {
         do {
             put(try call(f))
@@ -410,7 +409,7 @@ final class SpbProcBox<F>: @unchecked Sendable {
     }
 }
 
-/// 返ったハンドルの配列（各ハンドルは参照を 1 つ持つ。呼ぶ側が包む）
+/// Returned handles, each owning one reference (the caller wraps them)
 func spbTakeHandles(_ l: spb_list) -> [UnsafeMutableRawPointer] {
     defer { spb_#{lib}_free(l.ptr) }
     guard let p = l.ptr?.assumingMemoryBound(to: UnsafeMutableRawPointer?.self) else { return [] }
@@ -434,7 +433,7 @@ func spbLossy(_ b: spb_bytes) -> String {
     String(decoding: spbBuffer(b.ptr, b.len), as: UTF8.self)
 }
 
-/// 不正な UTF-8 は置き換えずに EncodingError にする
+/// Throws EncodingError on invalid UTF-8 instead of substituting
 func spbDecode(_ p: UnsafePointer<UInt8>?, _ n: Int, _ what: String = "returned from Ruby") throws -> String {
     let buf = spbBuffer(p, n)
     let s = String(decoding: buf, as: UTF8.self)
@@ -485,27 +484,27 @@ SW
 // Generated by spinbind. Do not edit.
 import C#{module_name(config)}
 
-/// Ruby の `#{mod}` モジュール
+/// The Ruby `#{mod}` module
 public enum #{mod} {
 #{body.chomp}
 }
 SW
     end
 
-    # 公開クラス。根のクラスがハンドルを持ち、deinit で release する。Ruby の継承は Swift のクラスの継承にする。
-    # 各クラスは専用のラベルの指定イニシャライザ（init(spb<Cls>:)）を持つ。指定イニシャライザを宣言したクラスは
-    # 親のイニシャライザを継承しないので、子で親の new（Ruby の親のインスタンスを作る）を呼べてしまうことがない
+    # Exposed class. The root class owns the handle and releases it in deinit; Ruby inheritance maps to Swift's.
+    # Each class has its own labelled designated init (init(spb<Cls>:)); declaring one stops parent initializers
+    # from being inherited, so a subclass can't call the parent's new (which would create a parent instance).
     def self.class_swift(config, model, cls)
       lib = config.lib_name
       parent = model.parent(cls)
       body = ""
       model.members(cls).each do |e|
-        # 公開された祖先にある名前のインスタンスメソッドは継承して使う（Ruby 側で子の実装に振り分けられる）
+        # Instance methods already on an exposed ancestor are inherited (Ruby dispatches to the subclass)
         next if e.role == "method" && model.inherited_member?(cls, e.rmeth)
         body += "\n" + func_swift(lib, model, e)
       end
       final = model.subclasses?(cls) ? "" : "final "
-      # 返ったハンドルを、実際のクラス（一番近い公開クラス）のオブジェクトとして包む
+      # Wrap returned handles as their actual class (nearest exposed class)
       kids = model.self_and_descendants(cls).select { |c| c != cls }
       wrap = if kids.empty?
                "func spbWrap#{cls}(_ h: UnsafeMutableRawPointer) -> #{cls} { #{cls}(spb#{cls}: h) }\n"
@@ -516,7 +515,7 @@ SW
              end
       head = if parent == ""
                <<SW
-/// Ruby の `#{cls}` クラスのインスタンス（への参照）。最後の参照が無くなると、Ruby 側で GC の対象になる
+/// A reference to an instance of the Ruby `#{cls}` class. The object becomes collectable in Ruby when the last reference goes away
 public #{final}class #{cls}: @unchecked Sendable {
     let spbHandle: UnsafeMutableRawPointer
 
@@ -524,12 +523,12 @@ public #{final}class #{cls}: @unchecked Sendable {
 
     deinit { spb_#{lib}_release(spbHandle) }
 
-    /// 同じ Ruby オブジェクトを指しているか（Ruby の `equal?`）
+    /// Whether both refer to the same Ruby object (Ruby's `equal?`)
     public func sameObject(_ other: #{cls}) -> Bool { spbHandle == other.spbHandle }
 SW
              else
                <<SW
-/// Ruby の `#{cls}` クラス（`#{parent}` の子クラス）のインスタンス（への参照）
+/// A reference to an instance of the Ruby `#{cls}` class (subclass of `#{parent}`)
 public #{final}class #{cls}: #{parent}, @unchecked Sendable {
     init(spb#{cls} h: UnsafeMutableRawPointer) { super.init(spb#{parent}: h) }
 SW
@@ -544,7 +543,8 @@ import C#{module_name(config)}
 SW
     end
 
-    # メソッドが返した Proc を包むクラス。中身はファサードの Proc の表の番号。callAsFunction で呼び、deinit で手放す
+    # Wrapper classes for Procs returned by methods. Each holds an id into the facade's Proc table;
+    # callAsFunction calls it, deinit releases it.
     def self.procs_swift(config, model, entries)
       lib = config.lib_name
       body = ""
@@ -556,7 +556,7 @@ SW
         rbs = t.nullable ? t.rbs[1, t.rbs.length - 3] : t.rbs
         body += <<SW
 
-/// `#{e.ruby_name}` が返す Proc（`#{rbs}`）。関数のように呼ぶ（`callAsFunction`）。最後の参照が無くなると手放す（コアの GC の対象に戻る）
+/// The Proc returned by `#{e.ruby_name}` (`#{rbs}`). Call it like a function (`callAsFunction`); released to the core's GC when the last reference goes away
 public final class #{name}: @unchecked Sendable {
     let spbId: Int64
 
@@ -573,18 +573,17 @@ SW
       "// Generated by spinbind. Do not edit.\nimport C#{module_name(config)}\n" + body
     end
 
-    # 祖先が同じ名前・同じ引数の型のクラスメソッドを公開しているか（override にする）
+    # Whether an ancestor exposes a class method with the same name and parameter types (needs override)
     def self.overrides_cmethod?(model, e)
       model.ancestors(e.cls).any? do |a|
         model.members(a).any? { |x| x.role == "cmethod" && x.rmeth == e.rmeth && x.host_params.map { |p| p.ty.rbs } == e.host_params.map { |p| p.ty.rbs } }
       end
     end
 
-    # 1 メソッド分の関数
     def self.func_swift(lib, model, e)
       sig = []
       pre = []
-      late = []   # ネイティブの呼び出しの直前に置く文（Proc の箱。ほかの引数の準備で投げても漏らさない）
+      late = []   # statements right before the native call (Proc boxes, so a throw while preparing other args can't leak them)
       args = []
       needs_args = false
       e.host_params.each do |p|
@@ -615,7 +614,7 @@ SW
           args.push(v, "#{v}Lens", "#{v}Len")
           needs_args = true
         when "str_int_hash", "str_str_hash", "int_int_hash", "int_str_hash"
-          # キーと値を同じ順に並べる
+          # Keys and values must stay in the same order
           pre.push("let #{v}Pairs = Array(#{t.nullable ? "#{n} ?? [:]" : n})")
           if t.kind.start_with?("str_")
             pre.push("let (#{v}K, #{v}KLens, #{v}Len) = spbArgs.strings(#{v}Pairs.map { $0.key })")
@@ -634,8 +633,8 @@ SW
           args.push("#{v}Len")
           needs_args = true
         when "proc"
-          # Proc: クロージャを箱に入れて保持し（passRetained）、中継のクロージャと解放のクロージャと一緒に渡す。
-          # ネイティブ側が、コアが Proc を手放した後か、渡せなかったときに解放を 1 回呼ぶ
+          # Proc: box the closure (passRetained) and pass it with a trampoline and a release closure.
+          # Native code calls release once, after the core drops the Proc or if passing it failed.
           sig.pop
           ft = proc_fn_type(t.sig, true)
           box = "SpbProcBox<#{ft}>"
@@ -655,7 +654,7 @@ SW
           end
           next
         when "obj"
-          # オブジェクトの nil は NULL ハンドル（nil フラグは無い）
+          # nil objects are NULL handles (no nil flag)
           args.push(t.nullable ? "#{n}?.spbHandle" : "#{n}.spbHandle")
           next
         when "obj_array"
@@ -675,12 +674,12 @@ SW
           args.push("#{v}V", "#{v}Len")
           needs_args = true
         else
-          raise Error, "#{e.ruby_name}: Swift はまだ引数の型 `#{t.rbs}` に対応していません"
+          raise Error, "#{e.ruby_name}: Swift does not support argument type `#{t.rbs}` yet"
         end
         args.push(nil_flag) if t.nullable
       end
 
-      # ブロック: エスケープしないクロージャ。呼び出しの間だけ SpbBlockState に入れて ctx にする
+      # Block: a non-escaping closure, held in an SpbBlockState as ctx only for the call
       if e.block
         bn = e.host_params.any? { |p| Names.camel(p.name) == "block" } ? "spbBlock" : "block"
         bft = proc_fn_type(e.block, false)
@@ -695,7 +694,7 @@ SW
       when "void"
         nil
       when "proc"
-        # 返した Proc の番号（nil なら 0）を、deinit で手放すクラスに包む
+        # Wrap the returned Proc id (0 for nil) in a class that releases it in deinit
         outs.push("var spbOut: Int64 = 0")
         args.push("&spbOut")
         ret.push("if spbOut == 0 { return nil }") if r.nullable
@@ -727,7 +726,7 @@ SW
       when "str_int_hash", "str_str_hash", "int_int_hash", "int_str_hash"
         outs.push("var spbOutKeys = spb_list()", "var spbOutVals = spb_list()")
         args.push("&spbOutKeys", "&spbOutVals")
-        # 値を先に取り出す。spbTake* は投げても自分の領域は解放するので、値の取り出しで投げたらキーの領域だけ解放する
+        # Take values first. spbTake* frees its own buffer even when throwing, so only the keys need freeing on failure
         vt = r.kind.end_with?("_str_hash") ? "String" : "Int"
         if r.kind.end_with?("_str_hash")
           ret.push("let spbVals: [#{vt}]",
@@ -737,7 +736,7 @@ SW
         end
         ret.push(r.kind.start_with?("str_") ? "return spbDict(try spbTakeStrings(spbOutKeys), spbVals)" : "return spbDict(spbTakeInts(spbOutKeys), spbVals)")
       when "obj"
-        # 返ったハンドルは参照を 1 つ持っているので、そのまま包む（deinit で release）
+        # The returned handle already owns one reference; wrap it directly (released in deinit)
         outs.push("var spbOut: UnsafeMutableRawPointer? = nil")
         args.push("&spbOut")
         if e.role == "ctor"
@@ -752,13 +751,13 @@ SW
         args.push("&spbOut")
         ret.push("return spbTakeHandles(spbOut).map { spbWrap#{r.cls}($0) }")
       when "str_obj_hash", "int_obj_hash"
-        # 値を先に包む。キーの UTF-8 の検査で投げても、包んだ値は deinit で release される
+        # Wrap values first so they're released by deinit if key UTF-8 validation throws
         outs.push("var spbOutKeys = spb_list()", "var spbOutVals = spb_list()")
         args.push("&spbOutKeys", "&spbOutVals")
         ret.push("let spbVals = spbTakeHandles(spbOutVals).map { spbWrap#{r.cls}($0) }")
         ret.push(r.kind == "str_obj_hash" ? "return spbDict(try spbTakeStrings(spbOutKeys), spbVals)" : "return spbDict(spbTakeInts(spbOutKeys), spbVals)")
       else
-        raise Error, "#{e.ruby_name}: Swift はまだ戻り値の型 `#{r.rbs}` に対応していません"
+        raise Error, "#{e.ruby_name}: Swift does not support return value type `#{r.rbs}` yet"
       end
       if r.nullable && r.kind != "void" && !r.obj? && !r.proc?
         outs.push("var spbOutNil: UInt8 = 0")
@@ -768,7 +767,7 @@ SW
       outs.push("var spbErr = spb_error()")
       args.push("&spbErr")
 
-      # インスタンスメソッドのレシーバ、返した Proc の番号
+      # Receiver for instance methods; Proc id for proc calls
       args.unshift("spbHandle") if e.role == "method"
       args.unshift("spbId") if e.role == "proc_call"
       lines = []
@@ -780,32 +779,32 @@ SW
       lines.concat(late)
       lines.push("let spbRc = #{Names.shim_func(lib, e)}(#{args.join(", ")})")
       if e.block
-        # 呼び出しが失敗して、クロージャが投げていれば、その元のエラーを投げ直す
+        # Rethrows the closure's original error if the call failed because of it
         lines.push("try spbBlk.done(spbRc, &spbErr)")
       else
         lines.push("try spbCheck(spbRc, &spbErr)")
       end
       lines.concat(ret)
       if e.block
-        # withoutActuallyEscaping: クロージャを呼び出しの間だけ状態に入れる（呼び出しの後に残っていれば実行時に止まる）
+        # withoutActuallyEscaping lets the state hold the closure for the call (traps at runtime if it outlives it)
         lines = ["return try withoutActuallyEscaping(#{bn}) { spbF in", "    let spbBlk = SpbBlockState(spbF)"] +
                 lines.map { |l| "    " + l } + ["}"]
       end
       rtype = r.void? ? "" : " -> " + (r.proc? ? Names.proc_struct(e) + (r.nullable ? "?" : "") : sw_type(r))
       rbs = "(#{e.host_params.map { |p| p.ty.rbs }.join(", ")}) -> #{r.rbs}"
-      doc = "    /// `#{e.ruby_name}`: `#{rbs}`\n    /// - Throws: Ruby 側で例外が raise されたとき `SpinelError`\n"
+      doc = "    /// `#{e.ruby_name}`: `#{rbs}`\n    /// - Throws: `SpinelError` when Ruby raises an exception\n"
       code = lines.map { |l| "        " + l }.join("\n") + "\n    }\n"
       if e.role == "ctor"
-        # new: ハンドルを作る private な static func と、それを包む convenience init
+        # new: a private static func creates the handle and a convenience init wraps it
         labels = e.host_params.map { |p| l = Names.camel(p.name); "#{ident(l)}: #{ident(l)}" }
         return doc + "    public convenience init(#{sig.join(", ")}) throws {\n" \
                      "        self.init(spb#{e.cls}: try #{e.cls}.spbNew(#{labels.join(", ")}))\n    }\n\n" \
                      "    private static func spbNew(#{sig.join(", ")}) throws -> UnsafeMutableRawPointer {\n" + code
       end
       if e.role == "proc_call"
-        # 関数のように呼ぶ（ラベルなし）
+        # Called like a function (no labels)
         sig2 = sig.map { |x| "_ " + x }
-        return "    /// Proc を呼ぶ: `#{rbs}`\n    /// - Throws: Ruby 側で例外が raise されたとき `SpinelError`\n" \
+        return "    /// Calls the Proc: `#{rbs}`\n    /// - Throws: `SpinelError` when Ruby raises an exception\n" \
                "    public func callAsFunction(#{sig2.join(", ")}) throws#{rtype} {\n" + code
       end
       name = func_name(e.role == "fn" ? e.meth : e.rmeth)
@@ -815,12 +814,12 @@ SW
            else "public static func"
            end
       out = doc + "    #{kw} #{name}(#{sig.join(", ")}) throws#{rtype} {\n" + code
-      # async 版: 同じ名前で async throws。裏のスレッドで同期版を呼んで待つ（async の文脈では Swift がこちらを選ぶ）。
-      # ブロックを取るものは作らない（ブロックは呼び出したスレッドで動く約束なので、裏のスレッドで動かす async 版と合わない）
+      # Async overload with the same name (Swift picks it in async contexts); runs the sync version on a background
+      # thread. Skipped for block-taking methods (blocks are promised to run on the calling thread).
       return out if e.block
       labels = e.host_params.map { |p| l = Names.camel(p.name); "#{ident(l)}: #{ident(l)}" }
       recv = e.role == "method" ? "self." : "Self."
-      out + "\n    /// `#{e.ruby_name}` の async 版（裏のスレッドで呼んで待つ）\n" \
+      out + "\n    /// Async version of `#{e.ruby_name}` (runs on a background thread and awaits)\n" \
             "    @available(macOS 10.15, iOS 13.0, *)\n" \
             "    #{kw} #{name}(#{sig.join(", ")}) async throws#{rtype} {\n" \
             "        try await spbAsync { try #{recv}#{name}(#{labels.join(", ")}) }\n    }\n"

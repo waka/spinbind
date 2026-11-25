@@ -1,8 +1,9 @@
-# spinel --ext-entry が出力する契約ヘッダ（.h）を読む。
+# Parses the contract header (.h) emitted by spinel --ext-entry.
+# Each line declares one function, e.g.
 #
 #   sp_int sp_Hoge_s_add(sp_int lv_a, sp_int lv_b);
 #
-# のような 1 行 1 関数の宣言を、関数名・戻り値の型・引数の (型, 名前) に分解する。
+# and is split into name, return type and (type, name) params.
 module Spinbind
   class CFunc
     attr_reader :name, :ret, :params   # params: [[ctype, name], ...]
@@ -15,7 +16,7 @@ module Spinbind
   end
 
   module Contract
-    # ヘッダの本文から関数宣言を集める（名前 => CFunc）
+    # Returns { name => CFunc }.
     def self.parse(text)
       funcs = {}
       text.split("\n").each do |raw|
@@ -26,7 +27,7 @@ module Spinbind
         next if open.nil?
         head = line[0, open].strip
         args = line[open + 1, line.length - open - 3]
-        # 関数ポインタを取る宣言（init の _try ヘルパー）はエントリではないので読まない
+        # Declarations taking a function pointer (init's _try helper) are not entries.
         next if args.include?("(")
         sp = split_decl(head)
         next if sp.nil?
@@ -34,7 +35,7 @@ module Spinbind
         if args.strip != "void" && args.strip != ""
           args.split(",").each do |a|
             pd = split_decl(a.strip)
-            raise Error, "契約ヘッダの引数を読めません: #{line}" if pd.nil?
+            raise Error, "cannot read an argument in the contract header: #{line}" if pd.nil?
             params.push([pd[0], pd[1]])
           end
         end
@@ -43,7 +44,7 @@ module Spinbind
       funcs
     end
 
-    # "sp_String * lv_s" を ["sp_String*", "lv_s"] に分ける（型の空白は正規化する）
+    # "sp_String * lv_s" -> ["sp_String*", "lv_s"] (normalizes whitespace in the type).
     def self.split_decl(s)
       j = s.length - 1
       while j >= 0 && ident_char?(s[j])
@@ -64,7 +65,7 @@ module Spinbind
       (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c == "_"
     end
 
-    # Ruby のメソッド名から契約ヘッダ上の関数名を作る（spinel の命名規則に合わせる）
+    # Contract header function name for a Ruby method, following Spinel's naming.
     def self.c_func_name(mod, meth)
       m = meth
       m = m[0, m.length - 1] + "_p" if m.end_with?("?")

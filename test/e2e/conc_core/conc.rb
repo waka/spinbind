@@ -1,11 +1,11 @@
-# concurrent（ホストからの呼び出しを並行に実行する）の e2e テスト用のコア。
-# 呼び出しが同時に走るので、共有する状態は Mutex で守る
+# Core for the concurrent e2e test (host calls run in parallel).
+# Calls run at the same time, so shared state is guarded by a Mutex
 module Conc
   @lock = Mutex.new
   @handlers = []
   @fired = 0
 
-  # I/O の待ちの代わり（この間もほかの呼び出しが進む）
+  # Stands in for an I/O wait (other calls make progress meanwhile)
   #: (Integer) -> Integer
   def self.work(ms)
     sleep(ms / 1000.0)
@@ -21,7 +21,7 @@ module Conc
     x
   end
 
-  # ブロックは呼び出したホストのスレッドで動く
+  # The block runs on the calling host thread
   #: (Integer) { (Integer) -> Integer } -> Integer
   def self.map_sum(n)
     t = 0
@@ -33,7 +33,7 @@ module Conc
     t
   end
 
-  # ブロックを呼ぶ合間に待つ（その間もほかの呼び出しが進む）
+  # Waits between block calls (other calls make progress meanwhile)
   #: (Integer, Integer) { (Integer) -> void } -> Integer
   def self.slow_each(n, ms)
     i = 0
@@ -53,7 +53,7 @@ module Conc
     end
   end
 
-  # 呼び出しの中で Proc を呼ぶ（呼び出したホストのスレッドで動く）
+  # Calls the Proc within the call (runs on the calling host thread)
   #: (Integer) -> Integer
   def self.emit(x)
     hs = @lock.synchronize { @handlers.dup }
@@ -61,7 +61,7 @@ module Conc
     hs.length
   end
 
-  # コアの Thread から、後で Proc を呼ぶ
+  # Calls the Proc later from a core Thread
   #: (Integer, Integer) -> Integer
   def self.emit_later(ms, x)
     Thread.new do
@@ -77,7 +77,7 @@ module Conc
   def self.fired = @lock.synchronize { @fired }
 end
 
-# 複数のスレッドから同時に使うオブジェクト（中を Mutex で守る）
+# Object used from several threads at once (guarded by a Mutex)
 class Counter
   #: () -> void
   def initialize

@@ -2,7 +2,7 @@
 import CHogeCore
 import Dispatch
 
-/// 同期版の呼び出しを裏のスレッドで実行して待つ（async 版の関数が使う）
+/// Runs a synchronous call on a background thread and awaits it (used by the async variants)
 @available(macOS 10.15, iOS 13.0, *)
 func spbAsync<T: Sendable>(_ f: @escaping @Sendable () throws -> T) async throws -> T {
     try await withCheckedThrowingContinuation { (c: CheckedContinuation<T, Error>) in
@@ -10,11 +10,11 @@ func spbAsync<T: Sendable>(_ f: @escaping @Sendable () throws -> T) async throws
     }
 }
 
-/// Ruby 側で raise された例外
+/// An exception raised in Ruby
 public struct SpinelError: Error, CustomStringConvertible, Sendable, Equatable {
-    /// 例外クラス名（ArgumentError など）
+    /// The Ruby exception class name (e.g. ArgumentError)
     public let className: String
-    /// 例外メッセージ
+    /// The exception message
     public let message: String
 
     public init(className: String, message: String) {
@@ -25,7 +25,7 @@ public struct SpinelError: Error, CustomStringConvertible, Sendable, Equatable {
     public var description: String { className + ": " + message }
 }
 
-/// 1 回の呼び出しの引数を置くメモリ。free でまとめて解放する（呼ぶ側は defer で free する）
+/// Memory for one call's arguments, freed together by free() (callers defer it)
 final class SpbArgs {
     private var allocs: [UnsafeMutableRawPointer] = []
 
@@ -77,13 +77,13 @@ final class SpbArgs {
     }
 }
 
-/// 借りたハンドルに参照を 1 つ足す（包んだオブジェクトの deinit で release される）
+/// AddRefs a borrowed handle (released by the wrapping object's deinit)
 func spbRetained(_ h: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer {
     spb_hoge_core_retain(h)
     return h
 }
 
-/// spb_hoge_core_alloc で確保して UTF-8 で書く（ネイティブ側がコピーして解放する）
+/// Writes UTF-8 into spb_hoge_core_alloc memory (native code copies and frees it)
 func spbAllocBytes(_ s: String) -> spb_bytes {
     let u = Array(s.utf8)
     guard let p = spb_hoge_core_alloc(u.count)?.assumingMemoryBound(to: UInt8.self) else { return spb_bytes() }
@@ -97,7 +97,7 @@ private func spbSetErr(_ err: UnsafeMutablePointer<spb_error>?, _ cls: String, _
     err.pointee.msg = spbAllocBytes(msg)
 }
 
-/// 投げられたエラーを Ruby の例外のクラス名とメッセージにする（SpinelError はそのクラス、それ以外は RuntimeError）
+/// Converts a thrown error to a Ruby exception class and message (SpinelError keeps its class, others become RuntimeError)
 private func spbSetThrown(_ err: UnsafeMutablePointer<spb_error>?, _ error: Error) {
     if let e = error as? SpinelError {
         spbSetErr(err, e.className, e.message)
@@ -106,7 +106,7 @@ private func spbSetThrown(_ err: UnsafeMutablePointer<spb_error>?, _ error: Erro
     }
 }
 
-/// ブロックとして渡したクロージャと、その実行の状態（1 回の呼び出しの間だけ使う）
+/// A closure passed as a block and its execution state (lives for a single call)
 final class SpbBlockState<F> {
     let f: F
     private var busy = false
@@ -114,7 +114,7 @@ final class SpbBlockState<F> {
 
     init(_ f: F) { self.f = f }
 
-    /// 中継のクロージャから呼ぶ。結果を put で書くか、投げたエラーを Ruby の例外にする（0 = 成功、1 = 例外）
+    /// Called from the trampoline. Writes the result via put, or converts a thrown error (0 = ok, 1 = exception)
     func run<T>(_ err: UnsafeMutablePointer<spb_error>?, _ call: (F) throws -> T, _ put: (T) -> Void) -> Int32 {
         if busy {
             spbSetErr(err, "RuntimeError", "spinbind: the block was called again while it was running")
@@ -132,7 +132,7 @@ final class SpbBlockState<F> {
         }
     }
 
-    /// 呼び出しの後始末。失敗していて、クロージャが投げていれば、その元のエラーを投げ直す
+    /// Post-call cleanup: if the call failed and the closure threw, rethrow the original error
     func done(_ rc: Int32, _ err: inout spb_error) throws {
         if rc != 0, let t = thrown {
             spb_hoge_core_error_free(&err)
@@ -142,13 +142,13 @@ final class SpbBlockState<F> {
     }
 }
 
-/// Proc（コアが保存して後で呼ぶ）として渡したクロージャ。ネイティブ側が解放を呼ぶまで保持される
+/// A closure passed as a Proc (stored by the core, called later). Kept alive until native code releases it
 final class SpbProcBox<F>: @unchecked Sendable {
     let f: F
 
     init(_ f: F) { self.f = f }
 
-    /// 中継のクロージャから呼ぶ（どのスレッドからでも、同時にでも呼ばれうる）
+    /// Called from the trampoline (possibly from any thread, concurrently)
     func run<T>(_ err: UnsafeMutablePointer<spb_error>?, _ call: (F) throws -> T, _ put: (T) -> Void) -> Int32 {
         do {
             put(try call(f))
@@ -160,7 +160,7 @@ final class SpbProcBox<F>: @unchecked Sendable {
     }
 }
 
-/// 返ったハンドルの配列（各ハンドルは参照を 1 つ持つ。呼ぶ側が包む）
+/// Returned handles, each owning one reference (the caller wraps them)
 func spbTakeHandles(_ l: spb_list) -> [UnsafeMutableRawPointer] {
     defer { spb_hoge_core_free(l.ptr) }
     guard let p = l.ptr?.assumingMemoryBound(to: UnsafeMutableRawPointer?.self) else { return [] }
@@ -184,7 +184,7 @@ func spbLossy(_ b: spb_bytes) -> String {
     String(decoding: spbBuffer(b.ptr, b.len), as: UTF8.self)
 }
 
-/// 不正な UTF-8 は置き換えずに EncodingError にする
+/// Throws EncodingError on invalid UTF-8 instead of substituting
 func spbDecode(_ p: UnsafePointer<UInt8>?, _ n: Int, _ what: String = "returned from Ruby") throws -> String {
     let buf = spbBuffer(p, n)
     let s = String(decoding: buf, as: UTF8.self)

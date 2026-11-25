@@ -1,17 +1,17 @@
-# 平坦な C ABI の shim（.c と公開ヘッダ .h）を生成する。
+# Generates the flat C ABI shim (.c and the public header .h).
 #
-# ホスト（Rust / C#）から見える型は C の基本型・ポインタ・長さだけにして、
-# Spinel ランタイムの型（sp_String など）・GC・例外（longjmp）はすべて shim の中で扱う。
+# Hosts only see C scalars, pointers and lengths; Spinel runtime types (sp_String etc.),
+# the GC and exceptions (longjmp) are all handled inside the shim.
 #
-#   - 呼び出しはグローバル mutex で直列化する。スレッドを使うコア（-DSP_THREADS）では
-#     専用のディスパッチスレッドで実行し、ホストのスレッドは Spinel に触れない
-#   - 初回呼び出しで init を実行する。init が raise したら以後の呼び出しはその例外を返す
-#   - エントリ本体は init の _try ヘルパーの中で実行し、raise を C の中で止める
-#   - 引数は shim 内で Spinel の値に組み立て、呼び出し中は GC root に登録する
-#   - 戻り値は GC ヒープから malloc 領域へコピーして返す（ホストが <lib>_free で解放）
+#   - Calls are serialized by a global mutex. With a threaded core (-DSP_THREADS) they run on
+#     a dedicated dispatch thread, so host threads never touch Spinel
+#   - The first call runs init; if init raises, every later call returns that exception
+#   - Entry bodies run inside the init's _try helper so raises stop in C
+#   - Arguments are built into Spinel values in the shim and GC-rooted for the call
+#   - Return values are copied from the GC heap to malloc memory (host frees with <lib>_free)
 module Spinbind
   module Generator::Shim
-    # 引数の C 宣言（ホスト側 ABI）
+    # C declarations of an argument (host-side ABI)
     def self.in_params(p)
       n = p.name
       t = p.ty
@@ -31,14 +31,14 @@ module Spinbind
             when "str_obj_hash" then ["const uint8_t *const *#{n}_keys", "const size_t *#{n}_key_lens", "void *const *#{n}_vals", "size_t #{n}_len"]
             when "int_obj_hash" then ["const int64_t *#{n}_keys", "void *const *#{n}_vals", "size_t #{n}_len"]
             when "int_str_hash" then ["const int64_t *#{n}_keys", "const uint8_t *const *#{n}_vals", "const size_t *#{n}_val_lens", "size_t #{n}_len"]
-            else raise Error, "内部エラー: 未対応の引数型 #{t.kind}"
+            else raise Error, "internal error: unsupported argument type #{t.kind}"
             end
-      # オブジェクトの nil は NULL ハンドルで表すので、nil フラグは付けない
+      # An object nil is a NULL handle, so it needs no nil flag
       out.push("uint8_t #{n}_nil") if t.nullable && !t.obj?
       out
     end
 
-    # 戻り値の出力引数の C 宣言
+    # C declarations of the return value's out parameters
     def self.out_params(t)
       out = case t.kind
             when "void" then []
@@ -58,20 +58,20 @@ module Spinbind
       ps = []
       e.own_params.each do |p|
         if p.ty.proc?
-          # Proc: ホストの関数、その関数に渡す状態、状態を解放する関数（コアが Proc を手放したときに 1 回呼ぶ）
+          # Proc: host function, its state, and a release function called once when the core drops the Proc
           ps.push("#{proc_type(lib, e, p)} #{p.name}", "void *#{p.name}_ctx", "spb_release_fn #{p.name}_release")
         else
           ps.concat(in_params(p))
         end
       end
-      # ブロック: ホストの関数と、その関数に渡す状態
+      # Block: host function and its state
       ps.push("#{block_type(lib, e)} spb_blk", "void *spb_blk_ctx") if e.block
       ps.concat(out_params(e.ret))
       ps.push("spb_error *spb_err")
       ps
     end
 
-    # "const uint8_t *const *name" から名前だけを取り出す
+    # Extracts the name from e.g. "const uint8_t *const *name"
     def self.param_name(decl)
       j = decl.length - 1
       j -= 1 while j >= 0 && Contract.ident_char?(decl[j])
@@ -82,7 +82,7 @@ module Spinbind
       "SPB_API int32_t #{Names.shim_func(lib, e)}(#{all_params(lib, e).join(", ")})"
     end
 
-    # ---- 公開ヘッダ ----
+    # ---- Public header ----
 
     def self.header(lib, model)
       guard = "SPINBIND_" + lib.upcase + "_H"
@@ -108,45 +108,45 @@ extern "C" {
 
 #ifndef SPB_TYPES_DEFINED
 #define SPB_TYPES_DEFINED
-/* バイト列。ptr は malloc 領域で、末尾に NUL を 1 バイト余分に持つ（len には含まない） */
+/* Byte string. ptr is malloc'd with one extra trailing NUL (not counted in len) */
 typedef struct { uint8_t *ptr; size_t len; } spb_bytes;
-/* 配列。ptr の要素型は戻り値の型で決まる（int64_t / double / spb_bytes）。
-   spb_bytes の配列は文字列の中身まで 1 つの領域にまとめてあり、ptr を解放すれば全部解放される */
+/* Array. The element type of ptr depends on the return type (int64_t / double / spb_bytes).
+   An spb_bytes array holds the string contents in the same block, so freeing ptr frees everything */
 typedef struct { void *ptr; size_t len; } spb_list;
-/* Ruby の例外。cls はクラス名、msg はメッセージ */
+/* Ruby exception: class name and message */
 typedef struct { spb_bytes cls; spb_bytes msg; } spb_error;
 #endif
 #ifndef SPB_RELEASE_FN_DEFINED
 #define SPB_RELEASE_FN_DEFINED
-/* Proc 型の引数の状態を解放する関数。コアが Proc を手放した後（GC で回収されたとき）に、どこかのスレッドで 1 回呼ばれる。
-   プロセスの終了中は呼ばれない */
+/* Releases a Proc argument's state. Called once, on an arbitrary thread, after the core drops the Proc
+   (when the GC collects it). Not called during process exit */
 typedef void (*spb_release_fn)(void *ctx);
 #endif
 
-/* 戻り値: 0 = 成功、1 = 例外（spb_err に内容。spb_#{lib}_error_free で解放）
-   オブジェクトは void * のハンドルで受け渡す（nil は NULL） */
+/* Returns 0 on success, 1 on exception (details in spb_err; free with spb_#{lib}_error_free).
+   Objects are passed as void * handles (nil is NULL) */
 C
       model.entries.each do |e|
         if e.block
           bsig = "(#{e.block.params.map { |t| t.rbs }.join(", ")}) -> #{e.block.ret.rbs}"
-          out += "\n/* #{e.ruby_name} のブロック #{bsig}。0 = 成功、1 = 例外（err の cls / msg は spb_#{lib}_alloc で確保する） */\n"
+          out += "\n/* Block of #{e.ruby_name} #{bsig}. 0 = success, 1 = exception (allocate err's cls / msg with spb_#{lib}_alloc) */\n"
           out += "typedef int32_t (*#{block_type(lib, e)})(#{block_c_params(e).join(", ")});\n"
         end
         e.own_params.each do |p|
           next unless p.ty.proc?
-          nil_note = p.ty.nullable ? "。nil を渡すときは #{p.name}・#{p.name}_ctx・#{p.name}_release をすべて NULL にする" : ""
-          out += "\n/* #{e.ruby_name} の引数 #{p.name} #{p.ty.rbs}（コアが保存して後で呼ぶ）。0 = 成功、1 = 例外" \
-                 "（err の cls / msg は spb_#{lib}_alloc で確保する）#{nil_note} */\n"
+          nil_note = p.ty.nullable ? ". To pass nil, set #{p.name}, #{p.name}_ctx and #{p.name}_release all to NULL" : ""
+          out += "\n/* Argument #{p.name} #{p.ty.rbs} of #{e.ruby_name} (the core stores it and calls it later). 0 = success, 1 = exception" \
+                 " (allocate err's cls / msg with spb_#{lib}_alloc)#{nil_note} */\n"
           out += "typedef int32_t (*#{proc_type(lib, e, p)})(#{sig_c_params(p.ty.sig).join(", ")});\n"
         end
         sig = "(#{e.own_params.map { |p| p.ty.rbs }.join(", ")})#{e.block ? " { ... }" : ""} -> #{e.ret.rbs}"
         note = ""
         if e.ret.proc?
-          note = "\n   戻り値は返した Proc の番号（#{e.ret.nullable ? "nil なら 0。" : ""}#{Names.shim_func(lib, model.proc_fn(e, "proc_call"))} で呼び、" \
-                 "使い終わったら #{Names.shim_func(lib, model.proc_fn(e, "proc_drop"))} で手放す）"
+          note = "\n   Returns the id of the returned Proc (#{e.ret.nullable ? "0 for nil; " : ""}call it with #{Names.shim_func(lib, model.proc_fn(e, "proc_call"))}, " \
+                 "drop it with #{Names.shim_func(lib, model.proc_fn(e, "proc_drop"))} when done)"
         end
         if e.proc_fn?
-          sig = e.role == "proc_call" ? "(番号, #{e.params[1, e.params.length - 1].map { |p| p.ty.rbs }.join(", ")}) -> #{e.ret.rbs}" : "(番号) -> void"
+          sig = e.role == "proc_call" ? "(id, #{e.params[1, e.params.length - 1].map { |p| p.ty.rbs }.join(", ")}) -> #{e.ret.rbs}" : "(id) -> void"
         end
         out += "\n/* #{e.ruby_name}: #{sig}#{note} */\n"
         out += prototype(lib, e) + ";\n"
@@ -154,15 +154,15 @@ C
       out += class_header(lib, model)
       out += <<C
 
-/* 戻り値として受け取った spb_bytes / spb_list の ptr を解放する */
+/* Frees the ptr of a returned spb_bytes / spb_list */
 SPB_API void spb_#{lib}_free(void *ptr);
-/* ブロックの戻り値の文字列と、ブロックが返す例外の cls / msg を確保する（ライブラリが解放する） */
+/* Allocates a block's returned string and its exception cls / msg (the library frees them) */
 SPB_API void *spb_#{lib}_alloc(size_t n);
-/* オブジェクトのハンドル（void *）。戻り値で受け取ったハンドルは参照を 1 つ持っている。
-   使い終わったら release する。複製するときは retain する */
+/* Object handles (void *). A returned handle owns one reference: release it when done,
+   retain it when duplicating */
 SPB_API void spb_#{lib}_retain(void *handle);
 SPB_API void spb_#{lib}_release(void *handle);
-/* spb_error の中身を解放する */
+/* Frees the contents of an spb_error */
 SPB_API void spb_#{lib}_error_free(spb_error *err);
 
 #ifdef __cplusplus
@@ -174,16 +174,16 @@ C
       out
     end
 
-    # ---- 実装 ----
+    # ---- Implementation ----
 
-    # concurrent: 0 なら呼び出しを 1 本ずつ実行する。正の数なら、コアの中の Spinel の Thread の組で並行に実行する
-    # （その数が Thread の数の上限。ファサードの SpinbindPool と組で動く）
+    # concurrent: 0 runs calls one at a time; a positive value runs them in parallel on a pool of Spinel
+    # Threads in the core (the value caps the Thread count; works with the facade's SpinbindPool)
     def self.source(lib, model, core_header, concurrent = 0)
-      conc = concurrent > 0 ? "/* ホストからの呼び出しを並行に実行する（[spinbind] concurrent。値は pool の Thread の数の上限） */\n#define SPB_CONCURRENT #{concurrent}\n" : ""
+      conc = concurrent > 0 ? "/* Run host calls in parallel ([spinbind] concurrent; the value caps the pool's Thread count) */\n#define SPB_CONCURRENT #{concurrent}\n" : ""
       out = <<C
 /* Generated by spinbind. Do not edit. */
 #{conc}#if defined(_WIN32)
-#  define SPB_API            /* Windows では .def ファイルで公開する */
+#  define SPB_API            /* exported via the .def file on Windows */
 #else
 #  define SPB_API __attribute__((visibility("default")))
 #endif
@@ -196,15 +196,15 @@ C
 #include <stdio.h>
 #include <string.h>
 
-/* 呼び出しを 1 本ずつにするロック（concurrent では使わない） */
+/* Serializes calls (unused with concurrent) */
 #ifndef SPB_CONCURRENT
 static pthread_mutex_t spb__lock = PTHREAD_MUTEX_INITIALIZER;
 #endif
-static int spb__state;            /* 0: 未初期化, 1: 初期化済み, 2: 初期化で例外 */
+static int spb__state;            /* 0: uninitialized, 1: initialized, 2: init raised */
 static char *spb__init_cls, *spb__init_msg;
 
-/* concurrent では、呼び出しが同時に走るので、使ってすぐ Spinel が写し取る領域は OS スレッドごとに持つ
-   （書いてから Spinel が写すまでの間に、同じ worker の別の Thread に切り替わることはない） */
+/* With concurrent, buffers that Spinel copies immediately are per OS thread (no switch to another
+   Thread on the same worker can happen between writing and Spinel's copy) */
 #ifdef SPB_CONCURRENT
 #define SPB__TLS __thread
 #else
@@ -228,16 +228,16 @@ static void spb__set_err(spb_error *err, const char *cls, const char *msg) {
   err->msg.len = strlen((const char *)err->msg.ptr);
 }
 
-/* ---- オブジェクトのハンドル表 ----
-   ホストに渡したオブジェクトを {ポインタ → 参照数} で持ち、GC の globals フックで mark して
-   回収されないようにする。Spinel の GC は非移動なので、ポインタをそのままハンドルにできる */
+/* ---- Object handle table ----
+   Maps objects handed to the host to a refcount and marks them from the GC globals hook so they
+   are not collected. Spinel's GC is non-moving, so the pointer itself serves as the handle */
 static void **spb__hkeys;
 static size_t *spb__hcount;
 static size_t spb__hcap, spb__hused, spb__hdead;
 #define SPB__TOMB ((void *)1)
 static void (*spb__prev_mark)(void);
-/* concurrent では、表を書き換える Thread が同時に走るのでロックで守る。ロックを持っている間に Spinel の値は作らない
-   （GC を起こさない）ので、GC の mark（ほかの Thread がすべて safepoint で止まっている間）とはぶつからない */
+/* With concurrent, Threads mutate the table in parallel, so it is locked. No Spinel values are created
+   while holding the lock (no GC), so it never collides with marking (all other Threads at a safepoint) */
 #ifdef SPB_CONCURRENT
 static pthread_mutex_t spb__hlock = PTHREAD_MUTEX_INITIALIZER;
 #define SPB__HLOCK() pthread_mutex_lock(&spb__hlock)
@@ -253,7 +253,7 @@ static size_t spb__hslot(void *p) {
   return (size_t)x & (spb__hcap - 1);
 }
 
-/* p のスロット。無ければ (size_t)-1（ロックは呼ぶ側が持つ） */
+/* Slot of p, or (size_t)-1. Caller holds the lock */
 static size_t spb__hfind_nl(void *p) {
   if (!spb__hcap || !p) return (size_t)-1;
   for (size_t i = spb__hslot(p);; i = (i + 1) & (spb__hcap - 1)) {
@@ -282,7 +282,6 @@ static void spb__hgrow(void) {
   free(on);
 }
 
-/* p が表にあるか（解放済みでないか） */
 static int spb__hfind(void *p) {
   SPB__HLOCK();
   int found = spb__hfind_nl(p) != (size_t)-1;
@@ -290,7 +289,6 @@ static int spb__hfind(void *p) {
   return found;
 }
 
-/* 参照を 1 つ増やす（表に無ければ加える） */
 static void spb__hretain_nl(void *p) {
   size_t i = spb__hfind_nl(p);
   if (i != (size_t)-1) { spb__hcount[i]++; return; }
@@ -309,14 +307,14 @@ static void spb__hretain(void *p) {
   SPB__HUNLOCK();
 }
 
-/* 表にあるときだけ参照を 1 つ増やす（ホストの retain。解放済みのハンドルは無視する） */
+/* Host retain: ignores handles that are not in the table (already released) */
 static void spb__hretain_known(void *p) {
   SPB__HLOCK();
   if (spb__hfind_nl(p) != (size_t)-1) spb__hretain_nl(p);
   SPB__HUNLOCK();
 }
 
-/* 参照を 1 つ減らし、0 になったら表から外す（以後は GC の対象） */
+/* At zero the entry is removed and the object becomes collectable */
 static void spb__hrelease(void *p) {
   SPB__HLOCK();
   size_t i = spb__hfind_nl(p);
@@ -337,14 +335,13 @@ static void spb__mark_handles(void) {
 
 static sp_int spb__class_id(const char *name, sp_int *slot);
 
-/* raise のメッセージを組み立てる領域。メッセージは longjmp の後で読まれるので関数のローカルには置けない。
-   呼び出しが 1 本ずつなら静的な領域でも競合しない。concurrent では OS スレッドごと（Spinel の raise はメッセージを
-   すぐに String に写すので、書いてから写すまでの間に Thread は切り替わらない） */
+/* Buffer for raise messages. They are read after longjmp, so it cannot be a local. Static is fine for
+   serialized calls; per OS thread with concurrent (Spinel's raise copies it into a String immediately) */
 static SPB__TLS char spb__msgbuf[256];
 
-/* ホストから来たハンドルを確かめてオブジェクトに戻す。ハンドル表にある（解放済みでない）ことと、
-   cls のインスタンスか cls の子孫のインスタンスであることを確かめる。C API で別のクラスのハンドルを
-   渡されたときに、別の構造体として読まないようにするため。Spinel のオブジェクトは先頭にクラス番号を持つ */
+/* Validates a host handle: it must be in the table (not released) and an instance of cls or a subclass,
+   so a handle of another class passed via the C API is never read as the wrong struct.
+   Spinel objects start with their class id */
 static void *spb__unwrap(void *h, int nullable, const char *cls, sp_int *cid) {
   if (!h) {
     if (nullable) return NULL;
@@ -361,7 +358,7 @@ static void *spb__unwrap(void *h, int nullable, const char *cls, sp_int *cid) {
   return h;
 }
 
-/* ホストへ返すオブジェクトをハンドルにする（参照を 1 つ持たせる） */
+/* Turns an object returned to the host into a handle owning one reference */
 static void *spb__wrap(void *p, int nullable, const char *what) {
   if (!p) {
     if (nullable) return NULL;
@@ -371,11 +368,11 @@ static void *spb__wrap(void *p, int nullable, const char *what) {
   return p;
 }
 
-/* ブロックの中のホストの関数が返した例外を、Ruby の例外として raise する。cls / msg はホストが
-   spb_<lib>_alloc で確保したもの。メッセージは longjmp の後で読まれるので静的な領域にコピーしてから解放する */
+/* Re-raises an exception returned by a host block function as a Ruby exception. cls / msg were allocated
+   by the host with spb_<lib>_alloc; they are copied to static buffers (read after longjmp) and freed */
 #ifdef SPB_CONCURRENT
-/* concurrent: 例外のクラス名は、例外が捕まるまで（Thread が切り替わりうる間も）読まれるので、名前ごとに 1 つの
-   領域に置いて使い回す（クラス名の種類は限られている。解放しない） */
+/* concurrent: the class name is read until the exception is caught (across Thread switches), so names
+   are interned and never freed (there are only a few distinct names) */
 typedef struct spb__name { struct spb__name *next; char s[128]; } spb__name;
 static spb__name *spb__names;
 static pthread_mutex_t spb__nlock = PTHREAD_MUTEX_INITIALIZER;
@@ -396,7 +393,7 @@ static const char *spb__intern(const char *s) {
 #endif
 static SPB__TLS char spb__hostcls[128];
 static void spb__raise_host(spb_error *e) {
-  /* 長さは領域の大きさで切り詰めてから int にする（巨大な長さが負の値になると、%.*s が終端の無い領域を読み進める） */
+  /* Clamp lengths to the buffer before casting to int: a huge length turned negative would make %.*s read unbounded */
   snprintf(spb__hostcls, sizeof spb__hostcls, "%.*s", e->cls.ptr ? (int)(e->cls.len < sizeof spb__hostcls ? e->cls.len : sizeof spb__hostcls) : 0, e->cls.ptr ? (const char *)e->cls.ptr : "");
   snprintf(spb__msgbuf, sizeof spb__msgbuf, "%.*s", e->msg.ptr ? (int)(e->msg.len < sizeof spb__msgbuf ? e->msg.len : sizeof spb__msgbuf) : 0, e->msg.ptr ? (const char *)e->msg.ptr : "");
   free(e->cls.ptr);
@@ -408,13 +405,13 @@ static void spb__raise_host(spb_error *e) {
 #endif
 }
 
-/* ブロックが返した文字列（ホストが spb_<lib>_alloc で確保したもの）を FFI の :binstr の戻り値にする。
-   spinel は戻ってすぐに長さ sp_ffi_bin_len 分をコピーするので、使い回す領域に移して元を解放する */
+/* Turns a block's returned string (host-allocated with spb_<lib>_alloc) into an FFI :binstr return value.
+   Spinel copies sp_ffi_bin_len bytes right after return, so a reused buffer suffices and the original is freed */
 static SPB__TLS char *spb__strbuf;
 static SPB__TLS size_t spb__strcap;
 static const char *spb__host_str(spb_bytes *o) {
   size_t n = o->len;
-  /* Spinel に渡す長さは int。それを超える長さは、切り詰めて負の値にせず例外にする */
+  /* Spinel takes an int length; raise rather than truncate to a negative value */
   if (n > (size_t)INT_MAX - 1) { free(o->ptr); sp_raise_cls("ArgumentError", "spinbind: string returned from the host is too long"); }
   if (n + 1 > spb__strcap) {
     char *p = (char *)realloc(spb__strbuf, n + 1);
@@ -429,8 +426,8 @@ static const char *spb__host_str(spb_bytes *o) {
   return spb__strbuf;
 }
 
-/* 公開クラスの Spinel のクラス番号（boxed の値の cls_id）を名前から引く。初回に一度だけ、生成コードが
-   設定する sp_class_name_fn（番号 -> 名前）で 0 から順に照らし合わせる（ユーザーのクラスは 0 からの連番） */
+/* Looks up a public class's Spinel class id (cls_id of boxed values) by name, once, by scanning ids from 0
+   with the generated sp_class_name_fn (user classes are numbered consecutively from 0) */
 static sp_int spb__class_id(const char *name, sp_int *slot) {
   if (*slot >= 0) return *slot;
   for (sp_int id = 0; sp_class_name_fn && id < 1000000; id++) {
@@ -445,8 +442,8 @@ static sp_int spb__class_id(const char *name, sp_int *slot) {
 #{model.classes.map { |c| "static sp_int spb__cid_#{c} = -1;\n" }.join}
 static void spb__init_body(void *ctx) { (void)ctx; #{model.init_func}(); }
 
-/* 必要なら初期化してから body を _try の中で実行する。Spinel に触れてよいスレッドで、
-   呼び出しが直列化された状態で呼ぶ */
+/* Initializes if needed, then runs body inside _try. Call on a thread allowed to touch Spinel,
+   with calls serialized */
 static int32_t spb__run(void (*body)(void *), void *ctx, spb_error *err) {
   const char *cls = 0, *msg = 0;
   int32_t rc = 0;
@@ -457,7 +454,7 @@ static int32_t spb__run(void (*body)(void *), void *ctx, spb_error *err) {
       spb__state = 2;
     } else {
       spb__state = 1;
-      /* ハンドル表を GC の root にする（init が globals フックを設定した後に連鎖させる） */
+      /* Root the handle table; chain after init has installed its globals hook */
       spb__prev_mark = sp_gc_mark_globals_hook;
       sp_gc_mark_globals_hook = spb__mark_handles;
     }
@@ -482,15 +479,12 @@ SPB_API void spb_#{lib}_free(void *ptr) { free(ptr); }
 
 SPB_API void *spb_#{lib}_alloc(size_t n) { return malloc(n ? n : 1); }
 
-/* ハンドル表は GC の mark から読まれるので、書き換えは呼び出しと同じ経路で行う
-   （スレッドを使うコアでは、ディスパッチスレッドが world の中にいる間だけ書き換わる）。
-   retain / release は void なので spb__call のエラーは捨てる。本体が実行されないのは次の場合だけで、
-   どれも困らない:
-   - ディスパッチスレッドの起動や init に失敗した: それまでの呼び出しも失敗しているので、
-     ハンドルを 1 つも受け取っていない
-   - 呼び出しの中からの再入: ディスパッチスレッドの上でホストのコードは動かない（コールバックが無い）
-   - fork した子プロセス: 親から受け継いだハンドルの release が何もしないだけ。子ではもともと
-     コアを呼べず、子が終われば片付く */
+/* The handle table is read by GC marking, so it is mutated through the normal call path (with a
+   threaded core, only while the dispatch thread is inside the world). retain / release return void,
+   so spb__call errors are dropped. The body is skipped only in harmless cases:
+   - dispatch thread start or init failed: every earlier call failed too, so no handles exist
+   - reentry from within a call: host code never runs on the dispatch thread (no callbacks)
+   - forked child: releasing inherited handles is a no-op; the child cannot call the core anyway */
 static void spb__retain_body(void *h) { spb__hretain_known(h); }
 static void spb__release_body(void *h) { spb__hrelease(h); }
 
@@ -515,8 +509,8 @@ C
       out
     end
 
-    # スレッドを使うコア（SP_THREADS）なら、1 本ずつ（ディスパッチスレッドで実行）か concurrent（pool で並行に実行）。
-    # そうでなければ、呼び出し元のスレッドで mutex で直列化して実行する
+    # Threaded core (SP_THREADS): serial (dispatch thread) or concurrent (pool).
+    # Otherwise calls run on the caller's thread, serialized by a mutex
     def self.threads_source(lib)
       "#ifdef SP_THREADS\n" + thread_common_source + "#ifdef SPB_CONCURRENT\n" + concurrent_source(lib) +
         "#else\n" + serial_source + "#endif /* SPB_CONCURRENT */\n#else\n" + single_source + "#endif\n"
@@ -530,22 +524,20 @@ C
 #ifdef __APPLE__
 #include <dlfcn.h>
 #endif
-/* ---- スレッドを使うコア: 1 本ずつ（ディスパッチスレッド）と concurrent（pool）に共通の部品 ---- */
+/* ---- Threaded core: parts shared by serial (dispatch thread) and concurrent (pool) ---- */
 
-/* ブロックのホストの関数の実行の依頼。コアの側から、呼び出したホストのスレッドに渡して実行してもらう
-   （ブロックは呼び出したスレッドで動く。Rust のクロージャに Send が要らず、C# の UI スレッドなどの前提も崩れない） */
+/* Request to run a host block function, handed from the core back to the calling host thread.
+   Blocks run on the calling thread, so Rust closures need not be Send and C# UI-thread assumptions hold */
 typedef struct {
   void (*run)(void *);
   void *arg;
-  void *done;                    /* atomic: 終わったら非 NULL */
+  void *done;                    /* atomic: non-NULL when finished */
 } spb__hostcb;
 
-/* 相手を待つときは、まずこの時間だけスピンしてから眠る。回数ではなく時間で区切るのは、pause 命令の
-   長さが CPU によって 10 倍ほど違うため（約 10 ns から約 40 ns）。短すぎると連続した呼び出しのたびに
-   相手が眠って起こす手間（数十 µs）がかかり、長すぎると間隔を空けた呼び出しのたびに CPU を空費する。
-   10 µs にすると、連続した呼び出しの速さはほぼ変えずに（1 本から約 0.5 µs/回）、1 ms おきの呼び出しで
-   余分に使う CPU が 4000 回スピン（このときの pause 約 10 ns で約 40 µs）の半分以下（約 60 µs/回）になった。
-   5 µs では連続した呼び出しでも相手が眠り始め、20 µs では空費が 80 µs/回を超えた */
+/* Spin for this long before sleeping. Bounded by time, not iterations, because pause latency varies
+   ~10x across CPUs (~10-40 ns). Too short: back-to-back calls pay a sleep/wake (tens of µs) each time;
+   too long: sparse calls burn CPU. 10 µs kept back-to-back calls at ~0.5 µs/call while calls every 1 ms
+   wasted ~60 µs each; 5 µs let back-to-back calls start sleeping, 20 µs wasted over 80 µs/call */
 #ifndef SPB__SPIN_NS
 #define SPB__SPIN_NS 10000
 #endif
@@ -564,10 +556,10 @@ static int64_t spb__now_ns(void) {
   return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
 
-/* 待ち合わせの条件変数はすべてこのロックで使う */
+/* All wait condition variables use this lock */
 static pthread_mutex_t spb__qlock = PTHREAD_MUTEX_INITIALIZER;
 
-/* cv で眠っているもの（*sleepers が非 0）がいれば起こす。値を書いた後に呼ぶ（どちらも seq_cst にして取りこぼさない） */
+/* Wakes cv sleepers if *sleepers is non-zero. Call after writing the value (both seq_cst so no wakeup is lost) */
 static void spb__wake(int *sleepers, pthread_cond_t *cv) {
   if (__atomic_load_n(sleepers, __ATOMIC_SEQ_CST)) {
     pthread_mutex_lock(&spb__qlock);
@@ -576,8 +568,8 @@ static void spb__wake(int *sleepers, pthread_cond_t *cv) {
   }
 }
 
-/* *a か *b（b は NULL 可）が非 NULL になるまで待つ。まず最大 SPB__SPIN_NS だけスピンし、来なければ cv で眠る。
-   眠る間は *sleepers を 1 つ増やす。起こす側は値を書いてから *sleepers を見るので、どちらも seq_cst にして取りこぼさない */
+/* Waits until *a or *b (b may be NULL) is non-NULL: spins up to SPB__SPIN_NS, then sleeps on cv with
+   *sleepers incremented. The waker writes the value before reading *sleepers; both seq_cst so no wakeup is lost */
 static void spb__wait2(void *const *a, void *const *b, int *sleepers, pthread_cond_t *cv) {
   int64_t until = 0;
   for (int i = 0;; i++) {
@@ -600,29 +592,27 @@ static void spb__wait2(void *const *a, void *const *b, int *sleepers, pthread_co
 static pthread_once_t spb__once = PTHREAD_ONCE_INIT;
 static pthread_t spb__thread;
 static int spb__start_failed;
-static int spb__forked;          /* atomic: fork した子プロセスの中（ディスパッチスレッドがいない） */
+static int spb__forked;          /* atomic: in a forked child (no dispatch thread) */
 
-/* ディスパッチスレッドの本体（1 本ずつ / concurrent のそれぞれで定義する） */
+/* Defined separately for serial and concurrent */
 static void *spb__dispatch_main(void *arg);
 
 #ifndef _WIN32
-/* 子プロセスには fork したスレッドしか残らない。ディスパッチスレッドを待つと戻らないので、呼び出しを断る */
+/* Only the forking thread survives in the child; waiting for the dispatch thread would hang, so calls are refused */
 static void spb__atfork_child(void) { __atomic_store_n(&spb__forked, 1, __ATOMIC_RELAXED); }
 #endif
 
-/* 初回の呼び出しで、ディスパッチスレッドを起こす */
 static void spb__start(void) {
 #ifdef _WIN32
-  /* DLL を FreeLibrary で外させない（Linux はリンク時の -z nodelete）。ディスパッチスレッドとコアの
-     Thread（concurrent では pool の Thread も）は止められないので、外すと解放されたコードの上で動き続けてしまう。
-     UCRT の _beginthreadex もスレッドが動いている間はモジュールの参照を持つが、CRT の内部の
-     ふるまいに頼らないよう、ここで明示的に固定する */
+  /* Pin the DLL against FreeLibrary (Linux uses -z nodelete at link time). The dispatch thread and core
+     Threads (and pool Threads) cannot be stopped and would keep running on unmapped code. UCRT's
+     _beginthreadex also holds a module reference, but we pin explicitly rather than rely on CRT internals */
   HMODULE self;
   GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                      (LPCWSTR)(void *)spb__start, &self);
 #else
 #ifdef __APPLE__
-  /* macOS のリンカには -z nodelete が無いので、自分自身を RTLD_NODELETE で開き直して dlclose で外させない */
+  /* macOS's linker has no -z nodelete; reopen ourselves with RTLD_NODELETE so dlclose cannot unload us */
   Dl_info di;
   if (dladdr((const void *)spb__start, &di) && di.dli_fname) dlopen(di.dli_fname, RTLD_NOW | RTLD_NODELETE);
 #endif
@@ -630,7 +620,7 @@ static void spb__start(void) {
 #endif
   pthread_attr_t a;
   if (pthread_attr_init(&a) != 0) { spb__start_failed = 1; return; }
-  /* プロセスのメインスレッドと同じ程度のスタックを持たせる */
+  /* Stack size comparable to a main thread */
   pthread_attr_setstacksize(&a, (size_t)8 << 20);
   pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
   if (pthread_create(&spb__thread, &a, spb__dispatch_main, NULL) != 0) spb__start_failed = 1;
@@ -641,42 +631,42 @@ C
 
     def self.concurrent_source(lib)
       <<C
-/* ---- concurrent: ホストからの呼び出しを、コアの中の Spinel の Thread の組（ファサードの SpinbindPool）で並行に実行する ----
-   ホストのスレッドは依頼を待ち行列に積んで、終わるのを待つ。pool の Thread は spb__take_<lib>（blocking: worker の上で、
-   world の外で待つ）で依頼を受け取り、spb__exec_<lib>（world の中）で実行する。待ち行列を spin で見張るのは 1 本だけにし、
-   依頼を終えた Thread が見張りの役を先に押さえる（続けて来る依頼を、眠っている Thread を起こさずに拾う）。
-   ディスパッチスレッドは init と pool の起動だけをして、あとは world の外で眠る（Spinel の worker 0 は init を
-   実行した OS スレッドに縛られるので、このスレッドは残しておく） */
+/* ---- concurrent: run host calls in parallel on a pool of Spinel Threads (the facade's SpinbindPool) ----
+   Host threads enqueue a request and wait. Pool Threads take requests with spb__take_<lib> (blocking:
+   waits outside the world) and run them with spb__exec_<lib> (inside the world). Only one Thread spins
+   on the queue; a Thread that just finished a request claims that role first, so back-to-back requests
+   are picked up without waking sleepers. The dispatch thread only runs init and starts the pool, then
+   sleeps outside the world (it must stay alive: Spinel's worker 0 is bound to the OS thread that ran init) */
 typedef struct spb__req {
   void (*body)(void *);
   void *ctx;
   spb_error *err;
   int32_t rc;
-  void *done;                    /* atomic: 終わったら非 NULL */
-  spb__hostcb *cb;               /* atomic: ホストのスレッドに実行してほしいブロック（無ければ NULL） */
+  void *done;                    /* atomic: non-NULL when finished */
+  spb__hostcb *cb;               /* atomic: block for the host thread to run, or NULL */
   struct spb__req *next;
 } spb__req;
 
-/* pool の Thread の数の下限（spinbind の Facade::POOL_MIN。ファサードの SpinbindPool.start にこの数を渡す） */
+/* Minimum pool size (Facade::POOL_MIN; passed to SpinbindPool.start) */
 #define SPB__POOL_MIN #{Facade::POOL_MIN}
-/* 依頼が無いまま待つのはこの時間まで。過ぎたら Thread.pass で同じ worker のほかの Thread に順番を譲る。
-   長くすると、同じ worker に乗った Thread（足したばかりの pool の Thread も）が動き出すまでの遅れが延びる */
+/* Max idle wait before yielding (Thread.pass) to other Threads on the same worker. Longer values delay
+   Threads sharing the worker (including newly added pool Threads) */
 #define SPB__TAKE_WAIT_NS 1000000
 
-static pthread_cond_t spb__qcv = PTHREAD_COND_INITIALIZER;   /* 依頼が積まれた（pool の Thread が待つ） */
-static pthread_cond_t spb__hcv = PTHREAD_COND_INITIALIZER;   /* 依頼が終わった / ブロックの依頼が来た（ホストが待つ） */
-static pthread_cond_t spb__bcv = PTHREAD_COND_INITIALIZER;   /* ブロックが終わった（pool の Thread が待つ） */
-static spb__req *spb__qhead, *spb__qtail; /* qlock の下で（qhead は見張りの Thread がロックなしでも読む） */
-static int spb__spinner;         /* atomic: 待ち行列を spin で見張っている Thread がいるか */
-static int spb__qsleepers;       /* qlock の下で: 依頼を眠って待っている pool の Thread の数 */
-static int spb__hsleepers;       /* atomic: spb__hcv で眠っているホストのスレッドの数 */
-static int spb__bsleepers;       /* atomic: spb__bcv で眠っている pool の Thread の数 */
-static int spb__total, spb__busy;    /* qlock の下で: pool の Thread の数と、依頼を実行中の数 */
+static pthread_cond_t spb__qcv = PTHREAD_COND_INITIALIZER;   /* request queued (pool Threads wait) */
+static pthread_cond_t spb__hcv = PTHREAD_COND_INITIALIZER;   /* request done / block requested (host waits) */
+static pthread_cond_t spb__bcv = PTHREAD_COND_INITIALIZER;   /* block done (pool Threads wait) */
+static spb__req *spb__qhead, *spb__qtail; /* under qlock (the spinner reads qhead without it) */
+static int spb__spinner;         /* atomic: a Thread is spinning on the queue */
+static int spb__qsleepers;       /* under qlock: pool Threads sleeping for requests */
+static int spb__hsleepers;       /* atomic: host threads sleeping on spb__hcv */
+static int spb__bsleepers;       /* atomic: pool Threads sleeping on spb__bcv */
+static int spb__total, spb__busy;    /* under qlock: pool size and busy count */
 
 
 
-/* ---- Spinel の Thread -> 実行中の依頼（ブロックを、依頼を出したホストのスレッドに渡すため）----
-   同じ worker の上で複数の Thread が入れ替わって動くので、OS スレッドごとの変数ではなく、Thread で引く */
+/* ---- Spinel Thread -> active request (to route blocks back to the requesting host thread) ----
+   Keyed by Thread, not OS thread, since several Threads take turns on the same worker */
 static pthread_mutex_t spb__alock = PTHREAD_MUTEX_INITIALIZER;
 typedef struct { void *th; spb__req *r; } spb__active_t;
 static spb__active_t spb__active[SPB_CONCURRENT + 8];
@@ -713,7 +703,7 @@ static spb__req *spb__find_active(void) {
   return r;
 }
 
-/* 依頼を 1 件取り出す（無ければ NULL）。qlock を持って呼ぶ */
+/* Call with qlock held */
 static spb__req *spb__pop(void) {
   spb__req *r = spb__qhead;
   if (r) {
@@ -724,8 +714,8 @@ static spb__req *spb__pop(void) {
   return r;
 }
 
-/* pool の Thread が依頼を待って受け取る（ファサードから FFI で。blocking: world の外で動く）。
-   戻り値: 依頼のポインタか、1 = 待ち時間が過ぎた（ほかの Thread に順番を譲ってからまた呼ぶ） */
+/* Pool Thread waits for a request (called via FFI, blocking: outside the world).
+   Returns the request pointer, or 1 on timeout (the caller yields to other Threads and retries) */
 size_t spb__take_#{lib}(size_t hold) {
   int mine = hold != 0;
   if (!mine) {
@@ -766,8 +756,8 @@ size_t spb__take_#{lib}(size_t hold) {
   return r ? (size_t)r : 1;
 }
 
-/* しばらく依頼を受け取らなかった Thread が呼ぶ。下限より多ければ数を 1 つ減らして 1 を返す（その Thread は終わる）。
-   連続した呼び出しは見張りの Thread が受け取るので、増えた Thread は負荷が引けばすぐに減る */
+/* Called by an idle Thread. Above the minimum, decrements the count and returns 1 (the Thread exits).
+   The spinner handles back-to-back calls, so extra Threads shrink away quickly once load drops */
 size_t spb__retire_#{lib}(void) {
   pthread_mutex_lock(&spb__qlock);
   int g = spb__total > SPB__POOL_MIN;
@@ -776,7 +766,7 @@ size_t spb__retire_#{lib}(void) {
   return (size_t)g;
 }
 
-/* 依頼を受け取った後に呼ぶ。ほかに待っている Thread がいなければ、数を 1 つ増やして 1 を返す（ファサードが Thread を足す） */
+/* Called after taking a request. If no Thread is left idle, increments the count and returns 1 (the facade adds a Thread) */
 size_t spb__grow_#{lib}(void) {
   pthread_mutex_lock(&spb__qlock);
   int g = spb__total - spb__busy <= 0 && spb__total < SPB_CONCURRENT;
@@ -785,7 +775,8 @@ size_t spb__grow_#{lib}(void) {
   return (size_t)g;
 }
 
-/* 依頼を実行して、終わったことを知らせる（world の中）。戻り値は見張りの役を押さえたか（次の spb__take_<lib> に渡す） */
+/* Runs a request and signals completion (inside the world). Returns whether this Thread claimed the
+   spinner role (passed to the next spb__take_<lib>) */
 size_t spb__exec_#{lib}(size_t p) {
   spb__req *r = (spb__req *)p;
   spb__set_active(r);
@@ -796,16 +787,16 @@ size_t spb__exec_#{lib}(size_t p) {
   pthread_mutex_unlock(&spb__qlock);
   int e = 0;
   size_t hold = __atomic_compare_exchange_n(&spb__spinner, &e, 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
-  /* done を立てた後の r はホストのスタックから消えうるので触らない */
+  /* r lives on the host's stack and may vanish once done is set; don't touch it after */
   __atomic_store_n(&r->done, (void *)r, __ATOMIC_SEQ_CST);
   spb__wake(&spb__hsleepers, &spb__hcv);
   return hold;
 }
 
-/* ブロック（または依頼の中で呼ばれた Proc）のホストの関数の実行を、依頼を出したホストのスレッドに頼む
-   （pool の Thread で、world の中から呼ぶ）。依頼の外（コアの Thread から呼ばれた Proc）なら、その場で実行する
-   （その間は world の外）。終わるのは spb__bwait_<lib> で待つ（C の中で待ち続けると worker ごと止まり、同じ worker の
-   ほかの Thread（ホストがブロックの中から入れ子で出した依頼を実行するはずの Thread も）が動けなくなる） */
+/* Asks the requesting host thread to run a block's (or an in-request Proc's) host function; called from a
+   pool Thread inside the world. Outside a request (a Proc called from a core Thread) it runs right here,
+   outside the world. Completion is awaited via spb__bwait_<lib>, not in C: blocking in C would stall the
+   whole worker, including Threads that must run nested requests the host issues from inside the block */
 static void spb__post(spb__hostcb *job, void (*run)(void *), void *arg) {
   job->run = run;
   job->arg = arg;
@@ -822,8 +813,8 @@ static void spb__post(spb__hostcb *job, void (*run)(void *), void *arg) {
   spb__wake(&spb__hsleepers, &spb__hcv);
 }
 
-/* spb__post で頼んだものが終わるのを待つ（ファサードから FFI で。blocking: world の外）。最大 SPB__TAKE_WAIT_NS だけ待ち、
-   終わっていれば 1、まだなら 0（ファサードはほかの Thread に順番を譲ってからまた呼ぶ） */
+/* Waits for an spb__post job (via FFI, blocking: outside the world) for up to SPB__TAKE_WAIT_NS.
+   Returns 1 if done, else 0 (the facade yields to other Threads and retries) */
 size_t spb__bwait_#{lib}(size_t j) {
   spb__hostcb *job = (spb__hostcb *)(uintptr_t)j;
   int64_t until = spb__now_ns() + SPB__SPIN_NS;
@@ -846,7 +837,7 @@ size_t spb__bwait_#{lib}(size_t j) {
   return __atomic_load_n(&job->done, __ATOMIC_ACQUIRE) ? 1 : 0;
 }
 
-/* ホストのスレッドが待つ: 依頼 r が終わるまで。その間にブロックの依頼が来たら、このスレッドで実行する */
+/* Host thread waits for r to finish, running any block requests on this thread meanwhile */
 static void spb__host_wait(spb__req *r) {
   for (;;) {
     spb__wait2((void *const *)&r->done, (void *const *)&r->cb, &spb__hsleepers, &spb__hcv);
@@ -854,7 +845,7 @@ static void spb__host_wait(spb__req *r) {
     if (cb) {
       __atomic_store_n(&r->cb, NULL, __ATOMIC_RELAXED);
       cb->run(cb->arg);
-      /* done を立てた後の cb は pool の Thread のスタックから消えうるので触らない */
+      /* cb lives on the pool Thread's stack and may vanish once done is set */
       __atomic_store_n(&cb->done, (void *)cb, __ATOMIC_SEQ_CST);
       spb__wake(&spb__bsleepers, &spb__bcv);
       continue;
@@ -873,7 +864,7 @@ static void *spb__dispatch_main(void *arg) {
   spb__total = SPB__POOL_MIN;
   pthread_mutex_unlock(&spb__qlock);
   if (spb__run(spb__pool_start_body, NULL, &err)) {
-    /* init か pool の起動が失敗した: 以後の依頼はこのスレッドが受け取り、その例外を返す（Spinel には触れない） */
+    /* init or pool start failed: this thread takes all later requests and returns that exception (without touching Spinel) */
     if (spb__state != 2) {
       spb__init_cls = spb__dup(err.cls.ptr ? (const char *)err.cls.ptr : "StandardError");
       spb__init_msg = spb__dup(err.msg.ptr ? (const char *)err.msg.ptr : "");
@@ -886,7 +877,7 @@ static void *spb__dispatch_main(void *arg) {
       if (p > 1) spb__exec_#{lib}(p);
     }
   }
-  /* pool が動き出したので、このスレッドは world の外で眠り続ける */
+  /* The pool is running; sleep forever outside the world */
   sp_native_enter();
   pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
   pthread_cond_t c = PTHREAD_COND_INITIALIZER;
@@ -896,8 +887,8 @@ static void *spb__dispatch_main(void *arg) {
 }
 
 
-/* 依頼を待ち行列に積んで終わるのを待つ。ほかのスレッドの呼び出しとは並行に進む（全体のロックは無い）。
-   ブロックの中からの再入も、ふつうの依頼として積む（空いている pool の Thread が実行する） */
+/* Enqueues a request and waits. No global lock: calls from other threads proceed in parallel.
+   Reentry from inside a block is just another request (an idle pool Thread runs it) */
 static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
   if (err) memset(err, 0, sizeof *err);
   pthread_once(&spb__once, spb__start);
@@ -914,7 +905,7 @@ static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
   if (spb__qtail) spb__qtail->next = &r;
   else __atomic_store_n(&spb__qhead, &r, __ATOMIC_RELEASE);
   spb__qtail = &r;
-  /* 見張っている Thread がいればそれが拾う。いなければ眠っている Thread を 1 本起こす */
+  /* The spinner picks it up if there is one; otherwise wake one sleeper */
   if (spb__qsleepers && !__atomic_load_n(&spb__spinner, __ATOMIC_SEQ_CST)) pthread_cond_signal(&spb__qcv);
   pthread_mutex_unlock(&spb__qlock);
   spb__host_wait(&r);
@@ -925,40 +916,38 @@ C
 
     def self.serial_source
       <<C
-/* ---- スレッドを使うコア: ディスパッチスレッド ----
-   Spinel の worker 0 は init を実行した OS スレッドに縛られ、GC の stop-the-world は
-   その worker が safepoint に来るか world の外に出るのを待つ。そこで shim 専用の
-   スレッドを 1 本立てて init もすべての呼び出しもそこで実行し、ホストのスレッドは
-   依頼を置いて完了を待つだけにする。ディスパッチスレッドは依頼を待つ間 world の外に出る */
+/* ---- Threaded core: dispatch thread ----
+   Spinel's worker 0 is bound to the OS thread that ran init, and GC stop-the-world waits for that worker
+   to reach a safepoint or leave the world. So the shim runs init and every call on one dedicated thread;
+   host threads just post a request and wait. The dispatch thread stays outside the world while idle */
 typedef struct {
   void (*body)(void *);
   void *ctx;
   spb_error *err;
   int32_t rc;
-  void *done;                    /* atomic: 終わったら非 NULL（spb__pending と同じく spb__spin_wait で待てる） */
-  spb__hostcb *cb;               /* atomic: ホストのスレッドに実行してほしいブロック（無ければ NULL） */
+  void *done;                    /* atomic: non-NULL when finished */
+  spb__hostcb *cb;               /* atomic: block for the host thread to run, or NULL */
 } spb__req;
 
-/* 依頼の受け渡しは 1 件のスロット。待つ側はまず短くスピンし、来なければ条件変数で眠る。
-   通知は相手が眠っているときだけ送る（眠る前に立てるフラグと、スロットへの書き込みを
-   どちらも seq_cst にして、取りこぼしを防ぐ） */
-static pthread_cond_t spb__qcv = PTHREAD_COND_INITIALIZER;   /* 依頼が置かれた */
-static pthread_cond_t spb__dcv = PTHREAD_COND_INITIALIZER;   /* 依頼が終わった */
+/* Requests pass through a single slot. Waiters spin briefly, then sleep on a condvar; signals are sent
+   only to sleepers (the sleep flag and the slot write are both seq_cst so no wakeup is lost) */
+static pthread_cond_t spb__qcv = PTHREAD_COND_INITIALIZER;   /* request posted */
+static pthread_cond_t spb__dcv = PTHREAD_COND_INITIALIZER;   /* request done */
 static spb__req *spb__pending;   /* atomic */
-static int spb__disp_sleeping;   /* atomic: ディスパッチスレッドが qcv で眠っている */
-static int spb__host_sleeping;   /* atomic: ホストのスレッドが dcv で眠っている */
+static int spb__disp_sleeping;   /* atomic: dispatch thread sleeping on qcv */
+static int spb__host_sleeping;   /* atomic: host thread sleeping on dcv */
 
 
 
-/* ディスパッチスレッドが待つ: 新しい依頼（spb__pending）か、*also が非 NULL になるまで（also は NULL 可） */
+/* Dispatch thread waits for a new request (spb__pending) or for *also to become non-NULL (also may be NULL) */
 static void spb__disp_wait(void *const *also) {
   spb__wait2((void *const *)&spb__pending, also, &spb__disp_sleeping, &spb__qcv);
 }
 
-/* ディスパッチスレッドが今実行している依頼（ブロックの依頼の宛先）。ディスパッチスレッドだけが触る */
+/* Request the dispatch thread is running (target of block requests). Dispatch thread only */
 static spb__req *spb__cur;
 
-/* 置かれた依頼を 1 件実行して完了を知らせる（world の中で呼ぶ）。入れ子の依頼のために spb__cur を戻す */
+/* Runs the posted request and signals completion (inside the world). Restores spb__cur for nested requests */
 static void spb__serve(void) {
   spb__req *r = __atomic_load_n(&spb__pending, __ATOMIC_ACQUIRE);
   __atomic_store_n(&spb__pending, NULL, __ATOMIC_RELAXED);
@@ -966,7 +955,7 @@ static void spb__serve(void) {
   spb__cur = r;
   r->rc = spb__run(r->body, r->ctx, r->err);
   spb__cur = outer;
-  /* done を立てた後の r はホストのスタックから消えうるので触らない */
+  /* r lives on the host's stack and may vanish once done is set; don't touch it after */
   __atomic_store_n(&r->done, (void *)r, __ATOMIC_SEQ_CST);
   spb__wake(&spb__host_sleeping, &spb__dcv);
 }
@@ -974,7 +963,7 @@ static void spb__serve(void) {
 static void *spb__dispatch_main(void *arg) {
   (void)arg;
   for (;;) {
-    /* 依頼を待つ間は world の外にいる（GC はこのスレッドを待たない） */
+    /* Stay outside the world while idle so the GC doesn't wait for us */
     sp_native_enter();
     spb__disp_wait(NULL);
     sp_native_leave();
@@ -983,9 +972,9 @@ static void *spb__dispatch_main(void *arg) {
   return NULL;
 }
 
-/* ブロックのホストの関数を、今の依頼を出したホストのスレッドで実行してもらう（ディスパッチスレッドで、
-   world の中から呼ぶ）。終わるのを待つ間は world の外に出て、ホストのスレッドがブロックの中から出した
-   依頼（再入）が来たら、world に戻って実行する */
+/* Runs a block's host function on the thread that issued the current request (called on the dispatch
+   thread inside the world). While waiting it leaves the world, re-entering to serve reentrant requests
+   the host issues from inside the block */
 static void spb__host_run(void (*run)(void *), void *arg) {
   spb__req *r = spb__cur;
   spb__hostcb cb = { run, arg, NULL };
@@ -1002,7 +991,7 @@ static void spb__host_run(void (*run)(void *), void *arg) {
   sp_native_leave();
 }
 
-/* ホストのスレッドが待つ: 依頼 r が終わるまで。その間にブロックの依頼が来たら、このスレッドで実行する */
+/* Host thread waits for r to finish, running any block requests on this thread meanwhile */
 static void spb__host_wait(spb__req *r) {
   for (;;) {
     spb__wait2((void *const *)&r->done, (void *const *)&r->cb, &spb__host_sleeping, &spb__dcv);
@@ -1010,7 +999,7 @@ static void spb__host_wait(spb__req *r) {
     if (cb) {
       __atomic_store_n(&r->cb, NULL, __ATOMIC_RELAXED);
       cb->run(cb->arg);
-      /* done を立てた後の cb はディスパッチスレッドのスタックから消えうるので触らない */
+      /* cb lives on the dispatch thread's stack and may vanish once done is set */
       __atomic_store_n(&cb->done, (void *)cb, __ATOMIC_SEQ_CST);
       spb__wake(&spb__disp_sleeping, &spb__qcv);
       continue;
@@ -1020,10 +1009,10 @@ static void spb__host_wait(spb__req *r) {
 }
 
 
-/* このホストのスレッドが呼び出しの中にいる深さ（ブロックの中からの再入を見分ける） */
+/* Call depth of this host thread (detects reentry from inside a block) */
 static __thread int spb__host_depth;
 
-/* 依頼をディスパッチスレッドに渡して終わるのを待つ。ホストの呼び出しは spb__lock で 1 本ずつにする */
+/* Hands a request to the dispatch thread and waits. Host calls are serialized by spb__lock */
 static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
   if (err) memset(err, 0, sizeof *err);
   pthread_once(&spb__once, spb__start);
@@ -1036,13 +1025,13 @@ static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
     return 1;
   }
   if (pthread_equal(pthread_self(), spb__thread)) {
-    /* ディスパッチスレッドの上からの呼び出し（コアの中から shim を通って呼ばれた場合）。world の中で
-       呼び出しを実行している最中なので、待たずにその場で実行する（待つと自分を待ってデッドロックする） */
+    /* Called on the dispatch thread (from the core through the shim) while already running inside the
+       world: run inline, since waiting would deadlock on ourselves */
     return spb__run(body, ctx, err);
   }
   spb__req r = { body, ctx, err, 0, NULL, NULL };
-  /* ブロックの中からの再入なら、外側の呼び出しがロックを持っているので取らない（取り直すとデッドロックする）。
-     ディスパッチスレッドはブロックの終わりを待ちながら、この依頼を受け付ける */
+  /* On reentry from inside a block the outer call already holds the lock (retaking it would deadlock).
+     The dispatch thread serves this request while waiting for the block to finish */
   int outer = spb__host_depth == 0;
   if (outer) pthread_mutex_lock(&spb__lock);
   spb__host_depth++;
@@ -1058,9 +1047,9 @@ C
 
     def self.single_source
       <<C
-/* ---- スレッドを使わないコア: 呼び出し元のスレッドで、mutex で直列化して実行する ---- */
-/* このスレッドが呼び出しの中にいる深さ。ブロックの中のホストの関数からの再入は、ロックを取らずにその場で
-   実行する（ロックは自分が持っているので、取り直すとデッドロックする） */
+/* ---- Non-threaded core: run on the caller's thread, serialized by a mutex ---- */
+/* Call depth of this thread. Reentry from a host block function runs inline without the lock
+   (we already hold it; retaking would deadlock) */
 static __thread int spb__depth;
 
 static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
@@ -1074,12 +1063,11 @@ static int32_t spb__call(void (*body)(void *), void *ctx, spb_error *err) {
   return rc;
 }
 
-/* ブロックのホストの関数は、呼び出したこのスレッドでそのまま実行する */
 static void spb__host_run(void (*run)(void *), void *arg) { run(arg); }
 C
     end
 
-    # ホストの値と Spinel の値の変換（引数の組み立てと、戻り値のコピー）
+    # Conversion between host and Spinel values (building arguments, copying return values)
     def self.convert_source
       <<'C'
 static void *spb__alloc(size_t n) {
@@ -1088,14 +1076,14 @@ static void *spb__alloc(size_t n) {
   return p;
 }
 
-/* ---- ホストの値 → Spinel の値 ---- */
+/* ---- Host value -> Spinel value ---- */
 
-/* ポインタが NULL なら空文字列（長さは見ない。C から NULL と正の長さを渡されても、空文字列の外を読まない） */
+/* NULL means empty string regardless of len, so NULL with a positive length from C never reads out of bounds */
 static sp_String *spb__mk_str(const uint8_t *p, size_t len) {
   return p ? sp_String_new_len((const char *)p, (int64_t)len) : sp_String_new_len("", 0);
 }
 
-/* ---- Spinel の値 → ホストの値（コピー） ---- */
+/* ---- Spinel value -> host value (copied) ---- */
 
 static void spb__out_str(sp_String *s, spb_bytes *o) {
   size_t n = (size_t)sp_String_length(s);
@@ -1106,8 +1094,8 @@ static void spb__out_str(sp_String *s, spb_bytes *o) {
   o->len = n;
 }
 
-/* 要素に nil があれば raise する。Hash の戻り値ではキーと値の両方を先に確かめてから確保するので、
-   片方を確保した後にもう片方で raise して確保した領域が漏れることがない */
+/* Raises on nil elements. For Hash returns both keys and values are checked before allocating,
+   so a raise on one side never leaks the other's allocation */
 static void spb__check_int_array(sp_IntArray *a) {
   size_t n = (size_t)sp_IntArray_length(a);
   for (size_t i = 0; i < n; i++) {
@@ -1142,7 +1130,7 @@ static void spb__out_float_array(sp_FloatArray *a, spb_list *o) {
   o->len = n;
 }
 
-/* spb_bytes の表と文字列の中身を 1 つの領域にまとめる */
+/* Packs the spb_bytes table and the string contents into one block */
 static void spb__out_str_array(sp_StrArray *a, spb_list *o) {
   spb__check_str_array(a);
   size_t n = (size_t)sp_StrArray_length(a);
@@ -1163,7 +1151,7 @@ static void spb__out_str_array(sp_StrArray *a, spb_list *o) {
   o->len = n;
 }
 
-/* boxed の値の配列が、どれもクラス cls（番号 cid）か、その子孫のインスタンスか（nil や別のクラスなら raise） */
+/* Raises unless every boxed value is an instance of cls (id cid) or a subclass */
 static void spb__check_obj_values(sp_PolyArray *a, sp_int cid, const char *cls, const char *msg) {
   size_t n = (size_t)sp_PolyArray_length(a);
   for (size_t i = 0; i < n; i++) {
@@ -1173,7 +1161,7 @@ static void spb__check_obj_values(sp_PolyArray *a, sp_int cid, const char *cls, 
   }
 }
 
-/* boxed の値の配列が、どれも int64 に入る整数か（Bignum や別の型なら raise） */
+/* Raises unless every boxed value is an Integer that fits in int64 (not a Bignum) */
 static void spb__check_int_values(sp_PolyArray *a, const char *msg) {
   size_t n = (size_t)sp_PolyArray_length(a);
   for (size_t i = 0; i < n; i++) {
@@ -1181,7 +1169,6 @@ static void spb__check_int_values(sp_PolyArray *a, const char *msg) {
   }
 }
 
-/* spb__check_int_values で確かめた値の配列を、int64_t の配列にする */
 static void spb__out_int_values(sp_PolyArray *a, spb_list *o) {
   size_t n = (size_t)sp_PolyArray_length(a);
   int64_t *p = (int64_t *)spb__alloc(n * sizeof(int64_t));
@@ -1190,7 +1177,7 @@ static void spb__out_int_values(sp_PolyArray *a, spb_list *o) {
   o->len = n;
 }
 
-/* spb__check_obj_values で確かめた値の配列を、ハンドルの配列にする（各ハンドルは参照を 1 つ持つ） */
+/* Expects values checked by spb__check_obj_values. Each handle owns one reference */
 static void spb__out_obj_values(sp_PolyArray *a, spb_list *o) {
   size_t n = (size_t)sp_PolyArray_length(a);
   void **p = (void **)spb__alloc(n * sizeof(void *));
@@ -1199,8 +1186,8 @@ static void spb__out_obj_values(sp_PolyArray *a, spb_list *o) {
   o->len = n;
 }
 
-/* オブジェクトの配列をハンドルの配列にする。各ハンドルは参照を 1 つ持つ（ホストが 1 つずつ release する）。
-   nil の要素は先に確かめる（確保や retain の後に raise して、漏れたり参照が残ったりしないように） */
+/* Each handle owns one reference (the host releases each). nil elements are checked first so a raise
+   never leaks memory or leaves references behind */
 static void spb__out_obj_array(sp_PtrArray *a, spb_list *o, const char *nil_msg) {
   size_t n = (size_t)sp_PtrArray_length(a);
   for (size_t i = 0; i < n; i++) {
@@ -1223,17 +1210,17 @@ C
       procs = e.own_params.select { |p| p.ty.proc? }
       e.own_params.each do |p|
         if p.ty.proc?
-          # ファサードの関数には、ホストの関数・状態・解放の関数を整数として渡す（ファサードがラムダに閉じ込める）
+          # Pass the host function, state and release function as integers (the facade wraps them in a lambda)
           args.push("(sp_int)(intptr_t)c->#{p.name}", "(sp_int)(intptr_t)c->#{p.name}_ctx", "(sp_int)(intptr_t)c->#{p.name}_release")
           next
         end
         body += in_convert(p)
         args.push("a_" + p.name)
       end
-      # Proc を渡したら、以後の解放はファイナライザに任せる（ここまでに raise したり、本体が実行されなかったり
-      # したら、呼び出しの後で shim が解放する）
+      # Once Procs are passed, the finalizer owns their release; if we raise before this or the body never
+      # runs, the shim releases them after the call
       body += "  c->spb_procs_passed = 1;\n  spb__cb_arm_exit();\n" unless procs.empty?
-      # ブロック: ファサードの関数には、ホストの関数ポインタと状態を整数として渡す（ブロックの中の FFI が受け取る）
+      # Block: pass the host function pointer and state as integers (received by the FFI inside the block)
       args.push("(sp_int)(intptr_t)c->spb_blk", "(sp_int)(intptr_t)c->spb_blk_ctx") if e.block
       call = "#{e.c_func}(#{args.join(", ")})"
       body += e.ret.void? ? "  #{call};\n" : "  #{e.ret.ctype.sub("*", " *")} r = #{call};\n"
@@ -1246,7 +1233,7 @@ C
         fields += "\n  int spb_procs_passed;"
         init += ", 0"
       end
-      # nil 許容の Proc で nil（関数ポインタが NULL）を渡したときは、解放するものが無い
+      # A nil nullable Proc (NULL function pointer) has nothing to release
       after = procs.map { |p| "    if (c.#{p.name} && c.#{p.name}_release) c.#{p.name}_release(c.#{p.name}_ctx);\n" }.join
       call_stmt = if procs.empty?
                     "  return spb__call(spb__#{id}_body, &c, spb_err);\n"
@@ -1272,7 +1259,7 @@ static void spb__#{id}_body(void *ctx) {
 C
     end
 
-    # 引数をホストの値から Spinel の値に変換するコード
+    # Code converting an argument from a host value to a Spinel value
     def self.in_convert(p)
       n = p.name
       t = p.ty
@@ -1288,10 +1275,9 @@ C
       when "str"
         return "  sp_String *#{a} = #{nil_test} ? NULL : spb__mk_str(c->#{n}, c->#{n}_len);\n  SP_GC_ROOT(#{a});\n"
       when "obj"
-        # ハンドル表にあるオブジェクトなので、GC root への登録は要らない
+        # The object is in the handle table, so no GC root is needed
         return "  #{t.ctype.sub("*", " *")}#{a} = (#{t.ctype.sub("*", " *")})spb__unwrap(c->#{n}, #{t.nullable ? 1 : 0}, \"#{t.cls}\", &spb__cid_#{t.cls});\n"
       when "str_obj_hash"
-        # 値はハンドル表で確かめ、クラス番号を付けた boxed の値にして入れる
         return <<C
   sp_StrPolyHash *#{a} = NULL;
   SP_GC_ROOT(#{a});
@@ -1300,14 +1286,14 @@ C
     for (size_t i = 0; i < c->#{n}_len; i++) {
       sp_String *k = spb__mk_str(c->#{n}_keys[i], c->#{n}_key_lens[i]);
       SP_GC_ROOT(k);
-      /* boxed の値には、オブジェクト自身のクラス番号（子クラスなら子の番号）を付ける。Spinel はこの番号でメソッドを呼び分ける */
+      /* Box with the object's own class id (the subclass's, if any); Spinel dispatches methods on it */
       void *o = spb__unwrap(c->#{n}_vals[i], 0, "#{t.cls}", &spb__cid_#{t.cls});
       sp_StrPolyHash_set(#{a}, sp_String_cstr(k), sp_box_obj(o, (int)*(sp_int *)o));
     }
   }
 C
       when "int_obj_hash"
-        # キーは整数を、値はオブジェクト自身のクラス番号を付けて boxed にして入れる
+        # Values are boxed with the object's own class id
         return <<C
   sp_PolyPolyHash *#{a} = NULL;
   SP_GC_ROOT(#{a});
@@ -1321,8 +1307,8 @@ C
 C
       when "obj_array"
         if t.ctype == "sp_RbVal"
-          # 配列ごと boxed の引数（nil 許容か、spinel が広げたもの）。spinel 自身と同じく、要素を boxed にした sp_PolyArray を SP_BUILTIN_POLY_ARRAY で
-          # boxed にして渡す（nil なら sp_box_nil）。要素にはオブジェクト自身のクラス番号を付ける
+          # The whole array is boxed (nullable, or widened by Spinel). Like Spinel itself, pass an sp_PolyArray
+          # of boxed elements (each with its own class id) boxed as SP_BUILTIN_POLY_ARRAY, or sp_box_nil
           return <<C
   sp_PolyArray *#{a}_arr = NULL;
   SP_GC_ROOT(#{a}_arr);
@@ -1338,7 +1324,7 @@ C
 C
         end
         if t.ctype == "sp_PolyArray*"
-          # 要素が boxed の配列。boxed の値には、オブジェクト自身のクラス番号を付ける（Spinel はこれで呼び分ける）
+          # Array of boxed elements, each tagged with the object's own class id (Spinel dispatches on it)
           return <<C
   sp_PolyArray *#{a} = NULL;
   SP_GC_ROOT(#{a});
@@ -1351,7 +1337,7 @@ C
   }
 C
         end
-        # 要素はハンドル表で確かめてから入れる（要素は表にあるので、配列だけを GC root にすればよい）
+        # Elements are in the handle table, so only the array needs a GC root
         return <<C
   sp_PtrArray *#{a} = NULL;
   SP_GC_ROOT(#{a});
@@ -1383,13 +1369,13 @@ C
 C
     end
 
-    # 戻り値を Spinel の値からホストの値に変換するコード（r が戻り値）
+    # Code converting the return value r from a Spinel value to a host value
     def self.out_convert(t)
       case t.kind
       when "void"
         return ""
       when "proc"
-        # メソッドが返した Proc の番号（nil なら 0）
+        # Id of the returned Proc (0 for nil)
         return "  *c->spb_out = r;\n"
       when "int", "float"
         return "  *c->spb_out_nil = r.nil;\n  *c->spb_out = r.nil ? 0 : r.v;\n" if t.nullable
@@ -1408,7 +1394,7 @@ C
              when "str_array" then "spb__out_str_array(r, c->spb_out);"
              when "obj_array"
                if t.ctype == "sp_PolyArray*"
-                 # 要素が boxed の配列。全部が該当クラス（か子孫）のインスタンスかを先に確かめてから確保する
+                 # Boxed elements: check all are instances of the class (or a subclass) before allocating
                  "{ sp_int cid = spb__class_id(\"#{t.cls}\", &spb__cid_#{t.cls}); " \
                    "spb__check_obj_values(r, cid, \"#{t.cls}\", \"spinbind: an element of #{t.rbs} is not a #{t.cls}\"); " \
                    "spb__out_obj_values(r, c->spb_out); }"
@@ -1431,27 +1417,26 @@ C
 C
     end
 
-    # ブロックの関数の型名
     def self.block_type(lib, e)
       Names.shim_func(lib, e) + "_block"
     end
 
-    # ファサードの関数名（ブロックの中の FFI が呼ぶ shim の関数名に使う）
+    # Facade function name (used to name the shim functions the in-block FFI calls)
     def self.facade_name(e)
       e.c_func.sub("sp_SpinbindFacade_s_", "")
     end
 
-    # ホストのブロックの関数の引数（ctx、ブロックの引数、戻り値の出力、err）
+    # Parameters of the host block function (ctx, block args, out, err)
     def self.block_c_params(e)
       sig_c_params(e.block)
     end
 
-    # Proc 型の引数の、ホストの関数の型名
+    # Type name of the host function for a Proc argument
     def self.proc_type(lib, e, p)
       Names.shim_func(lib, e) + "_" + p.name + "_proc"
     end
 
-    # ブロック・Proc のホストの関数の引数（BlockSig から）
+    # Parameters of a block / Proc host function, from a BlockSig
     def self.sig_c_params(bsig)
       ps = ["void *ctx"]
       bsig.params.each_with_index do |t, i|
@@ -1469,24 +1454,24 @@ C
       ps
     end
 
-    # ブロックの中から FFI で呼ばれる関数。ホストの関数の呼び出しを、引数をまとめた構造体と実行する関数の組にして
-    # spb__host_run に渡す（スレッドを使うコアでは、呼び出したホストのスレッドで実行される）。例外なら Ruby の例外にする。
-    # 引数の型はファサードの ffi_func の宣言（整数とポインタは size_t）と合わせる
+    # Function called via FFI from inside a block. Packs the host call into a struct + runner for
+    # spb__host_run (on a threaded core it runs on the calling host thread) and turns host errors into Ruby
+    # exceptions. Parameter types must match the facade's ffi_func declaration (ints and pointers are size_t)
     def self.trampoline(lib, e)
       id = facade_name(e)
-      sig_trampoline(lib, "#{e.ruby_name} のブロック", id, e.block, block_type(lib, e), "spb__blk_#{lib}_#{id}", "spb__host_run")
+      sig_trampoline(lib, "block of #{e.ruby_name}", id, e.block, block_type(lib, e), "spb__blk_#{lib}_#{id}", "spb__host_run")
     end
 
-    # Proc 型の引数の中継の関数。ブロックと同じだが、呼ばれるのはコアが保存した Proc を呼んだとき
-    # （ホストの呼び出しの中とは限らない）なので spb__cb_run で実行する
+    # Trampoline for a Proc argument. Like a block, but it runs when the core calls the stored Proc
+    # (not necessarily inside a host call), so it goes through spb__cb_run
     def self.proc_trampoline(lib, e, p)
       id = facade_name(e) + "_" + p.name
-      sig_trampoline(lib, "#{e.ruby_name} の引数 #{p.name}（Proc）", id, p.ty.sig, proc_type(lib, e, p), "spb__cb_#{lib}_#{id}", "spb__cb_run")
+      sig_trampoline(lib, "Proc argument #{p.name} of #{e.ruby_name}", id, p.ty.sig, proc_type(lib, e, p), "spb__cb_#{lib}_#{id}", "spb__cb_run")
     end
 
     def self.sig_trampoline(lib, label, id, bsig, bt, ffn, runner)
       cps = ["size_t spb_fp", "size_t spb_ctx"]
-      fields = ["#ifdef SPB_CONCURRENT\n  spb__hostcb job;   /* 先頭に置く（spb__bwait_<lib> がこれとして読む） */\n#endif", "  #{bt} f;", "  void *ctx;"]
+      fields = ["#ifdef SPB_CONCURRENT\n  spb__hostcb job;   /* must be first (spb__bwait_<lib> reads it as this) */\n#endif", "  #{bt} f;", "  void *ctx;"]
       hargs = ["c->ctx"]
       fill = ""
       pre = ""
@@ -1514,8 +1499,8 @@ C
           fill += "  c.a#{i} = (const uint8_t *)a#{i};\n  c.a#{i}_len = a#{i}_len;\n"
           hargs.push("c->a#{i}", "c->a#{i}_len")
         else
-          # オブジェクトはファサードのスロットから取り出す（FFI は Ruby のオブジェクトを渡せない）。
-          # 呼び出しの間だけハンドル表に入れて渡す（ホストには借りたハンドルとして見える）
+          # Objects come from the facade's slot (FFI can't pass Ruby objects). They sit in the handle
+          # table only for the call, so the host sees a borrowed handle
           fields.push("  void *a#{i};")
           pre += "  c.a#{i} = (void *)sp_SpinbindSlot_s_take_#{id}_#{i}();\n"
           pre += "  if (c.a#{i}) spb__hretain(c.a#{i});\n"
@@ -1539,7 +1524,8 @@ C
              when "bool" then "  return c.out ? 1 : 0;\n"
              else "  return spb__host_str(&c.out);\n"
              end
-      # concurrent: 依頼を出す関数（ffn）と結果を受け取る関数（ffn__end）。状態はヒープに置く（待つ間に Ruby に戻るので）
+      # concurrent: ffn posts the request and ffn__end collects the result. State lives on the heap since
+      # control returns to Ruby while waiting
       cfill = fill.gsub("  c.", "  c->")
       cpre = pre.gsub("c.a", "c->a")
       cpost = post.gsub("c.a", "c->a")
@@ -1553,7 +1539,7 @@ C
       ctake = ofield.nil? ? "" : "  #{ofield} o = c->out;\n"
       <<C
 
-/* #{label}: ホストの関数の呼び出し */
+/* #{label}: host function call */
 typedef struct {
 #{fields.join("\n")}
 } spb__blkcall_#{id};
@@ -1564,7 +1550,7 @@ static void spb__blkrun_#{id}(void *p) {
 }
 
 #ifdef SPB_CONCURRENT
-/* #{label}: ファサードの中から FFI で呼ばれる。ホストの関数の実行を頼み、状態を返す（終わるのは spb__bwait_<lib> で待つ） */
+/* #{label}: called via FFI from the facade. Posts the host call and returns its state (await with spb__bwait_<lib>) */
 size_t #{ffn}(#{cps.join(", ")}) {
   spb__blkcall_#{id} *c = (spb__blkcall_#{id} *)calloc(1, sizeof *c);
   if (!c) sp_raise_cls("NoMemoryError", "spinbind: failed to allocate memory");
@@ -1574,7 +1560,7 @@ size_t #{ffn}(#{cps.join(", ")}) {
   return (size_t)c;
 }
 
-/* #{label}: 終わった後に結果を受け取る（ホストの例外なら raise する） */
+/* #{label}: collects the result after completion (raises on host exception) */
 #{cret} #{ffn}__end(size_t spb_j) {
   spb__blkcall_#{id} *c = (spb__blkcall_#{id} *)(uintptr_t)spb_j;
 #{cpost}  int32_t rc = c->rc;
@@ -1583,7 +1569,7 @@ size_t #{ffn}(#{cps.join(", ")}) {
   if (rc) spb__raise_host(&e);
 #{cconv}}
 #else
-/* #{label}: ファサードの中から FFI で呼ばれる */
+/* #{label}: called via FFI from the facade */
 #{cret} #{ffn}(#{cps.join(", ")}) {
   spb__blkcall_#{id} c;
   memset(&c, 0, sizeof c);
@@ -1596,19 +1582,19 @@ size_t #{ffn}(#{cps.join(", ")}) {
 C
     end
 
-    # Proc 型の引数（コアが保存して後で呼ぶ）のための実行と解放。Proc 型の引数が無ければ空
+    # Runner and release support for Proc arguments (stored by the core, called later). Empty if none
     def self.proc_runtime(lib, model)
       return "" unless model.entries.any? { |e| e.own_params.any? { |p| p.ty.proc? } }
       <<C
 
-/* ---- Proc 型の引数（コアが保存して後で呼ぶ） ---- */
+/* ---- Proc arguments (stored by the core, called later) ---- */
 #if defined(SP_THREADS) && defined(SPB_CONCURRENT)
-/* concurrent: Proc の中継は spb__post / spb__bwait_<lib> を使う（依頼の中なら依頼を出したホストのスレッドで、
-   依頼の外（コアの Thread）ならその場で実行する） */
+/* concurrent: Procs go through spb__post / spb__bwait_<lib> (on the requesting host thread inside a request,
+   inline when called from a core Thread) */
 #elif defined(SP_THREADS)
-/* ホストの呼び出しの中（ディスパッチスレッドが依頼を実行している間）なら、ブロックと同じく呼び出したホストの
-   スレッドで実行する。コアの Thread から呼ばれたら、その OS スレッドでそのまま実行する（その間は world の外にいて、
-   GC を止めない。ホストの関数の中からコアを呼ぶと、ふつうの呼び出しとしてディスパッチスレッドに依頼する） */
+/* Inside a host call (dispatch thread running a request), run on the calling host thread like a block.
+   From a core Thread, run inline on that OS thread outside the world so the GC isn't blocked; calls into the
+   core from the host function become ordinary requests to the dispatch thread */
 static void spb__cb_run(void (*run)(void *), void *arg) {
   if (pthread_equal(pthread_self(), spb__thread) && spb__cur) {
     spb__host_run(run, arg);
@@ -1622,9 +1608,9 @@ static void spb__cb_run(void (*run)(void *), void *arg) {
 static void spb__cb_run(void (*run)(void *), void *arg) { run(arg); }
 #endif
 
-/* プロセスの終了中か。Spinel は終了時に残ったファイナライザを atexit で実行するが、そのときホスト
-   （.NET など）はもう終了の処理に入っているので、解放の関数は呼ばない。Spinel の atexit は init の中で
-   登録されるので、Proc を初めて渡すとき（init の後）に登録するこちらが先に実行される */
+/* Set during process exit. Spinel runs leftover finalizers via atexit, but by then the host (.NET etc.) is
+   already shutting down, so release functions are skipped. Spinel registers its atexit in init; ours is
+   registered later (first Proc passed), so it runs first */
 static int spb__exiting;
 static int spb__exit_armed;
 static void spb__on_exit(void) { __atomic_store_n(&spb__exiting, 1, __ATOMIC_SEQ_CST); }
@@ -1634,7 +1620,7 @@ static void spb__cb_arm_exit(void) {
   atexit(spb__on_exit);
 }
 
-/* コアが Proc を手放した後に、ファイナライザから FFI で呼ばれる（どのスレッドかは決まっていない） */
+/* Called via FFI from the finalizer after the core drops a Proc (on an arbitrary thread) */
 void spb__cbrel_#{lib}(size_t rel, size_t ctx) {
   if (!rel || __atomic_load_n(&spb__exiting, __ATOMIC_SEQ_CST)) return;
 #ifdef SP_THREADS
@@ -1648,17 +1634,17 @@ void spb__cbrel_#{lib}(size_t rel, size_t ctx) {
 C
     end
 
-    # 公開クラスの番号（深い順）と、ハンドルの実際のクラスを調べる関数の宣言
+    # Public class ids (deepest first) and declarations of the handle class query functions
     def self.class_header(lib, model)
       return "" if model.classes.empty?
       order = model.class_order
-      out = "\n/* 公開クラスの番号（子孫が先）。spb_#{lib}_class_of / spb_#{lib}_is_a で使う */\n"
+      out = "\n/* Public class ids (subclasses first), for spb_#{lib}_class_of / spb_#{lib}_is_a */\n"
       items = []
       order.each_with_index { |c, i| items.push("  spb_#{lib}_class_#{c} = #{i}") }
       out += "enum {\n" + items.join(",\n") + "\n};\n"
-      out += "/* ハンドルの実際のクラスに一番近い公開クラスの番号（不正なハンドルなら -1） */\n"
+      out += "/* Id of the nearest public class of the handle's actual class (-1 for an invalid handle) */\n"
       out += "SPB_API int32_t spb_#{lib}_class_of(void *handle);\n"
-      out += "/* ハンドルが公開クラス cls か、その子孫のインスタンスなら 1、そうでなければ 0 */\n"
+      out += "/* 1 if the handle is an instance of public class cls or a subclass, else 0 */\n"
       out += "SPB_API int32_t spb_#{lib}_is_a(void *handle, int32_t cls);\n"
       out
     end
@@ -1668,9 +1654,9 @@ C
       order = model.class_order
       n = order.length
       <<C
-/* ---- ハンドルの実際のクラス ----
-   公開クラスを深い順（子孫が先）に並べ、最初に is_a が真になったものを実際のクラスとする
-   （公開していない子孫のクラスなら、一番近い公開された祖先になる） */
+/* ---- Actual class of a handle ----
+   Public classes are ordered deepest first; the first is_a match wins (so an unexported subclass maps to
+   its nearest public ancestor) */
 static const char *const spb__classes[#{n}] = { #{order.map { |c| "\"#{c}\"" }.join(", ")} };
 static sp_int spb__class_cids[#{n}] = { #{order.map { "-1" }.join(", ")} };
 
@@ -1710,7 +1696,7 @@ SPB_API int32_t spb_#{lib}_is_a(void *handle, int32_t cls) {
 C
     end
 
-    # 配列ごと boxed の戻り値（sp_RbVal）。中身を見て、nil・ポインタの配列・boxed の配列に振り分ける
+    # Boxed array return (sp_RbVal): dispatch on nil, pointer array or boxed array
     def self.boxed_obj_array_out(t)
       nil_branch = t.nullable ? "    *c->spb_out_nil = 1;\n    return;\n" : "    sp_raise_cls(\"TypeError\", \"spinbind: #{t.rbs} expected but got nil\");\n"
       pre = t.nullable ? "  *c->spb_out_nil = 0;\n" : ""
@@ -1730,10 +1716,10 @@ C
 C
     end
 
-    # Hash の戻り値をキーと値の 2 つの配列にする
+    # Splits a Hash return into key and value arrays
     def self.hash_out(kind, t = nil)
       if kind == "int_obj_hash"
-        # キーも値も boxed。キーが全部整数（int64 に入る）で、値が全部該当クラス（か子孫）かを先に確かめてから確保する
+        # Keys and values are boxed: check all keys fit in int64 and all values are of the class before allocating
         kmsg = "spinbind: a key of #{t.rbs} is not an Integer that fits in 64 bits"
         vmsg = "spinbind: a value of #{t.rbs} is not a #{t.cls}"
         return "{ sp_int cid = spb__class_id(\"#{t.cls}\", &spb__cid_#{t.cls}); " \
@@ -1742,7 +1728,7 @@ C
                "spb__out_int_values(ks, c->spb_out_keys); spb__out_obj_values(vs, c->spb_out_vals); }"
       end
       if kind == "str_obj_hash"
-        # 値は boxed なので、全部が該当クラス（か子孫）のインスタンスかを先に確かめてから確保する
+        # Values are boxed: check them all before allocating
         msg = "spinbind: a value of #{t.rbs} is not a #{t.cls}"
         return "{ sp_int cid = spb__class_id(\"#{t.cls}\", &spb__cid_#{t.cls}); " \
                "sp_StrArray *ks = sp_StrPolyHash_keys(r); SP_GC_ROOT(ks); sp_PolyArray *vs = sp_StrPolyHash_values(r); SP_GC_ROOT(vs); " \
@@ -1757,7 +1743,7 @@ C
       vty = kind.end_with?("_int_hash") ? "sp_IntArray" : "sp_StrArray"
       kchk = kind.start_with?("str_") ? "spb__check_str_array" : "spb__check_int_array"
       vchk = kind.end_with?("_int_hash") ? "spb__check_int_array" : "spb__check_str_array"
-      # キーと値の nil を先に両方確かめてから確保する（片方だけ確保した後に raise して漏れないように）
+      # Check both sides for nil before allocating so a raise never leaks one side
       "{ #{kty} *ks = #{prefix}_keys(r); SP_GC_ROOT(ks); #{vty} *vs = #{prefix}_values(r); SP_GC_ROOT(vs); " \
         "#{kchk}(ks); #{vchk}(vs); #{kfn}(ks, c->spb_out_keys); #{vfn}(vs, c->spb_out_vals); }"
     end

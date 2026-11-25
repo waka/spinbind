@@ -1,23 +1,22 @@
-# macOS と iOS で共通のビルドの部品。
+# Build helpers shared by macOS and iOS.
 #
-# - 公開シンボルは spb_<lib>_* だけにする（-exported_symbols_list。Mach-O の C のシンボルは先頭に _ が付く）
-# - 静的ライブラリは、ランタイムごと ld -r で 1 つの再配置可能オブジェクトにまとめ、公開するもの以外を
-#   ローカルにする（Linux の objcopy --keep-global-symbols に当たる。ld -r は -exported_symbols_list に無い
-#   シンボルを private extern にし、それをローカルにする）。複数の Spinel 製ライブラリを 1 つのアプリに
-#   静的リンクしてもランタイムのシンボルが衝突しない
+# - Only spb_<lib>_* is exported (-exported_symbols_list; Mach-O C symbols carry a leading _)
+# - Static libraries merge the objects and runtime into one relocatable object with ld -r, which
+#   makes symbols missing from -exported_symbols_list private extern, i.e. local (like Linux's
+#   objcopy --keep-global-symbols). Several Spinel libraries can then be linked into one app
+#   without runtime symbol clashes
 module Spinbind
   module Platform
     module Apple
-      # 公開するシンボルの一覧を書いて、そのパスを返す
+      # Writes the exported symbol list and returns its path
       def self.exports_file(exports, scratch)
         syms = File.join(scratch, "exports.txt")
         File.write(syms, exports.map { |e| "_" + e }.join("\n") + "\n")
         syms
       end
 
-      # 静的ライブラリ（lib<lib>.a）を作って、そのパスを返す。cc はコンパイラ（clang）のコマンドで、ld -r を
-      # その経由で呼ぶ（-target などの指定から CPU とプラットフォームが決まる。-r ではシステムライブラリはつながない）。
-      # what は失敗したときのメッセージに入れる名前
+      # Builds lib<lib>.a and returns its path. ld -r is invoked through cc (clang) so its -target
+      # flags pick the CPU and platform; -r links no system libraries. what names the target in errors
       def self.static_lib(cc, lib, objs, syms, out_dir, scratch, what)
         static = File.join(out_dir, "lib" + lib + ".a")
         combined = File.join(scratch, "combined.o")
@@ -26,7 +25,7 @@ module Spinbind
             " -Wl,-exported_symbols_list," + Util.shq(syms),
           "rm -f " + Util.shq(static) + " && xcrun ar rcs " + Util.shq(static) + " " + Util.shq(combined)
         ].each do |c|
-          raise Error, "#{what}の静的ライブラリの作成に失敗しました" unless Util.run(c, true)
+          raise Error, "failed to create the static library for #{what}" unless Util.run(c, true)
         end
         static
       end

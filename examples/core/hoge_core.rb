@@ -1,4 +1,4 @@
-# hoge_core: spinbind の動作確認用コア
+# hoge_core: example core for trying out spinbind
 require "hoge_core/text"
 require "hoge_core/todo"
 
@@ -9,7 +9,7 @@ module Hoge
   #: (String) -> String
   def self.greet(name) = "Hello, " + name + "!"
 
-  # 見つからなければ nil
+  # nil when not found
   #: (Array[Integer], Integer) -> Integer?
   def self.find_index(list, v)
     i = 0

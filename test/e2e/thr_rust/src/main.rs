@@ -1,7 +1,7 @@
-// スレッドを使うコア（test/e2e/thr_core）を Rust から呼ぶ e2e テスト。
-// - 複数の Rust スレッドから同時に呼べる（ハンドルの clone / drop も含む）
-// - 裏の Thread が割り当てを繰り返して GC を起こしている間も、呼び出しが止まらない
-// - 呼び出しから戻った後も Thread が動き続ける（init で起こした Thread も）
+// e2e test calling the threaded core (test/e2e/thr_core) from Rust.
+// - Callable from several Rust threads at once (including handle clone / drop)
+// - Calls keep going while a background Thread allocates heavily and triggers GC
+// - Threads keep running after the call returns (including the one started in init)
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,7 +14,7 @@ const CHURN: i64 = 300_000;
 fn main() -> thr::Result<()> {
     let tally = Arc::new(Tally::new()?);
 
-    // 裏の Thread を起こしてすぐ戻る
+    // Start a background Thread and return at once
     println!("churn returned {}", core::churn(CHURN, &tally)?);
 
     let hs: Vec<_> = (0..HOSTS)
@@ -25,7 +25,7 @@ fn main() -> thr::Result<()> {
                 for i in 0..CALLS {
                     assert_eq!(core::add(i, id).unwrap(), i + id);
                     if i % 100 == 0 {
-                        // ハンドルを複製して使い、drop で手放す
+                        // Clone the handle, use it, and release it on drop
                         let h = (*tally).clone();
                         h.bump(1).unwrap();
                     }
@@ -38,7 +38,7 @@ fn main() -> thr::Result<()> {
     }
     println!("hosts: {} threads x {} calls ok", HOSTS, CALLS);
 
-    // 呼び出しから戻った後も Thread が動き続け、いずれ終わる
+    // The Thread keeps running after the call returns and eventually finishes
     let deadline = Instant::now() + Duration::from_secs(60);
     while core::churned()? < CHURN {
         assert!(Instant::now() < deadline, "churn did not finish");
@@ -48,13 +48,13 @@ fn main() -> thr::Result<()> {
     println!("tally {}", tally.value()?);
     println!("gc ran: {}", if core::gc_count()? > 0 { "yes" } else { "no" });
 
-    // init で起こした Thread は、呼び出しが無い間も動いている
+    // The Thread started in init keeps running with no calls in flight
     let t0 = core::ticks()?;
     thread::sleep(Duration::from_millis(100));
     let t1 = core::ticks()?;
     println!("ticker advances: {}", if t1 > t0 { "yes" } else { "no" });
 
-    // 例外はそのまま返る
+    // Exceptions come back unchanged
     match core::fail("boom") {
         Ok(_) => println!("unexpected ok"),
         Err(e) => println!("fail: {}: {}", e.class, e.message),

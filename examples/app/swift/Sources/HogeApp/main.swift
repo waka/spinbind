@@ -1,4 +1,4 @@
-// spinbind が生成した Swift バインディングの動作確認用アプリ
+// Example app for the spinbind-generated Swift bindings
 import Dispatch
 import HogeCore
 
@@ -23,22 +23,22 @@ do {
     }
     print("check(5): \(try Hoge.check(n: 5))")
 
-    // タスク管理: クラスとオブジェクト、ブロック、保存して後で呼ぶ Proc、例外
+    // Todo list: classes and objects, blocks, stored Procs, exceptions
     let list = try TodoList(name: "home")
-    // 保存して後で呼ぶ Proc（@escaping @Sendable のクロージャ）。add と complete のたびに呼ばれる
+    // Stored Proc (an @escaping @Sendable closure), called on every add and complete
     try list.onChange { event, item in print("change: \(event) \(try item.title())") }
     let milk = try list.add(title: "milk")
     _ = try list.add(title: "bread")
     _ = try list.add(title: "eggs")
     _ = try list.complete(id: try milk.id())
-    // ブロック（エスケープしないクロージャ。外の変数を書き換えてよい）
+    // Block (non-escaping closure; may mutate outer variables)
     var seen = 0
     let n = try list.eachPending { item in
         print("pending: #\(try item.id()) \(try item.title())")
         seen += 1
     }
     print("pending count: \(n)")
-    // 同じ Ruby オブジェクトなので、complete の結果が milk からも見える
+    // Same Ruby object, so milk sees the result of complete
     print("milk done?: \(try milk.isDone())")
     do {
         _ = try list.complete(id: 99)
@@ -48,7 +48,7 @@ do {
     print("tasks: \(try list.tasks().map { try $0.title() }.joined(separator: ", "))")
     precondition(seen == n)
 
-    // 複数スレッドから呼ぶ（ライブラリ内で直列化される）
+    // Calls from several threads (serialized inside the library)
     let ok = UnsafeMutablePointer<Bool>.allocate(capacity: 4)
     DispatchQueue.concurrentPerform(iterations: 4) { t in
         ok[t] = (0..<2000).allSatisfy { i in (try? Hoge.greet(name: "w\(t)-\(i)")) == "Hello, w\(t)-\(i)!" }

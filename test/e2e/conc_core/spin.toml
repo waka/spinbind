@@ -11,7 +11,7 @@ classes = ["Counter"]
 out = "bindings"
 targets = ["rust", "csharp", "swift", "ruby"]
 platforms = ["linux", "windows", "macos", "ios"]
-# ホストからの呼び出しを並行に実行する（コアの中の Spinel の Thread の組で。上限 64 本）
+# Run host calls concurrently (on a pool of Spinel Threads in the core, up to 64)
 concurrent = true
 
 [spinbind.rust]

@@ -1,7 +1,7 @@
-// スレッドを使うコアで、ブロックを C# のデリゲートで通す e2e テスト（test/e2e/blkt_core）。
-// - デリゲートは呼び出したスレッドで動く
-// - デリゲートの中からコアを呼べる。さらにデリゲートを渡して呼べる（入れ子）
-// - 複数のスレッドから同時にデリゲートを渡して呼べる
+// e2e test for blocks in a threaded core as C# delegates (test/e2e/blkt_core).
+// - Delegates run on the calling thread
+// - A delegate can call the core, and can pass another delegate (nesting)
+// - Several threads can pass delegates at the same time
 using BlktCore;
 
 static (long r, bool wrong, long inner) Run(long b, bool nest)

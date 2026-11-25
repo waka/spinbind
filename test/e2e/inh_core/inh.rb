@@ -1,4 +1,4 @@
-# 継承とポリモーフィズムを通す e2e 用コア
+# e2e core for inheritance and polymorphism
 
 class Animal
   #: (String) -> void
@@ -12,7 +12,7 @@ class Animal
   #: () -> String
   def speak = "..."
 
-  # クラスメソッド（子クラスから呼ぶと、new は子クラスのインスタンスを作る）
+  # Class method (called on a subclass, new builds an instance of that subclass)
   #: (String) -> Animal
   def self.create(name) = new(name)
 
@@ -27,12 +27,12 @@ class Dog < Animal
   #: () -> String
   def fetch = "#{@name} fetches"
 
-  # 子クラスだけのクラスメソッド
+  # Class method defined only on the subclass
   #: () -> String
   def self.kind = "canine"
 end
 
-# 孫のクラス（name と initialize は Animal、fetch は Dog から継承する）
+# Grandchild class (inherits name/initialize from Animal and fetch from Dog)
 class Puppy < Dog
   #: () -> String
   def speak = "Yip"
@@ -50,27 +50,27 @@ module Zoo
   #: (String) -> Cat
   def self.cat(n) = Cat.new(n)
 
-  # 親の型の引数（子クラスのインスタンスも渡せる）
+  # Parameter of the parent type (subclass instances are accepted)
   #: (Animal) -> String
   def self.hear(a) = "#{a.name}: #{a.speak}"
 
-  # 子クラスの型の引数（兄弟のクラスは渡せない）
+  # Parameter of a subclass type (sibling classes are rejected)
   #: (Dog) -> String
   def self.walk(d) = d.fetch
 
-  # 親の型の戻り値（実際は Dog か Cat）
+  # Return value of the parent type (actually a Dog or a Cat)
   #: (Integer) -> Animal
   def self.any(i) = i.even? ? Dog.new("d#{i}") : Cat.new("c#{i}")
 
-  # 親の型を値にする Hash（それぞれの speak が呼ばれる）
+  # Hash with parent-type values (each one's own speak is called)
   #: (Hash[String, Animal]) -> String
   def self.voices(h) = h.keys.sort.map { |k| "#{k}=#{h[k].speak}" }.join(" ")
 
-  # 親の型の配列。子クラスのインスタンスが混ざる配列を返すと、spinel は要素を boxed にする（sp_PolyArray）
+  # Array of the parent type. With mixed subclasses, Spinel boxes the elements (sp_PolyArray)
   #: () -> Array[Animal]
   def self.all = [Dog.new("d"), Cat.new("c"), Puppy.new("p")]
 
-  # 受け取る側はポインタの配列（sp_PtrArray）。要素は自分のクラス番号を持つので呼び分けられる
+  # The receiving side is a pointer array (sp_PtrArray); elements carry their class id, so dispatch works
   #: (Array[Animal]) -> String
   def self.chorus(xs) = xs.map { |x| x.speak }.join(",")
 
@@ -80,11 +80,11 @@ module Zoo
   #: (Array[Dog]) -> String
   def self.walk_all(xs) = xs.map { |x| x.fetch }.join(",")
 
-  # 子クラスの混ざらない配列はポインタの配列のまま
+  # An array without mixed subclasses stays a pointer array
   #: () -> Array[Cat]
   def self.cats = [Cat.new("c1"), Cat.new("c2")]
 
-  # Integer キーで、値に子クラスが混ざる Hash
+  # Integer-keyed Hash whose values mix subclasses
   #: () -> Hash[Integer, Animal]
   def self.numbered
     h = {}
@@ -96,7 +96,7 @@ module Zoo
   #: (Hash[Integer, Animal]) -> String
   def self.num_voices(h) = h.keys.sort.map { |k| "#{k}=#{h[k].speak}" }.join(" ")
 
-  # nil 許容の親の型の配列
+  # Nullable array of the parent type
   #: (Array[Animal]?) -> String
   def self.opt_chorus(xs) = xs.nil? ? "silence" : chorus(xs)
 

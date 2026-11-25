@@ -1,13 +1,13 @@
-# spin.toml の [spinbind] セクションを読み、既定値を補って検証する。
+# Reads the [spinbind] section of spin.toml, fills in defaults and validates it.
 module Spinbind
   class Config
     TARGETS = ["rust", "csharp", "swift", "ruby", "kotlin"]
-    # targets を書かなかったときに生成するもの
+    # Generated when targets is omitted.
     DEFAULT_TARGETS = ["rust", "csharp"]
-    # Rust の組み込みクレートと衝突する名前
+    # Names that clash with Rust's built-in crates.
     RUST_RESERVED = ["core", "std", "alloc", "proc_macro", "test"]
     KNOWN_KEYS = ["entry", "entries", "classes", "out", "targets", "lib", "platforms", "concurrent"]
-    # concurrent = true のときの pool の Thread の数の上限
+    # Thread pool size limit for concurrent = true.
     CONCURRENT_DEFAULT = 64
 
     attr_reader :root, :package, :entry, :entries, :out_dir, :targets,
@@ -16,66 +16,66 @@ module Spinbind
 
     def self.load(root)
       path = File.join(root, "spin.toml")
-      raise Error, "#{path} が見つかりません" unless File.exist?(path)
+      raise Error, "#{path} not found" unless File.exist?(path)
       Config.new(root, Toml.parse(File.read(path)))
     end
 
     def initialize(root, toml)
       @root = root
       @package = toml.get("package", "name")
-      raise Error, "spin.toml に [package] name がありません" if @package == ""
-      # 生成するコード（gemspec の文字列リテラル、Rust のドキュメントなど）に入るので、書式を確かめる
+      raise Error, "spin.toml has no [package] name" if @package == ""
+      # Validated because it is embedded in generated code (gemspec string literals, Rust docs, etc.).
       check_chars(@package, "[package] name", "_-")
-      # 生成する gem の版（Ruby）。無ければ 0.0.0
+      # Version of the generated gem; defaults to 0.0.0.
       @version = str_or(toml.get("package", "version"), "0.0.0")
       check_chars(@version, "[package] version", ".+-")
       unless toml.table?("spinbind")
-        raise Error, "spin.toml に [spinbind] セクションがありません（entries = [\"Mod.method\"] を書いてください）"
+        raise Error, "spin.toml has no [spinbind] section (add entries = [\"Mod.method\"])"
       end
       toml.keys("spinbind").each do |k|
-        raise Error, "[spinbind] の未知のキーです: #{k}" unless KNOWN_KEYS.include?(k)
+        raise Error, "unknown key in [spinbind]: #{k}" unless KNOWN_KEYS.include?(k)
       end
 
-      # 配列のキーを文字列で書いたり、その逆だったりすると、黙って空や既定値になってしまうので止める
+      # Reject scalar/array mixups, which would otherwise silently fall back to empty or default values.
       ["entries", "classes", "targets", "platforms"].each do |k|
-        raise Error, "[spinbind] #{k} は配列で書いてください（例: #{k} = [\"...\"]）" if toml.scalar?("spinbind", k)
+        raise Error, "[spinbind] #{k} must be an array (e.g. #{k} = [\"...\"])" if toml.scalar?("spinbind", k)
       end
       ["entry", "out", "lib"].each do |k|
-        raise Error, "[spinbind] #{k} は文字列で書いてください（例: #{k} = \"...\"）" if toml.array?("spinbind", k)
+        raise Error, "[spinbind] #{k} must be a string (e.g. #{k} = \"...\")" if toml.array?("spinbind", k)
       end
 
       @entry = str_or(toml.get("spinbind", "entry"), @package + ".rb")
-      # クラス用に生成する Ruby が build/spinbind/ から require_relative するので、spin.toml からの相対パスにする
-      raise Error, "[spinbind] entry は spin.toml からの相対パスで書いてください: #{@entry}" if @entry.start_with?("/")
+      # Must be relative to spin.toml: the generated facade require_relative's it from build/spinbind/.
+      raise Error, "[spinbind] entry must be a path relative to spin.toml: #{@entry}" if @entry.start_with?("/")
       @entries = toml.get_array("spinbind", "entries")
       @entries.each { |e| check_entry(e) }
-      # new と public インスタンスメソッドを公開するクラス
+      # Classes whose new and public instance methods are exported.
       @classes = toml.get_array("spinbind", "classes")
       @classes.each do |c|
         if c.include?("::") || !(c[0] >= "A" && c[0] <= "Z")
-          raise Error, "[spinbind] classes の `#{c}` はトップレベルのクラス名で書いてください（ネストしたクラスは未対応です）"
+          raise Error, "[spinbind] classes: `#{c}` must be a top-level class name (nested classes are not supported)"
         end
-        # クラス名は生成する Ruby・C・Rust・C# の識別子とファイル名にそのまま入る
+        # Class names go verbatim into generated Ruby/C/Rust/C# identifiers and file names.
         check_ident(c, "[spinbind] classes")
       end
       if @entries.empty? && @classes.empty?
-        raise Error, "[spinbind] entries も classes も空です（例: entries = [\"Hoge.add\"]、classes = [\"TodoList\"]）"
+        raise Error, "[spinbind] entries and classes are both empty (e.g. entries = [\"Hoge.add\"], classes = [\"TodoList\"])"
       end
 
       @out_dir = File.expand_path(str_or(toml.get("spinbind", "out"), "bindings"), root)
       @targets = toml.has?("spinbind", "targets") ? toml.get_array("spinbind", "targets") : DEFAULT_TARGETS.dup
       @targets.each do |t|
-        raise Error, "[spinbind] targets の未知の値です: #{t}（#{TARGETS.join(" / ")}）" unless TARGETS.include?(t)
+        raise Error, "unknown value in [spinbind] targets: #{t} (#{TARGETS.join(" / ")})" unless TARGETS.include?(t)
       end
 
-      # ネイティブライブラリを作るプラットフォーム（既定は linux。windows は Linux から mingw-w64 でクロスビルド。
-      # macos は macOS の上で。ios は macOS の上で実機用とシミュレーター用を、android は Linux か macOS の上で実機用とエミュレーター用をクロスビルド）
+      # Platforms to build the native library for (default linux). windows is cross-built from Linux with mingw-w64;
+      # macos builds on macOS; ios cross-builds device and simulator on macOS; android cross-builds device and emulator on Linux or macOS.
       @platforms = toml.has?("spinbind", "platforms") ? toml.get_array("spinbind", "platforms") : ["linux"]
       @platforms.each do |pf|
-        raise Error, "[spinbind] platforms の未知の値です: #{pf}（#{Native::PLATFORMS.join(" / ")}）" unless Native::PLATFORMS.include?(pf)
+        raise Error, "unknown value in [spinbind] platforms: #{pf} (#{Native::PLATFORMS.join(" / ")})" unless Native::PLATFORMS.include?(pf)
       end
 
-      # ホストからの呼び出しを並行に実行するか（0 なら 1 本ずつ。正の数なら、実行する Spinel の Thread の数の上限）
+      # Run host calls concurrently: 0 serializes them; a positive number caps the Spinel threads.
       @concurrent = 0
       cv = toml.get("spinbind", "concurrent")
       if cv == "true"
@@ -83,10 +83,10 @@ module Spinbind
       elsif cv != "" && cv != "false"
         n = 0
         cv.each_char do |c|
-          raise Error, "[spinbind] concurrent は true / false か、Thread の数の上限（2 以上の整数）で書いてください: #{cv}" unless c >= "0" && c <= "9"
+          raise Error, "[spinbind] concurrent must be true / false or a Thread count limit (an integer of 2 or more): #{cv}" unless c >= "0" && c <= "9"
           n = n * 10 + (c.ord - "0".ord)
         end
-        raise Error, "[spinbind] concurrent の Thread の数の上限は 2 から 1024 までです: #{cv}" if n < 2 || n > 1024
+        raise Error, "[spinbind] concurrent Thread count limit must be between 2 and 1024: #{cv}" if n < 2 || n > 1024
         @concurrent = n
       end
 
@@ -96,46 +96,46 @@ module Spinbind
       @rust_crate = str_or(toml.get("spinbind.rust", "crate"), @package)
       check_ident(@rust_crate, "[spinbind.rust] crate")
       if @targets.include?("rust") && RUST_RESERVED.include?(@rust_crate)
-        raise Error, "Rust のクレート名 `#{@rust_crate}` は組み込みクレートと衝突します。[spinbind.rust] crate で別の名前を指定してください"
+        raise Error, "Rust crate name `#{@rust_crate}` collides with a built-in crate (set another name with [spinbind.rust] crate)"
       end
 
       @csharp_namespace = str_or(toml.get("spinbind.csharp", "namespace"), Names.pascal(@package))
-      # 名前空間は C# のコードと csproj のファイル名（<namespace>.csproj）にそのまま入る
-      @csharp_namespace.split(".", -1).each { |seg| check_ident(seg, "[spinbind.csharp] namespace の `#{@csharp_namespace}` の") }
+      # The namespace goes verbatim into C# code and the csproj file name (<namespace>.csproj).
+      @csharp_namespace.split(".", -1).each { |seg| check_ident(seg, "[spinbind.csharp] namespace `#{@csharp_namespace}`: segment") }
 
-      # Swift のモジュール名（C のヘッダを読み込むモジュールは C<module>）。パッケージとディレクトリの名前にも使う
+      # Swift module name (the C header module is C<module>); also used for the package and directory names.
       @swift_module = str_or(toml.get("spinbind.swift", "module"), Names.pascal(@package))
       check_ident(@swift_module, "[spinbind.swift] module")
 
-      # Ruby: 公開するモジュール・クラスを入れる名前空間のモジュール（HogeCore::Hoge.add）と、gem の名前（require する名前）
+      # Ruby: namespace module for exported modules/classes (HogeCore::Hoge.add) and the gem (require) name.
       @ruby_module = str_or(toml.get("spinbind.ruby", "module"), Names.pascal(@package))
       check_ident(@ruby_module, "[spinbind.ruby] module")
       unless @ruby_module[0] >= "A" && @ruby_module[0] <= "Z"
-        raise Error, "[spinbind.ruby] module `#{@ruby_module}` は大文字で始めてください（Ruby の定数名）"
+        raise Error, "[spinbind.ruby] module `#{@ruby_module}` must start with an uppercase letter (it is a Ruby constant name)"
       end
       @ruby_gem = str_or(toml.get("spinbind.ruby", "gem"), @package)
       @ruby_gem.each_char do |c|
         unless (c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c == "_" || c == "-"
-          raise Error, "[spinbind.ruby] gem `#{@ruby_gem}` には小文字の英数字と _ と - だけが使えます"
+          raise Error, "[spinbind.ruby] gem `#{@ruby_gem}` may contain only lowercase alphanumerics, _ and -"
         end
       end
 
-      # Kotlin のパッケージ（既定はパッケージ名を小文字の英数字だけにしたもの: hoge_core -> hogecore）。
-      # JNI のグルーの関数名（Java_<package>_SpbNative_...）とディレクトリにも入るので、小文字の英数字と _ だけにする
+      # Kotlin package (default: package name reduced to lowercase alphanumerics, hoge_core -> hogecore).
+      # Restricted to lowercase alphanumerics and _ since it appears in JNI glue names (Java_<package>_SpbNative_...) and directories.
       @kotlin_package = str_or(toml.get("spinbind.kotlin", "package"), Names.pascal(@package).downcase)
       @kotlin_package.split(".", -1).each do |seg|
         ok = seg.length > 0 && !(seg[0] >= "0" && seg[0] <= "9") && !Generator::Kotlin::KEYWORDS.include?(seg)
         seg.each_char { |ch| ok = false unless (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9") || ch == "_" }
-        raise Error, "[spinbind.kotlin] package `#{@kotlin_package}` は、小文字の英数字と _ の名前を . でつないで書いてください（例: com.example.hogecore）" unless ok
+        raise Error, "[spinbind.kotlin] package `#{@kotlin_package}` must be names of lowercase alphanumerics and _ joined by . (e.g. com.example.hogecore)" unless ok
       end
     end
 
-    # 入口ファイルの絶対パス
+    # Absolute path of the entry file.
     def entry_path
       File.expand_path(@entry, @root)
     end
 
-    # 中間生成物を置くディレクトリ（spin の build/ 配下なので spin clean で消える）
+    # Intermediate output dir; under spin's build/, so spin clean removes it.
     def build_dir
       File.join(@root, "build", "spinbind")
     end
@@ -149,20 +149,20 @@ module Spinbind
     def check_entry(e)
       dot = e.index(".")
       if dot.nil? || dot == 0 || dot == e.length - 1
-        raise Error, "[spinbind] entries の `#{e}` は `Module.method` の形で書いてください"
+        raise Error, "[spinbind] entries: `#{e}` must be in the form `Module.method`"
       end
       if e.include?("::")
-        raise Error, "[spinbind] entries の `#{e}`: ネストしたモジュールは spinel --ext-entry が未対応です。トップレベルのモジュールに置いてください"
+        raise Error, "[spinbind] entries: `#{e}`: spinel --ext-entry does not support nested modules (put it in a top-level module)"
       end
     end
 
-    # 英数字と extra の文字だけでできているか
+    # Only alphanumerics and the characters in extra.
     def check_chars(s, what, extra)
       ok = s.length > 0
       s.each_char do |c|
         ok = false unless (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || extra.include?(c)
       end
-      raise Error, "#{what} `#{s}` には英数字と次の記号だけが使えます: #{extra}" unless ok
+      raise Error, "#{what} `#{s}` may contain only alphanumerics and these characters: #{extra}" unless ok
     end
 
     def check_ident(name, what)
@@ -170,7 +170,7 @@ module Spinbind
       name.each_char do |c|
         ok = false unless (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c == "_"
       end
-      raise Error, "#{what} `#{name}` には英数字と _ だけが使えます" unless ok
+      raise Error, "#{what} `#{name}` may contain only alphanumerics and _" unless ok
     end
   end
 end

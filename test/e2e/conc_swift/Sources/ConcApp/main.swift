@@ -1,5 +1,5 @@
-// concurrent（ホストからの呼び出しを並行に実行する）を Swift から確かめる e2e テスト（test/e2e/conc_core）。
-// 時間は環境で変わるので、標準出力には判定だけを出す（実際の時間は標準エラー）
+// e2e test for concurrent (host calls run in parallel) from Swift (test/e2e/conc_core).
+// Timings vary by machine, so stdout gets only verdicts (actual times go to stderr)
 import ConcCore
 import Dispatch
 import Foundation
@@ -14,8 +14,8 @@ final class Box<T>: @unchecked Sendable {
 
 func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
 
-// async 版: 2 つの遅い呼び出しを async let で同時に待つ（1 本ずつなら必ず 600 ms 以上かかる）、オブジェクトのメソッド、例外
-// （トップレベルを async の文脈にすると、同期版の呼び出しにも await が要るようになるので、関数に分ける）
+// async: await two slow calls at once with async let (serially at least 600 ms), object methods, exceptions.
+// Kept in a function: an async top level would require await on the sync calls too
 @available(macOS 10.15, iOS 13.0, *)
 func asyncChecks() async throws -> String {
     let t = now()
@@ -35,7 +35,7 @@ func err(_ s: String) { FileHandle.standardError.write((s + "\n").data(using: .u
 do {
     print("add: \(try Conc.add(a: 40, b: 2))")
 
-    // 遅い呼び出しの最中に、ほかの呼び出しが先に終わる（例外も混ざらない）
+    // Other calls finish during a slow call (and exceptions do not get mixed up)
     let t0 = now()
     let slowDone = Box(0.0)
     let fast = Box([(Double, Int)]())
@@ -69,7 +69,7 @@ do {
     let before = fast.value.allSatisfy { $0.0 < slowDone.value }
     print("fast calls finished during the slow one: \(before ? "yes" : "no"), mismatches \(fast.value.reduce(0) { $0 + $1.1 })")
 
-    // 同時の遅い呼び出しが重なって進む（1 本ずつなら必ず 3.2 秒以上かかるので、それより短ければ重なっている。concurrentPerform は同時に動かすのを CPU の数までに絞るので、スレッドを直接作る）
+    // Concurrent slow calls overlap (serially at least 3.2 s, so less means overlap). Threads are created directly because concurrentPerform caps parallelism at the CPU count
     let t1 = now()
     let g16 = DispatchGroup()
     for _ in 0..<16 {
@@ -81,7 +81,7 @@ do {
     err("16 x work(200): \(Int(el)) ms")
     print("16 slow calls overlapped: \(el < 3000 ? "yes" : "no")")
 
-    // ブロックは呼び出したスレッドで動き、中からコアを呼べる
+    // Blocks run on the calling thread and can call the core
     let bad = Box(0)
     DispatchQueue.concurrentPerform(iterations: 4) { _ in
         let me = pthread_self()
@@ -96,14 +96,14 @@ do {
     }
     print("blocks on the calling threads with nested calls: \(bad.value == 0 ? "ok" : "NG")")
 
-    // 共有するオブジェクト
+    // Shared object
     let counter = try Counter()
     DispatchQueue.concurrentPerform(iterations: 4) { _ in
         for _ in 0..<1000 { _ = try? counter.add(k: 1) }
     }
     print("shared counter: \(try counter.value())")
 
-    // Proc: 呼び出しの中なら呼び出したスレッド、コアの Thread からならそれ以外のスレッド
+    // Procs: called within a call, they run on the calling thread; from a core Thread, on some other thread
     let mainThread = pthread_self()
     let counts = Box((0, 0, 0))
     _ = try Conc.on { x in

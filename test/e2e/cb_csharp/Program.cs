@@ -1,8 +1,8 @@
-// 保存して後で呼ぶ Proc を C# のデリゲートで通す e2e テスト（test/e2e/cb_core）。
-// - デリゲートはコアが保存し、後の呼び出しの中から呼ばれる
-// - デリゲートが投げた例外は、デリゲートを呼んだ呼び出しの SpinelException になる
-// - 再入（デリゲートの中からコアを呼ぶ）、文字列・オブジェクトの受け渡し
-// - コアが手放すと（GC で回収されると）デリゲートへの参照が外れる（WeakReference で確かめる）
+// e2e test for stored Procs as C# delegates (test/e2e/cb_core).
+// - The core stores delegates and calls them from later calls
+// - An exception from a delegate becomes a SpinelException of the call that invoked it
+// - Reentrancy (calling the core from a delegate), passing strings and objects
+// - When the core releases a delegate (GC), its reference is dropped (checked with WeakReference)
 using System.Runtime.CompilerServices;
 using CbCore;
 
@@ -10,7 +10,7 @@ static class Program
 {
     static readonly List<(string Name, WeakReference Ref)> Tracked = new();
 
-    // デリゲートを WeakReference で追う（このメソッドの外に強い参照を残さない）
+    // Track the delegate with a WeakReference (no strong reference may outlive this method)
     [MethodImpl(MethodImplOptions.NoInlining)]
     static T Track<T>(string name, T d) where T : Delegate
     {
@@ -48,7 +48,7 @@ static class Program
         Bus.SetFilter(Track("filter", (Func<Item, bool>)(it => { using (it) return it.Name().StartsWith(c); })));
     }
 
-    // nil 許容のデリゲート（null を渡すと nil）
+    // Nullable delegate (null passes nil)
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void SetHook()
     {
@@ -75,7 +75,7 @@ static class Program
         Console.WriteLine($"emit {Bus.Emit(4)}");
         Console.WriteLine($"sums {sums[0]} {sums[1]}");
 
-        // デリゲートが投げた例外は SpinelException（RuntimeError、元の例外の型とメッセージ）になる
+        // A delegate's exception becomes SpinelException (RuntimeError, with the original type and message)
         try { Bus.Emit(99); }
         catch (SpinelException e) { Console.WriteLine($"raised {e.ClassName}: {e.RubyMessage}"); }
 
@@ -89,7 +89,7 @@ static class Program
         Bus.SetHook(null);
         Console.WriteLine($"fired {Bus.FireHook("y")}");
 
-        // Proc を返すメソッド: Invoke で呼び、Dispose で手放す
+        // Method returning a Proc: invoke with Invoke, release with Dispose
         using (var add5 = Maker.Adder(5)) Console.WriteLine($"adder {add5.Invoke(10)}");
         var apple = new Item("apple");
         using (var lab = Maker.Labeler("item:")) Console.WriteLine($"labeler {lab.Invoke(apple, 3)}");
@@ -104,22 +104,22 @@ static class Program
             var none = Maker.Maybe(false);
             Console.WriteLine($"maybe {may!.Invoke(4)}, none is {(none is null ? "nil" : "not nil")}");
         }
-        // インスタンスメソッドが返す Proc（self を閉じ込める）。Item を Dispose した後も呼べる
+        // Proc returned by an instance method (captures self); still callable after the Item is disposed
         var greet = apple.Greeter();
         apple.Dispose();
         Console.WriteLine($"greeter {greet.Invoke("hello")}");
         greet.Dispose();
-        // Dispose した後に呼ぶと ObjectDisposedException
+        // Calling after Dispose throws ObjectDisposedException
         try { greet.Invoke("again"); }
         catch (ObjectDisposedException e) { Console.WriteLine($"disposed {e.ObjectName}"); }
-        // ホストが渡したデリゲートがそのまま返ってくる
+        // The host's delegate comes back as is
         Maker.Keep(x => x + 1);
         using (var kept = Maker.Kept()) Console.WriteLine($"kept {kept.Invoke(41)}");
 
         var btn = MakeButton();
         ShowCollected();
 
-        // コアが手放すと参照が外れる（Button が持つ click2 は残る）
+        // The reference is dropped when the core releases it (click2, held by Button, stays)
         Console.WriteLine($"cleared {Bus.Clear()}");
         ShowCollected();
         btn.Dispose();

@@ -1,7 +1,7 @@
-// ブロック（呼び出しの中で使い切るもの）を C# のデリゲートで通す e2e テスト（test/e2e/blk_core）。
-// - 値の受け渡しとデリゲートの戻り値（Action / Func）。ラムダは外の変数を書き換えてよい
-// - デリゲートが投げた例外は Ruby の例外になり、呼び出しが失敗したら元の例外が投げ直される
-// - 再入（デリゲートの中からコアを呼ぶ。ブロックの入れ子も）と、ブロックの外へ持ち出したオブジェクト
+// e2e test for blocks (used up within the call) as C# delegates (test/e2e/blk_core).
+// - Passing values and delegate results (Action / Func); lambdas may mutate outer variables
+// - An exception from a delegate becomes a Ruby exception; the original is rethrown when the call fails
+// - Reentrancy (calling the core from a delegate, nested blocks) and objects kept after the block
 using BlkCore;
 
 long sum = 0, calls = 0;
@@ -12,7 +12,7 @@ Console.WriteLine($"pick: {string.Join(",", Blk.Pick(new[] { "a", "bb", "ccc" },
 Console.WriteLine($"render: {Blk.Render(3, (i, f) => $"{i}:{f:0.0}")}");
 Console.WriteLine($"scale: {Blk.Scale(1.5, x => x + 1.0):0.0}");
 
-// デリゲートが投げた例外: 元の例外がそのまま投げ直される
+// An exception from a delegate is rethrown as is
 calls = 0;
 try
 {
@@ -27,7 +27,7 @@ catch (ArgumentException e)
     Console.WriteLine($"error: {e.GetType().Name}: {e.Message}, calls={calls}");
 }
 
-// オブジェクト・再入・入れ子
+// Objects, reentrancy, nesting
 using var bag = Bag.Build(3, i => $"item{i}");
 var names = new List<string>();
 long hits = 0, inner = 0;
@@ -45,7 +45,7 @@ Console.WriteLine($"kept: {kept!.Name()} hit={kept.Hit()}");
 kept.Dispose();
 Console.WriteLine($"count_if: {bag.CountIf(2, (name, k) => name.Length + k > 6)}");
 
-// 中の呼び出しの SpinelException が、外の呼び出しから同じ型で出てくる
+// An inner call's SpinelException comes out of the outer call with the same type
 try
 {
     Blk.EachN(1, _ => Blk.EachN(1, _ => throw new SpinelException("KeyError", "inner")));
@@ -54,7 +54,7 @@ catch (SpinelException e)
 {
     Console.WriteLine($"nested error: {e.ClassName}: {e.RubyMessage}");
 }
-// Ruby 側で raise された例外（ブロックの外）
+// Exception raised on the Ruby side (outside the block)
 try
 {
     Blk.Render(1, (i, f) => null!);

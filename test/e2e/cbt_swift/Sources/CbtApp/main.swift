@@ -1,7 +1,7 @@
-// スレッドを使うコアで、保存して後で呼ぶ Proc を Swift のクロージャで通す e2e テスト（test/e2e/cbt_core）。
-// - ホストの呼び出しの中で呼ばれたクロージャは、呼び出したスレッドで動く
-// - コアの Thread から呼ばれたクロージャは、その Thread（ホストのどのスレッドでもない）で動き、中からコアを呼べる
-// - コアが手放すと、クロージャが解放される
+// e2e test for stored Procs in a threaded core as Swift closures (test/e2e/cbt_core).
+// - Called within a host call, a closure runs on the calling thread
+// - Called from a core Thread, it runs on that Thread (not a host thread) and can call the core
+// - The closure is freed when the core releases it
 import Foundation
 import CbtCore
 
@@ -36,7 +36,7 @@ func handler(_ k: Counts, _ r: Released) -> @Sendable (Int) throws -> Void {
     let g = Guard(r)
     return { x in
         _ = g
-        // 中からコアを呼ぶ（コアの Thread の上からでも、ふつうの呼び出しになる）
+        // Calling the core from here is an ordinary call, even on a core Thread
         k.hit(main: pthread_equal(pthread_self(), mainThread) != 0, add: try Cbt.add(a: x, b: 100))
     }
 }

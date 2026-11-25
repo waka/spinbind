@@ -1,10 +1,10 @@
-# C# のプロジェクト（.csproj と .g.cs）を生成する。
+# Generates the C# project (.csproj and .g.cs files).
 #
-# - Ruby のモジュールごとに static class を作り、メソッドを PascalCase で公開する
-#   （`Hoge.find_index` -> `Hoge.FindIndex`、`valid?` -> `IsValid`）
-# - raise は SpinelException、nil 許容は `long?` / `string?` など
-# - 引数は呼び出しごとにアンマネージドメモリへコピーし（ArgBuffer）、呼び出し後に解放する
-# - ネイティブライブラリ（bindings/native/<rid>/）は参照するアプリの出力ディレクトリへコピーされる
+# - One static class per Ruby module, methods exposed in PascalCase
+#   (`Hoge.find_index` -> `Hoge.FindIndex`, `valid?` -> `IsValid`)
+# - raise becomes SpinelException; nilable types become `long?` / `string?` etc.
+# - Arguments are copied to unmanaged memory per call (ArgBuffer) and freed afterwards
+# - Native libraries (bindings/native/<rid>/) are copied to the referencing app's output directory
 module Spinbind
   module Generator::Csharp
     KEYWORDS = ["abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char", "checked",
@@ -30,7 +30,7 @@ module Spinbind
       KEYWORDS.include?(name) ? "@" + name : name
     end
 
-    # Ruby のメソッド名 -> C# のメソッド名
+    # Ruby method name -> C# method name
     def self.method_name(meth)
       return "Is" + Names.pascal(meth[0, meth.length - 1]) if meth.end_with?("?")
       return Names.pascal(meth[0, meth.length - 1]) + "Bang" if meth.end_with?("!")
@@ -58,7 +58,7 @@ module Spinbind
       t.nullable ? base + "?" : base
     end
 
-    # 引数の型（受け取りは広めにする）
+    # Parameter types are wider than return types (accept any list / enumerable)
     def self.cs_param_type(t)
       base = case t.kind
              when "str_array" then "IReadOnlyList<string>"
@@ -78,23 +78,22 @@ module Spinbind
     def self.ffi_param(decl, e = nil)
       name = Generator::Shim.param_name(decl)
       ctype = decl[0, decl.length - name.length].strip
-      # ブロック・Proc の関数（spb_<lib>_<func>_block / _proc）は、C の関数ポインタ型にする
+      # Block / Proc function types (spb_<lib>_<func>_block / _proc) become C function pointers
       ct = ctype.end_with?("_block") && !e.nil? ? block_fp_type(e) : C2CS[ctype]
       if ctype.end_with?("_proc") && !e.nil?
         pp = e.own_params.find { |x| x.ty.proc? && x.name == name }
         ct = sig_fp_type(pp.ty.sig) unless pp.nil?
       end
       ct = "delegate* unmanaged[Cdecl]<void*, void>" if ctype == "spb_release_fn"
-      raise Error, "内部エラー: C# に変換できない C の型 `#{ctype}`" if ct.nil?
+      raise Error, "internal error: C type `#{ctype}` has no C# equivalent" if ct.nil?
       ct + " " + ident(name)
     end
 
     def self.generate(config, model)
       dir = File.join(config.out_dir, "csharp")
       Util.mkdir_p(dir)
-      # 前回の生成物を消す。モジュールやクラスを外したり名前空間を変えたりすると、古い <名前>.g.cs が
-      # SDK の既定の glob でコンパイルされたり、csproj が 2 つ並んでビルドできなくなったりするため。
-      # 消すのは spinbind が作る名前のファイルだけ（bin/ obj/ やほかのファイルには触れない）
+      # Delete previous output: a stale <name>.g.cs would still be compiled by the SDK's default glob,
+      # and a renamed namespace would leave two .csproj files. Only spinbind's own files are removed.
       Dir.children(dir).each do |f|
         path = File.join(dir, f)
         File.delete(path) if File.file?(path) && (f.end_with?(".g.cs") || f.end_with?(".csproj"))
@@ -120,13 +119,13 @@ module Spinbind
       ns = config.csharp_namespace
       items = ""
       config.platforms.each do |pf|
-        # iOS と Android は C# の対象にしない（.NET の iOS 向け・Android 向けは扱わない）
+        # .NET for iOS / Android is not supported
         next if pf == "ios" || pf == "android"
         if pf == "windows"
           f = "win-x64/#{lib}.dll"
           items += "    <None Include=\"../native/#{f}\" Link=\"#{lib}.dll\" Condition=\"Exists('../native/#{f}') And $([MSBuild]::IsOSPlatform('Windows'))\" CopyToOutputDirectory=\"PreserveNewest\" Visible=\"false\" />\n"
         else
-          # 実行する OS と CPU のものだけをコピーする（.NET は lib<lib>.so / lib<lib>.dylib を名前で探す）
+          # Copy only the current OS/arch build (.NET probes lib<lib>.so / lib<lib>.dylib by name)
           os, dir, file = pf == "macos" ? ["OSX", "osx", "lib#{lib}.dylib"] : ["Linux", "linux", "lib#{lib}.so"]
           ["x64", "arm64"].each do |a|
             f = "#{dir}-#{a}/#{file}"
@@ -146,7 +145,7 @@ module Spinbind
     <AssemblyName>#{ns}</AssemblyName>
   </PropertyGroup>
 
-  <!-- ネイティブライブラリ。参照するアプリの出力ディレクトリにコピーされる -->
+  <!-- Native libraries, copied to the referencing app's output directory -->
   <ItemGroup>
 #{items}  </ItemGroup>
 
@@ -172,21 +171,20 @@ using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
-// ネイティブライブラリは、このアセンブリと同じディレクトリ（csproj が出力ディレクトリにコピーする）からだけ読む。
-// Windows の既定の探索順（PATH やカレントディレクトリ）に置かれた同じ名前の DLL を読み込まないため（DLL の乗っ取りを防ぐ）。
-// System32 はその先の探索を Windows のシステムのディレクトリだけにするための指定（Linux / macOS では無視される）。
-// この属性はクラスには付けられないので、アセンブリに付ける（このアセンブリの DllImport すべてに効く）
+// Load the native library only from this assembly's directory, so a same-named DLL on PATH or in the
+// current directory can't be hijacked in. System32 limits further probing to system dirs (ignored off Windows).
+// Applied at assembly level because the attribute can't go on a class.
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.System32)]
 
 namespace #{ns}
 {
-    /// <summary>Ruby 側で raise された例外</summary>
+    /// <summary>An exception raised in Ruby</summary>
     public sealed class SpinelException : Exception
     {
-        /// <summary>例外クラス名（ArgumentError など）</summary>
+        /// <summary>The Ruby exception class name (e.g. ArgumentError)</summary>
         public string ClassName { get; }
 
-        /// <summary>Ruby の例外メッセージ</summary>
+        /// <summary>The Ruby exception message</summary>
         public string RubyMessage { get; }
 
         public SpinelException(string className, string message)
@@ -238,7 +236,7 @@ namespace #{ns}
         internal static extern void spb_#{lib}_release(void* handle);
 #{model.classes.empty? ? "" : "\n        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]\n        internal static extern int spb_#{lib}_class_of(void* handle);\n\n        [DllImport(Lib, CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]\n        internal static extern int spb_#{lib}_is_a(void* handle, int cls);\n"}    }
 
-    /// <summary>Ruby オブジェクトへの参照。解放されると Ruby 側で GC の対象になる（Dispose し忘れてもファイナライザで解放される）</summary>
+    /// <summary>A reference to a Ruby object. Once released the object can be GC'd in Ruby (the finalizer releases it if not disposed)</summary>
     internal sealed unsafe class SpbHandle : SafeHandle
     {
         internal SpbHandle(IntPtr h) : base(IntPtr.Zero, true) { SetHandle(h); }
@@ -281,17 +279,17 @@ namespace #{ns}
             }
         }
 
-        /// <summary>ブロックの文字列の引数</summary>
+        /// <summary>A string argument passed to a block</summary>
         internal static string BlockStr(byte* p, nuint len) => Decode(p, len, "passed to the block");
 
-        /// <summary>ブロックの引数のハンドル（借りたもの）に参照を 1 つ足して返す（SpbWrap で包む）</summary>
+        /// <summary>Adds a reference to a borrowed block-argument handle (to be wrapped with SpbWrap)</summary>
         internal static IntPtr Retained(void* h)
         {
             Native.spb_#{lib}_retain(h);
             return (IntPtr)h;
         }
 
-        /// <summary>spb_#{lib}_alloc で確保して UTF-8 で書く（shim がコピーして解放する）。不正な UTF-16 は例外</summary>
+        /// <summary>Writes UTF-8 into spb_#{lib}_alloc memory (the shim copies and frees it). Throws on invalid UTF-16</summary>
         internal static SpbBytes AllocUtf8(string? s)
         {
             if (s is null) throw new InvalidOperationException("spinbind: the block returned null for a String");
@@ -302,7 +300,7 @@ namespace #{ns}
             return new SpbBytes { Ptr = p, Len = (nuint)n };
         }
 
-        /// <summary>例外を投げない UTF-8 の書き込み（ブロックの例外の cls / msg 用）。確保できなければ空</summary>
+        /// <summary>Non-throwing UTF-8 write for a block exception's cls / msg. Empty if allocation fails</summary>
         internal static SpbBytes AllocLossy(string s)
         {
             int n = Encoding.UTF8.GetByteCount(s);
@@ -371,7 +369,7 @@ namespace #{ns}
         }
 
         internal static KeyValuePair<TK, TV>[] Pairs<TK, TV>(IEnumerable<KeyValuePair<TK, TV>>? e) =>
-            // Enumerable.ToArray は ICollection（Dictionary など）なら要素数を見て 1 回のコピーで済ませる
+            // Enumerable.ToArray copies an ICollection (e.g. Dictionary) in one pass
             e is null ? Array.Empty<KeyValuePair<TK, TV>>() : System.Linq.Enumerable.ToArray(e);
 
         internal static TK[] Keys<TK, TV>(KeyValuePair<TK, TV>[] p)
@@ -389,14 +387,14 @@ namespace #{ns}
         }
     }
 
-#{model.entries.any? { |e| e.block } ? block_state_cs(lib) : ""}#{model.entries.any? { |e| e.own_params.any? { |p| p.ty.proc? } } ? proc_state_cs : ""}    /// <summary>1 回の呼び出しの引数を置くアンマネージドメモリ。Dispose でまとめて解放する</summary>
+#{model.entries.any? { |e| e.block } ? block_state_cs(lib) : ""}#{model.entries.any? { |e| e.own_params.any? { |p| p.ty.proc? } } ? proc_state_cs : ""}    /// <summary>Unmanaged memory for one call's arguments, freed together on Dispose</summary>
     internal sealed unsafe class ArgBuffer : IDisposable
     {
         private readonly List<IntPtr> _allocs = new List<IntPtr>();
         private readonly List<SafeHandle> _refs = new List<SafeHandle>();
 
-        // 不正な UTF-16（対になっていないサロゲート）は U+FFFD に置き換えず例外にする
-        // （戻り値の側も、不正な UTF-8 は EncodingError にしている）
+        // Throw on invalid UTF-16 (lone surrogates) instead of substituting U+FFFD,
+        // matching the EncodingError raised for invalid UTF-8 return values
         private static readonly UTF8Encoding Strict = new UTF8Encoding(false, true);
 
         private void* Alloc(nuint size)
@@ -409,7 +407,7 @@ namespace #{ns}
         public byte* Utf8(string? s, out nuint len)
         {
             if (s is null) { len = 0; return null; }
-            // 長さを数えてから、アンマネージドメモリへ直接書く（managed の byte[] を経由しない）
+            // Encode straight into unmanaged memory, without an intermediate byte[]
             int n = Strict.GetByteCount(s);
             byte* p = (byte*)Alloc((nuint)n);
             if (n > 0) fixed (char* c = s) Strict.GetBytes(c, s.Length, p, n);
@@ -441,7 +439,7 @@ namespace #{ns}
             len = (nuint)n;
             byte** ptrs = (byte**)Alloc((nuint)n * (nuint)sizeof(byte*));
             lens = (nuint*)Alloc((nuint)n * (nuint)sizeof(nuint));
-            // 中身は 1 つの領域にまとめる（要素ごとに確保しない）
+            // All string bytes go into a single allocation
             nuint total = 0;
             for (int i = 0; i < n; i++)
             {
@@ -453,7 +451,7 @@ namespace #{ns}
             byte* buf = (byte*)Alloc(total);
             for (int i = 0; i < n; i++)
             {
-                // 数え直した後に要素が変わっていても、GetBytes は書き込み先の長さを超えない（超えるなら例外）
+                // If an element changed since it was measured, GetBytes throws rather than overrunning
                 string s = a![i];
                 int l = (int)lens[i];
                 if (l > 0) fixed (char* c = s) Strict.GetBytes(c, s.Length, buf, l);
@@ -463,10 +461,10 @@ namespace #{ns}
             return ptrs;
         }
 
-        /// <summary>n 個のハンドルを置く領域</summary>
+        /// <summary>Space for n handles</summary>
         public void** Ptrs(int n) => (void**)Alloc((nuint)n * (nuint)sizeof(void*));
 
-        /// <summary>呼び出しの間 h が解放されないよう参照を増やし、ハンドルを返す（Dispose で戻す）</summary>
+        /// <summary>AddRefs h for the duration of the call and returns its handle (released on Dispose)</summary>
         public void* Ref(SafeHandle h)
         {
             bool ok = false;
@@ -487,7 +485,8 @@ namespace #{ns}
 CS
     end
 
-    # メソッドが返した Proc を包むクラス。中身はファサードの Proc の表の番号で、Invoke で呼び、Dispose（か GC のファイナライザ）で手放す
+    # Wrapper classes for Procs returned by methods. Each holds an id into the facade's Proc table;
+    # Invoke calls it, Dispose (or the finalizer) releases it.
     def self.procs_cs(config, model, entries)
       lib = config.lib_name
       ns = config.csharp_namespace
@@ -499,7 +498,7 @@ CS
         t = e.ret
         rbs = (t.nullable ? t.rbs[1, t.rbs.length - 3] : t.rbs).gsub("<", "&lt;").gsub(">", "&gt;")
         body += <<CS
-    /// <summary><c>#{e.ruby_name}</c> が返す Proc（<c>#{rbs}</c>）。<see cref="Invoke"/> で呼ぶ。Dispose で手放す（コアの GC の対象に戻る）</summary>
+    /// <summary>The Proc returned by <c>#{e.ruby_name}</c> (<c>#{rbs}</c>). Call it with <see cref="Invoke"/>; Dispose releases it to the core's GC</summary>
     public sealed unsafe class #{name} : IDisposable
     {
         private long _id;
@@ -559,7 +558,7 @@ using System.Collections.Generic;
 
 namespace #{config.csharp_namespace}
 {
-    /// <summary>Ruby の <c>#{mod}</c> モジュール</summary>
+    /// <summary>The Ruby <c>#{mod}</c> module</summary>
     public static unsafe class #{mod}
     {
 #{body.chomp}
@@ -571,18 +570,18 @@ CS
     def self.class_cs(config, model, cls)
       lib = config.lib_name
       body = ""
-      # このクラスで使える（祖先から継承するものも含む）メソッドの名前。async 版の名前とぶつかるかを見る
+      # Method names available on this class (including inherited), to detect clashes with Async variants
       taken = ([cls] + model.ancestors(cls)).map { |c| model.members(c).select { |x| x.role == "method" || x.role == "cmethod" }.map { |x| method_name(x.rmeth) } }.flatten
-      # 公開された祖先にある名前のメソッドは、継承して使う（Ruby 側で子の実装に振り分けられる）
+      # Methods already on an exposed ancestor are inherited (Ruby dispatches to the subclass)
       model.members(cls).each do |e|
         next if e.role == "method" && model.inherited_member?(cls, e.rmeth)
-        # 祖先と同じ名前のクラスメソッドは new で隠す（子から呼ぶと Ruby 側も子から呼ぶので、継承では済まない）
+        # Class methods shadowing an ancestor's use `new`: they must call Ruby on the subclass, so inheriting won't do
         hide = e.role == "cmethod" && model.ancestors(cls).any? { |a| model.members(a).any? { |x| x.role == "cmethod" && x.rmeth == e.rmeth } }
         body += method_cs(lib, e, config.csharp_namespace, hide, taken)
       end
       parent = model.parent(cls)
       sealed = model.subclasses?(cls) ? "" : "sealed "
-      # 返ったハンドルを、実際のクラス（一番近い公開クラス）のオブジェクトとして包む
+      # Wrap returned handles as their actual class (nearest exposed class)
       kids = model.self_and_descendants(cls).select { |c| c != cls }
       wrap_new = parent == "" ? "" : "new "
       wrap = if kids.empty?
@@ -602,7 +601,7 @@ using System.Collections.Generic;
 
 namespace #{config.csharp_namespace}
 {
-    /// <summary>Ruby の <c>#{cls}</c> クラス（<c>#{parent}</c> の子クラス）のインスタンス（への参照）。使い終わったら Dispose する</summary>
+    /// <summary>A reference to an instance of the Ruby <c>#{cls}</c> class (subclass of <c>#{parent}</c>). Dispose when done</summary>
     public #{sealed}unsafe class #{cls} : #{parent}
     {
         internal #{cls}(SpbHandle h) : base(h) { }
@@ -621,7 +620,7 @@ using System.Collections.Generic;
 
 namespace #{config.csharp_namespace}
 {
-    /// <summary>Ruby の <c>#{cls}</c> クラスのインスタンス（への参照）。使い終わったら Dispose する</summary>
+    /// <summary>A reference to an instance of the Ruby <c>#{cls}</c> class. Dispose when done</summary>
     public #{sealed}unsafe class #{cls} : IDisposable
     {
         internal readonly SpbHandle Spb;
@@ -629,10 +628,10 @@ namespace #{config.csharp_namespace}
         internal #{cls}(SpbHandle h) { Spb = h; }
 
 #{wrap}
-        /// <summary>参照を手放す。最後の参照が手放されると Ruby 側で GC の対象になる</summary>
+        /// <summary>Releases the reference. The Ruby object becomes collectable once the last reference is released</summary>
         public void Dispose() => Spb.Dispose();
 
-        /// <summary>同じ Ruby オブジェクトを指しているか（Ruby の <c>equal?</c>）</summary>
+        /// <summary>Whether both refer to the same Ruby object (Ruby's <c>equal?</c>)</summary>
         public bool SameObject(#{cls} other)
         {
             ArgumentNullException.ThrowIfNull(other);
@@ -645,22 +644,22 @@ namespace #{config.csharp_namespace}
 CS
     end
 
-    # ns は C# の名前空間。戻り値を包むクラスは global:: から書く（Zoo.Dog のように、モジュールに
-    # クラスと同じ名前のメソッドがあると、Dog.SpbWrap の Dog がメソッドとして解決されるため）
-    # taken: 同じ型（と祖先）のメソッドの名前。<名前>Async がこの中にあれば、async 版は作らない（警告を出す）
+    # ns is the C# namespace. Wrapper classes are written with global:: because a module method named like
+    # a class (e.g. Zoo.Dog) would make `Dog.SpbWrap` resolve Dog as the method.
+    # taken: method names on the same type (and ancestors); if <Name>Async is taken, skip the async variant with a warning.
     def self.method_cs(lib, e, ns, hide = false, taken = [])
       sig = []
       pre = []
       args = []
-      refs = []   # 呼び出し中に解放されないよう DangerousAddRef する SafeHandle（[式, nil 許容か]）
+      refs = []   # SafeHandles to DangerousAddRef during the call ([expr, nullable])
       needs_buf = false
-      procs_cs = ""   # Proc 型の引数の中継のメソッド
-      late = []       # ネイティブの呼び出しの直前に置く文（Proc の GCHandle。ほかの引数の検査で例外になっても漏らさない）
+      procs_cs = ""   # trampolines for Proc parameters
+      late = []       # statements right before the native call (Proc GCHandles, so a failed argument check can't leak them)
       if e.role == "method"
         refs.push(["Spb", false])
         args.push("(void*)Spb.DangerousGetHandle()")
       end
-      # 返した Proc の番号（Dispose 済みなら ObjectDisposedException）
+      # id of the returned Proc (ObjectDisposedException if disposed)
       args.push("Id()") if e.role == "proc_call"
       e.host_params.each do |p|
         n = ident(Names.camel(p.name))
@@ -672,7 +671,7 @@ CS
         end
         sig.push(cs_param_type(t) + " " + n)
         nil_flag = "(byte)(#{n} is null ? 1 : 0)"
-        # null 非許容の参照型に null が来たら、Ruby に渡す前に止める
+        # Reject null for non-nullable reference types before reaching Ruby
         if !t.nullable && !["int", "float", "bool"].include?(t.kind)
           pre.push("ArgumentNullException.ThrowIfNull(#{n});")
         end
@@ -701,21 +700,21 @@ CS
           pre.push("byte** p_#{x} = spbArgs.Strings(#{n}, out nuint* l_#{x}, out nuint n_#{x});")
           args.push("p_#{x}", "l_#{x}", "n_#{x}")
         when "int_obj_hash"
-          # 値の SafeHandle は呼び出しの間だけ参照を増やす（spbArgs の Dispose で戻す）
+          # Value SafeHandles are AddRef'd for the call (released by spbArgs.Dispose)
           pre.push("var kv_#{x} = Interop.Pairs(#{n});",
                    "long* pk_#{x} = spbArgs.Longs(Interop.Keys(kv_#{x}), out nuint n_#{x});",
                    "void** pv_#{x} = spbArgs.Ptrs(kv_#{x}.Length);",
                    "for (int i = 0; i < kv_#{x}.Length; i++) pv_#{x}[i] = spbArgs.Ref((kv_#{x}[i].Value ?? throw new ArgumentNullException(nameof(#{n}), \"null value\")).Spb);")
           args.push("pk_#{x}", "pv_#{x}", "n_#{x}")
         when "str_obj_hash"
-          # 値の SafeHandle は呼び出しの間だけ参照を増やす（spbArgs の Dispose で戻す）
+          # Value SafeHandles are AddRef'd for the call (released by spbArgs.Dispose)
           pre.push("var kv_#{x} = Interop.Pairs(#{n});",
                    "byte** pk_#{x} = spbArgs.Strings(Interop.Keys(kv_#{x}), out nuint* lk_#{x}, out nuint n_#{x});",
                    "void** pv_#{x} = spbArgs.Ptrs(kv_#{x}.Length);",
                    "for (int i = 0; i < kv_#{x}.Length; i++) pv_#{x}[i] = spbArgs.Ref((kv_#{x}[i].Value ?? throw new ArgumentNullException(nameof(#{n}), \"null value\")).Spb);")
           args.push("pk_#{x}", "lk_#{x}", "pv_#{x}", "n_#{x}")
         when "obj_array"
-          # 各要素の SafeHandle は呼び出しの間だけ参照を増やす（spbArgs の Dispose で戻す）
+          # Element SafeHandles are AddRef'd for the call (released by spbArgs.Dispose)
           pre.push("int c_#{x} = #{n}?.Count ?? 0;",
                    "void** p_#{x} = spbArgs.Ptrs(c_#{x});",
                    "for (int i = 0; i < c_#{x}; i++) p_#{x}[i] = spbArgs.Ref((#{n}![i] ?? throw new ArgumentNullException(nameof(#{n}), \"null element\")).Spb);")
@@ -751,7 +750,7 @@ CS
       when "void"
         nil
       when "proc"
-        # 返した Proc の番号（nil なら 0）を、Dispose で手放すクラスに包む
+        # Wrap the returned Proc id (0 for nil) in a disposable class
         outs.push("long spbOut = 0;")
         args.push("&spbOut")
         ret.push("if (spbOut == 0) return null;") if r.nullable
@@ -765,7 +764,7 @@ CS
         args.push("&spbOut")
         ret.push("return spbOut != 0;")
       when "obj"
-        # 返ったハンドルは参照を 1 つ持っているので、そのまま SafeHandle に包む
+        # The returned handle already owns one reference; wrap it directly
         outs.push("void* spbOut = null;")
         args.push("&spbOut")
         ret.push("if (spbOut == null) return null;") if r.nullable
@@ -775,7 +774,7 @@ CS
         args.push("&spbOut")
         ret.push("return Interop.TakeString(spbOut);")
       when "int_obj_hash"
-        # キーは整数なので変換で例外にならない。値は実際のクラスのオブジェクトとして包む
+        # Integer keys can't fail to convert; values are wrapped as their actual class
         outs.push("SpbList spbOutKeys = default;", "SpbList spbOutVals = default;")
         args.push("&spbOutKeys", "&spbOutVals")
         ret.push("var spbHs = Interop.TakeHandles(spbOutVals);",
@@ -783,7 +782,7 @@ CS
                  "for (int i = 0; i < spbHs.Length; i++) spbObjs[i] = global::#{ns}.#{r.cls}.SpbWrap(spbHs[i]);",
                  "return Interop.ToDict(Interop.TakeLongs(spbOutKeys), spbObjs);")
       when "str_obj_hash"
-        # 値のハンドルを先に SafeHandle に包む。キーの変換で例外になったら、それを Dispose してから投げる
+        # Wrap value handles first so they can be disposed if key decoding throws
         outs.push("SpbList spbOutKeys = default;", "SpbList spbOutVals = default;")
         args.push("&spbOutKeys", "&spbOutVals")
         ret.push("var spbHs = Interop.TakeHandles(spbOutVals);",
@@ -794,7 +793,7 @@ CS
                  "catch { foreach (var o in spbObjs) o.Dispose(); throw; }",
                  "return Interop.ToDict(spbKeys, spbObjs);")
       when "obj_array"
-        # 返ったハンドルはそれぞれ参照を 1 つ持っているので、そのまま SafeHandle に包む
+        # Each returned handle already owns one reference; wrap them directly
         outs.push("SpbList spbOut = default;")
         args.push("&spbOut")
         ret.push("var spbHs = Interop.TakeHandles(spbOut);",
@@ -812,7 +811,7 @@ CS
         kf = r.kind.start_with?("str_") ? "TakeStrings" : "TakeLongs"
         vf = r.kind.end_with?("_str_hash") ? "TakeStrings" : "TakeLongs"
         kt = r.kind.start_with?("str_") ? "string[]" : "long[]"
-        # キーの変換（UTF-8 の検査）で例外になっても、値の領域を解放してから投げる
+        # Free the values buffer if key decoding (UTF-8 validation) throws
         ret.push("#{kt} spbKeys;",
                  "try { spbKeys = Interop.#{kf}(spbOutKeys); }",
                  "catch { Native.spb_#{lib}_free(spbOutVals.Ptr); throw; }",
@@ -841,7 +840,7 @@ CS
       if refs.empty?
         lines.concat(call)
       else
-        # 呼び出し中に別スレッドから Dispose されても、ハンドルが解放されないようにする
+        # Keep handles alive even if another thread disposes them mid-call
         refs.each_with_index { |_, i| lines.push("bool spbRef#{i} = false;") }
         lines.push("try")
         lines.push("{")
@@ -853,7 +852,7 @@ CS
         lines.push("}")
         lines.push("finally")
         lines.push("{")
-        # spbRef が true なら参照は null ではない（nil 許容でも ! で警告を抑える）
+        # spbRef being true implies non-null; `!` silences the nullable warning
         refs.each_with_index { |rf, i| lines.push("    if (spbRef#{i}) #{rf[1] ? rf[0].sub(".Spb", "!.Spb") : rf[0]}.DangerousRelease();") }
         lines.push("}")
       end
@@ -862,18 +861,18 @@ CS
       rtype = r.void? ? "void" : (r.proc? ? Names.proc_struct(e) + (r.nullable ? "?" : "") : cs_type(r))
       doc = "        /// <summary><c>#{e.ruby_name}</c>: <c>#{rbs.gsub("<", "&lt;").gsub(">", "&gt;")}</c></summary>\n"
       if e.block
-        doc += "        /// <remarks>ブロックはこの呼び出しの中で、呼び出したスレッドで実行される。ブロックが投げた例外は Ruby の例外になり、\n" \
-               "        /// 呼び出しが失敗したときは、ブロックが投げた元の例外が投げ直される</remarks>\n"
+        doc += "        /// <remarks>The block runs during this call, on the calling thread. An exception it throws becomes a Ruby exception,\n" \
+               "        /// and if the call then fails, the block's original exception is rethrown</remarks>\n"
       end
       if e.host_params.any? { |x| x.ty.proc? }
-        doc += "        /// <remarks>Proc 型の引数のデリゲートはコアが保存し、後で呼ぶ。ホストの呼び出しの中で呼ばれたら呼び出したスレッドで、\n" \
-               "        /// コアの Thread から呼ばれたらその Thread で実行される。投げた例外は Ruby の例外になる。\n" \
-               "        /// コアが手放すと（GC で回収されると）デリゲートへの参照が外れる</remarks>\n"
+        doc += "        /// <remarks>Proc-typed delegates are stored by the core and called later: on the calling thread if invoked\n" \
+               "        /// during a host call, or on the core Thread that invokes them. Exceptions become Ruby exceptions.\n" \
+               "        /// The delegate is released once the core drops the Proc (is GC'd)</remarks>\n"
       end
-      doc += "        /// <exception cref=\"SpinelException\">Ruby 側で例外が raise されたとき</exception>\n"
+      doc += "        /// <exception cref=\"SpinelException\">When Ruby raises an exception</exception>\n"
       body = lines.map { |l| "            " + l }.join("\n")
       if e.role == "ctor"
-        # コンストラクタ: ハンドルを作る静的メソッドと、それを包む public コンストラクタ
+        # Constructor: a static method creates the handle and the public constructor wraps it
         names = e.host_params.map { |p| ident(Names.camel(p.name)) }
         return doc + "        public #{e.cls}(#{sig.join(", ")}) : this(new SpbHandle(SpbNew(#{names.join(", ")}))) { }\n\n" \
                "        private static IntPtr SpbNew(#{sig.join(", ")})\n        {\n#{body}\n        }\n\n" + procs_cs
@@ -882,26 +881,26 @@ CS
       name = method_name(e.role == "fn" ? e.meth : e.rmeth)
       name = "Invoke" if e.role == "proc_call"
       out = doc + "        #{mod} #{rtype} #{name}(#{sig.join(", ")})\n        {\n#{body}\n        }\n\n" + (bl.nil? ? "" : bl) + procs_cs
-      # async 版（XxxAsync）: スレッドプールで同期版を呼ぶ。返した Proc の呼び出しと、ブロックを取るものは作らない
-      # （ブロックは呼び出したスレッドで動く約束なので、スレッドプールで動かす async 版と合わない）
+      # XxxAsync runs the sync method on the thread pool. Skipped for Proc invocation and for block-taking
+      # methods (blocks are promised to run on the calling thread).
       return out if e.role == "proc_call" || e.block
       if taken.include?(name + "Async")
-        $stderr.puts "spinbind: 警告: C# の #{e.ruby_name} の async 版 #{name}Async は、同じ名前のメソッドがあるので作りません"
+        $stderr.puts "spinbind: warning: not generating the C# async variant #{name}Async of #{e.ruby_name}; a method with that name already exists"
         return out
       end
       task = "global::System.Threading.Tasks.Task"
       names = e.host_params.map { |p| ident(Names.camel(p.name)) }
-      out + "        /// <summary><c>#{e.ruby_name}</c> の async 版（スレッドプールで <see cref=\"#{name}\"/> を呼ぶ）</summary>\n" \
+      out + "        /// <summary>Async version of <c>#{e.ruby_name}</c> (runs <see cref=\"#{name}\"/> on the thread pool)</summary>\n" \
             "        #{mod} #{rtype == "void" ? task : "#{task}<#{rtype}>"} #{name}Async(#{sig.join(", ")}) => #{task}.Run(() => #{name}(#{names.join(", ")}));\n\n"
     end
 
-    # ---- ブロック ----
+    # ---- Blocks ----
 
     def self.block_arg_type(t)
       { "int" => "long", "float" => "double", "bool" => "bool", "str" => "string" }[t.kind] || t.cls
     end
 
-    # ブロックのデリゲートの型（Action<...> / Func<..., R>）
+    # Block delegate type (Action<...> / Func<..., R>)
     def self.block_delegate(e)
       sig_delegate(e.block)
     end
@@ -915,7 +914,7 @@ CS
       end
     end
 
-    # 中継のメソッドの材料: [C の引数, デリゲートに渡す引数, 呼び出しの式から本体の文を作る Proc]
+    # Trampoline parts: [C params, delegate args, return kind]
     def self.tramp_parts(bsig, ns)
       cps = ["void* spbCtx"]
       cargs = []
@@ -934,7 +933,7 @@ CS
           cps.push("byte* a#{i}", "nuint a#{i}Len")
           cargs.push("Interop.BlockStr(a#{i}, a#{i}Len)")
         else
-          # 借りたハンドルに参照を 1 つ足して包む（外へ持ち出してよい。Dispose で手放す）
+          # AddRef the borrowed handle so the wrapper may escape the block (released on Dispose)
           cps.push("void* a#{i}")
           cargs.push("global::#{ns}.#{t.cls}.SpbWrap(Interop.Retained(a#{i}))")
         end
@@ -955,16 +954,16 @@ CS
       end
     end
 
-    # Proc 型の引数。デリゲートを GCHandle に入れて ctx にし、中継のメソッドと、GCHandle を解放するメソッドと一緒に渡す
-    # （ネイティブ側が、コアが Proc を手放した後か、Proc を渡せなかったときに解放のメソッドを 1 回呼ぶ）。
-    # 中継のメソッド（private static）のコードを返す
+    # Proc parameter: the delegate goes into a GCHandle used as ctx, passed with a trampoline and a release
+    # function (native calls release once, after the core drops the Proc or if passing it failed).
+    # Returns the trampoline's (private static) code.
     def self.proc_param(e, p, n, ns, sig, pre, late, args)
       del = sig_delegate(p.ty.sig)
       kind = e.role == "cmethod" ? "S" : ""
       tname = "SpbProc" + kind + method_name(e.role == "fn" ? e.meth : e.rmeth) + "_" + Names.camel(p.name)
       x = Names.camel(p.name)
       if p.ty.nullable
-        # null なら、関数ポインタ・状態・解放の関数をすべて null にする（Ruby の nil）
+        # null (Ruby nil): function pointer, state and release function are all null
         sig.push("#{del}? #{n}")
         late.push("#{sig_fp_type(p.ty.sig)} spbF_#{x} = #{n} is null ? null : &#{tname};",
                   "delegate* unmanaged[Cdecl]<void*, void> spbR_#{x} = #{n} is null ? null : &ProcState.Release;",
@@ -996,7 +995,7 @@ CS
 CS
     end
 
-    # ネイティブに渡す関数ポインタの型（C の spb_<lib>_<func>_block と同じ形）
+    # Function pointer type passed to native code (same shape as C's spb_<lib>_<func>_block)
     def self.block_fp_type(e)
       sig_fp_type(e.block)
     end
@@ -1006,8 +1005,8 @@ CS
       "delegate* unmanaged[Cdecl]<#{(ps + ["int"]).join(", ")}>"
     end
 
-    # ブロックの引数。デリゲートを BlockState に入れ（GCHandle で ctx にする）、中継のメソッドの関数ポインタと渡す。
-    # 中継のメソッド（private static）のコードを返す
+    # Block parameter: the delegate goes into a BlockState (GCHandle as ctx), passed with the trampoline pointer.
+    # Returns the trampoline's (private static) code.
     def self.block_param(lib, e, ns, sig, pre, args)
       n = e.host_params.any? { |p| Names.camel(p.name) == "block" } ? "spbBlock" : "block"
       del = block_delegate(e)
@@ -1043,18 +1042,18 @@ CS
 
     def self.proc_state_cs
       <<CS
-    /// <summary>Proc 型の引数として渡したデリゲート（コアが保存して後で呼ぶ）。GCHandle で ctx にする</summary>
+    /// <summary>Delegates passed as Proc arguments (stored by the core and called later), held via GCHandle as ctx</summary>
     internal static unsafe class ProcState
     {
         internal static void* Alloc(Delegate f) => (void*)GCHandle.ToIntPtr(GCHandle.Alloc(f));
 
         internal static Delegate Get(void* ctx) => (Delegate)GCHandle.FromIntPtr((IntPtr)ctx).Target!;
 
-        /// <summary>コアが Proc を手放した後に、ネイティブ側から 1 回呼ばれる（どのスレッドかは決まっていない）</summary>
+        /// <summary>Called once from native code after the core drops the Proc (on an arbitrary thread)</summary>
         [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
         internal static void Release(void* ctx) => GCHandle.FromIntPtr((IntPtr)ctx).Free();
 
-        /// <summary>デリゲートが投げた例外を Ruby の例外にする（SpinelException はそのクラス、それ以外は RuntimeError）</summary>
+        /// <summary>Converts the delegate's exception to a Ruby one (SpinelException keeps its class, others become RuntimeError)</summary>
         internal static int Fail(Exception ex, SpbError* err)
         {
             if (ex is SpinelException se) SetErr(err, se.ClassName, se.RubyMessage);
@@ -1074,7 +1073,7 @@ CS
 
     def self.block_state_cs(lib)
       <<CS
-    /// <summary>ブロックとして渡したデリゲートと、その実行の状態（1 回の呼び出しの間だけ使う）</summary>
+    /// <summary>A delegate passed as a block and its execution state (lives for a single call)</summary>
     internal sealed unsafe class BlockState : IDisposable
     {
         internal readonly Delegate F;
@@ -1095,7 +1094,7 @@ CS
             if (_self.IsAllocated) _self.Free();
         }
 
-        /// <summary>中継のメソッドの入口。呼び出し中に同じブロックがもう一度呼ばれたら断る</summary>
+        /// <summary>Trampoline entry. Rejects reentrant calls to the same block</summary>
         internal static BlockState? Enter(void* ctx, SpbError* err)
         {
             var st = (BlockState)GCHandle.FromIntPtr((IntPtr)ctx).Target!;
@@ -1108,8 +1107,8 @@ CS
             return st;
         }
 
-        /// <summary>ブロックが投げた例外を Ruby の例外にする（SpinelException はそのクラス、それ以外は RuntimeError）。
-        /// 元の例外は覚えておき、呼び出しが失敗したら Done で投げ直す</summary>
+        /// <summary>Converts the block's exception to a Ruby one (SpinelException keeps its class, others become RuntimeError).
+        /// The original is kept and rethrown by Done if the call fails</summary>
         internal int Fail(Exception ex, SpbError* err)
         {
             _thrown ??= ExceptionDispatchInfo.Capture(ex);
@@ -1124,7 +1123,7 @@ CS
             err->Msg = Interop.AllocLossy(msg);
         }
 
-        /// <summary>呼び出しの後始末。失敗していて、ブロックが例外を投げていれば、その例外を投げ直す</summary>
+        /// <summary>Post-call cleanup: if the call failed and the block threw, rethrow that exception</summary>
         internal void Done(int rc, SpbError* err)
         {
             if (rc == 0 || _thrown is null) return;

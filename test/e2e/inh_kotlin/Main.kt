@@ -1,6 +1,6 @@
-// 継承とポリモーフィズムを Kotlin から通す e2e テスト（test/e2e/inh_core）
-// - Ruby の継承は Kotlin のクラスの継承。Dog は Animal の引数に渡せる
-// - 親の型で返ったものも、実際のクラスのオブジェクトなので is / as で子として扱える
+// e2e test for inheritance and polymorphism from Kotlin (test/e2e/inh_core)
+// - Ruby inheritance maps to Kotlin class inheritance; a Dog can be passed as an Animal
+// - Values returned as the parent type are objects of their actual class (is / as work)
 import inh.Animal
 import inh.Cat
 import inh.Dog
@@ -12,21 +12,21 @@ fun main() {
     val cat = Zoo.cat("tama")
     val pup = Puppy("chibi")
 
-    // 親のメソッドを子で呼ぶ（Animal#speak は Ruby 側で子の実装に振り分けられる）
+    // Parent methods called on subclasses (Animal#speak dispatches to the subclass in Ruby)
     println("dog: ${dog.name()} ${dog.speak()} ${dog.fetch()}")
     println("puppy: ${pup.name()} ${pup.speak()} ${pup.fetch()}")
     println("cat: ${cat.name()} ${cat.speak()}")
     println("hear: ${Zoo.hear(dog)} / ${Zoo.hear(cat)} / ${Zoo.hear(pup)}")
     println("walk(puppy): ${Zoo.walk(pup)}")
 
-    // 親の型で返ったものを is / as で調べる
+    // Check values returned as the parent type with is / as
     val a0 = Zoo.any(0)
     val a1 = Zoo.any(1)
     println("is: a0 is Dog=${a0 is Dog} a1 is Dog=${a1 is Dog} a1 is Cat=${a1 is Cat}")
     println("downcast: ${(a0 as Dog).fetch()}")
     if (a1 is Dog) println("unexpected Dog") else println("not a Dog: ${a1.name()}")
 
-    // アップキャストと同一性
+    // Upcasts and identity
     val asAnimal: Animal = pup
     println("upcast same object: ${asAnimal.sameObject(pup)}")
     println("round trip: ${(asAnimal as Puppy).speak()}")
@@ -40,7 +40,7 @@ fun main() {
     println("dogs: ${dogs.size} / walk_all: ${Zoo.walkAll(dogs)}")
     println("walk_all(dogs): ${Zoo.walkAll(listOf(dog, Dog("x")))}")
     println("cats: ${Zoo.cats().joinToString(",") { it.name() }}")
-    // クラスメソッド。子クラスの companion にもあり、子から呼ぶと Ruby 側も子から呼ぶ
+    // Class methods: also on subclass companions, and the core sees the call on the subclass
     println("Dog.create is Dog: ${Dog.create("made") is Dog}, Puppy.create is Puppy: ${Puppy.create("pp") is Puppy}")
     println("Cat.add: ${Cat.add(2, 3)} / Dog.kind: ${Dog.kind()} / Puppy.kind: ${Puppy.kind()}")
     val num = Zoo.numbered()

@@ -1,4 +1,4 @@
-# すべての型の組み合わせを Ruby から通す e2e テスト
+# e2e test covering every combination of types from Ruby
 require "kinds"
 
 K = KindsCore::Kinds
@@ -23,7 +23,7 @@ K.bump
 puts "bumped(after): #{K.bumped.inspect}"
 puts "split_opt: #{K.split_opt("a,b").inspect} #{K.split_opt("").inspect}"
 puts "counts_opt: #{K.counts_opt(3).inspect} #{K.counts_opt(-1).inspect}"
-# 不正な UTF-8 は、Ruby では例外にせず、UTF-8 の文字列（valid_encoding? が false）として返す
+# Invalid UTF-8 does not raise in Ruby; it comes back as a UTF-8 String with valid_encoding? false
 b = K.binary
 puts "binary: #{b.encoding} #{b.valid_encoding?} #{b.bytes.inspect}"
 puts "nil_elem: #{K.nil_elem.inspect}"
@@ -33,23 +33,23 @@ begin
 rescue StandardError => e
   puts "bad_key: #{e.class}"
 end
-# 引数名が生成コードの内部の名前と同じでも動く
+# Works even when parameter names clash with generated-code internals
 puts "shadow: #{K.shadow(7, "ab", ["x", "y", "z"])}"
-# NUL を含む文字列もそのまま往復する
+# Strings containing NUL round-trip unchanged
 puts "nul: #{K.echo_opt("a\0b").bytesize}"
-# 型の誤り・nil を許さない引数への nil は TypeError
-# （bool は Ruby の真偽のとおり、nil を false として受け付ける）
+# Wrong types, and nil for non-nullable params, raise TypeError
+# (bool follows Ruby truthiness and accepts nil as false)
 puts "flip(nil): #{K.flip(nil)}"
 [-> { K.hsum(nil) }, -> { K.doubles([1, "x"]) }, -> { K.swap({ "a" => 1 }) }, -> { K.echo_opt(1) }].each do |f|
   f.call
 rescue TypeError => e
   puts "type error: #{e.message}"
 end
-# Integer の配列は 64 ビットに入らない値を RangeError
+# Integer arrays raise RangeError for values outside 64 bits
 begin
   K.count_opt([2**70])
 rescue RangeError => e
   puts "range: #{e.class}"
 end
-# String 以外のエンコーディングは UTF-8 にして渡す
+# Strings in other encodings are converted to UTF-8
 puts "encode: #{K.echo_opt("é".encode("ISO-8859-1")).inspect}"

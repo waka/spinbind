@@ -1,4 +1,4 @@
-// spinbind が生成した Kotlin バインディングの動作確認用アプリ（JVM で動かす）
+// Example app for the spinbind-generated Kotlin bindings (runs on the JVM)
 import hogecore.Hoge
 import hogecore.SpinelException
 import hogecore.TodoList
@@ -25,22 +25,22 @@ fun main() {
     }
     println("check(5): ${Hoge.check(5)}")
 
-    // タスク管理: クラスとオブジェクト、ブロック、保存して後で呼ぶ Proc、例外
+    // Todo list: classes and objects, blocks, stored Procs, exceptions
     TodoList("home").use { list ->
-        // 保存して後で呼ぶ Proc（ラムダ）。add と complete のたびに呼ばれる
+        // Stored Proc (a lambda), called on every add and complete
         list.onChange { event, item -> println("change: $event ${item.title()}") }
         val milk = list.add("milk")
         list.add("bread")
         list.add("eggs")
         list.complete(milk.id())
-        // ブロック（最後の引数のラムダ。外の変数を書き換えてよい）
+        // Block (trailing lambda; may mutate outer variables)
         var seen = 0L
         val n = list.eachPending { item ->
             println("pending: #${item.id()} ${item.title()}")
             seen += 1
         }
         println("pending count: $n")
-        // 同じ Ruby オブジェクトなので、complete の結果が milk からも見える
+        // Same Ruby object, so milk sees the result of complete
         println("milk done?: ${milk.isDone()}")
         try {
             list.complete(99)
@@ -51,7 +51,7 @@ fun main() {
         check(seen == n)
     }
 
-    // 複数スレッドから呼ぶ（ライブラリ内で直列化される）
+    // Calls from several threads (serialized inside the library)
     val ok = BooleanArray(4)
     (0 until 4).map { t ->
         thread { ok[t] = (0 until 2000).all { i -> Hoge.greet("w$t-$i") == "Hello, w$t-$i!" } }

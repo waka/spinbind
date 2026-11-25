@@ -5,18 +5,18 @@ import Foundation
 
 let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 
-// macOS と iOS では、このディレクトリの CHogeCore.xcframework（spinbind が macOS の上で作る）があればそれを使う。
-// iOS 向けのビルドでも、このマニフェストは macOS の上で評価されるので、iOS は xcframework が必須（下の rid の静的ライブラリは使えない）。
-// binaryTarget なので unsafeFlags が要らず、git の URL で依存しても、Xcode のプロジェクトからでも使える。
-// 静的ライブラリが必要とするシステムライブラリは、隣の CHogeCore.libs から読む
+// On macOS / iOS, use CHogeCore.xcframework (built by spinbind on macOS) if present. The manifest is evaluated
+// on macOS even for iOS builds, so iOS requires the xcframework (the rid static library below won't work).
+// As a binaryTarget it needs no unsafeFlags, so it works via a git URL dependency or from an Xcode project.
+// System libraries required by the static library are read from CHogeCore.libs next to it.
 #if os(macOS)
 let useXCFramework = FileManager.default.fileExists(atPath: here.appendingPathComponent("CHogeCore.xcframework").path)
 #else
 let useXCFramework = false
 #endif
 
-// それ以外（Linux と、xcframework の無い macOS）は、bindings/native/<rid>/libhoge_core.a を静的リンクする
-// （このファイルからの相対位置）。システムライブラリは同じ場所の hoge_core.libs から読む
+// Otherwise (Linux, or macOS without the xcframework) link bindings/native/<rid>/libhoge_core.a statically,
+// relative to this file. System libraries are read from hoge_core.libs in the same directory.
 let native = here.appendingPathComponent("../../native").standardized.path
 #if os(Linux) && arch(x86_64)
 let rid = "linux-x64"
@@ -30,8 +30,8 @@ let rid = "osx-x64"
 let rid = "unsupported"
 #endif
 
-// <lib>.libs（静的ライブラリが必要とするシステムライブラリ）から、ライブラリ（-l<名前>）とフレームワーク（-framework <名前>）だけを取り出す。
-// それ以外の語はリンカに渡さない（依存パッケージの ffi_lib から来る値なので、任意のリンカの指定を混ぜさせない）
+// Extract only -l<name> and -framework <name> from <lib>.libs. Anything else is dropped: the values come from
+// dependencies' ffi_lib, so arbitrary linker flags must not get through.
 func readLibs(_ path: String) -> (libs: [String], frameworks: [String]) {
     let ws = ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").split(whereSeparator: { $0.isWhitespace }).map(String.init)
     var libs: [String] = [], frameworks: [String] = []

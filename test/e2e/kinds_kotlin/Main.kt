@@ -1,4 +1,4 @@
-// すべての型の組み合わせを Kotlin から通す e2e テスト
+// e2e test covering every combination of types from Kotlin
 import kinds.Kinds
 import kinds.SpinelException
 
@@ -35,8 +35,8 @@ fun main() {
     } catch (e: SpinelException) {
         println("bad_key: ${e.className}")
     }
-    // 引数名が生成コードの内部の名前と同じでも動く
+    // Works even when parameter names clash with generated-code internals
     println("shadow: ${Kinds.shadow(7, "ab", listOf("x", "y", "z"))}")
-    // NUL を含む文字列もそのまま往復する
+    // Strings containing NUL round-trip unchanged
     println("nul: ${Kinds.echoOpt("a\u0000b")!!.encodeToByteArray().size}")
 }

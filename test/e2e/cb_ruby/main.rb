@@ -1,16 +1,16 @@
-# 保存して後で呼ぶ Proc を Ruby の Proc で通す e2e テスト（test/e2e/cb_core）。
-# - Proc（lambda・Method なども）はコアが保存し、後の呼び出しの中から呼ばれる
-# - Proc の例外は、Proc を呼んだ呼び出しの例外になる（組み込みの例外クラスはそのクラス、それ以外は SpinelError）
-# - 再入（Proc の中からコアを呼ぶ）、文字列・オブジェクトの受け渡し、nil 許容
-# - コアが手放すと（GC で回収されると）、生成物の内部の表から消える
-# - Proc を返すメソッド: call / [] / to_proc で呼ぶ
+# e2e test for stored Procs as Ruby Procs (test/e2e/cb_core).
+# - The core stores Procs (also lambdas, Methods, ...) and calls them from later calls
+# - A Proc's exception becomes the exception of the call that invoked it (built-in classes kept, others SpinelError)
+# - Reentrancy (calling the core from a Proc), passing strings and objects, nullables
+# - When the core releases a Proc (GC), it leaves the bindings' internal table
+# - Methods returning Procs: invoke with call / [] / to_proc
 require "cb"
 
 include CbCore
 
 class Rejected < StandardError; end
 
-# 名前を付けた Proc（表に残っているものを名前で見る）
+# Named Procs (to see by name which ones remain in the table)
 NAMES = {}.compare_by_identity
 def named(name, f)
   NAMES[f] = name
@@ -29,29 +29,29 @@ Bus.emit(3)
 Bus.emit(4)
 puts "sums #{sums["a"]} #{sums["b"]}"
 
-# Proc の例外（組み込みの例外クラスはそのクラス）
+# A Proc's exception (built-in exception classes are kept)
 begin
   Bus.emit(99)
 rescue ArgumentError => e
   puts "#{e.class}: #{e.message}"
 end
 
-# 戻り値のある Proc と、Proc の中からの再入
+# Proc with a return value, and reentrancy from inside it
 Bus.set_fn(named("fn", ->(x) { x + 1 }))
 puts "apply #{Bus.apply(4)}"
 Bus.on(named("reenter", ->(x) { puts "reenter got #{x}, apply gave #{Bus.apply(x)}" }))
 Bus.emit(5)
 
-# 文字列を受け取って返す Proc（Method も渡せる）
+# Proc taking and returning a string (a Method works too)
 def angle(s) = "<#{s}>"
 Bus.set_fmt(named("fmt", method(:angle)))
 puts "format #{Bus.format("hi")}"
 
-# オブジェクトを受け取る Proc
+# Proc taking an object
 Bus.set_filter(named("filter", ->(it) { it.name.start_with?("a") }))
 puts "count #{Bus.count(["apple", "bob", "avocado"])}"
 
-# ホストにしか無い例外クラスは SpinelError（class_name に元のクラス名）
+# Host-only exception classes become SpinelError (class_name holds the original)
 Bus.set_fn(named("fn2", ->(x) { raise Rejected, "rejected by the host" if x < 0; x }))
 begin
   Bus.apply(-1)
@@ -59,7 +59,7 @@ rescue CbCore::SpinelError => e
   puts "SpinelError #{e.class_name}: #{e.message}"
 end
 puts "apply #{Bus.apply(2)}"
-# 戻り値の型の誤りは TypeError
+# A wrong return type is a TypeError
 Bus.set_fn(named("fn3", ->(x) { "not an integer" }))
 begin
   Bus.apply(1)
@@ -68,7 +68,7 @@ rescue TypeError => e
 end
 Bus.set_fn(named("fn4", ->(x) { x * 10 }))
 
-# nil 許容の Proc
+# Nullable Proc
 Bus.set_hook(named("hook", ->(s) { puts "hook got #{s}" }))
 puts "fired #{Bus.fire_hook("x")}"
 Bus.set_hook(nil)
@@ -79,7 +79,7 @@ rescue TypeError => e
   puts "set_fn(nil): #{e.message}"
 end
 
-# Proc を返すメソッド
+# Methods returning Procs
 add5 = Maker.adder(5)
 puts "adder #{add5.call(10)} #{add5.(1)} #{add5[2]} #{[1, 2].map(&add5).inspect}"
 apple = Item.new("apple")
@@ -91,21 +91,21 @@ puts "counter #{Maker.calls}"
 may = Maker.maybe(true)
 none = Maker.maybe(false)
 puts "maybe #{may.call(4)}, none is #{none.nil? ? "nil" : "not nil"}"
-# インスタンスメソッドが返す Proc（self を閉じ込める）。別のスレッドからも呼べる
+# Proc returned by an instance method (captures self); callable from another thread
 greet = apple.greeter
 puts "greeter #{Thread.new { greet.call("hello") }.value}"
-# ホストが渡した Proc がそのまま返ってくる
+# The host's Proc comes back as is
 Maker.keep(named("keep", ->(x) { x + 1 }))
 puts "kept #{Maker.kept.call(41)}"
 
-# new で渡した Proc と、インスタンスメソッドでの差し替え
+# Proc passed to new, and replacing it from an instance method
 btn = Button.new("ok", named("click1", ->(label, n) { puts "click1: #{label} clicked #{n}" }))
 btn.click
 btn.on_click(named("click2", ->(label, n) { puts "click2: #{label} clicked #{n}" }))
 btn.click
 
 puts "kept before clear #{kept_names.inspect}"
-# コアが手放すと表から消える（Button が持つ click2 と、Maker.keep の keep は残る）
+# Removed from the table when the core releases it (click2 held by Button and Maker.keep's keep stay)
 puts "cleared #{Bus.clear}"
 puts "kept after clear #{kept_names.inspect}"
 puts "exit"

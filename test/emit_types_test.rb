@@ -1,4 +1,4 @@
-# --emit-types の JSON からの定義情報の取り出しのテスト
+# Tests for extracting definitions from the --emit-types JSON
 require "spinbind"
 
 json = <<J
@@ -27,7 +27,7 @@ puts Spinbind::Types.same_shape?(a, b)
 puts Spinbind::Types.same_shape?(a, c)
 puts Spinbind::Types.same_shape?(v, n)
 
-# ブロックの型
+# Block types
 bs = Spinbind::Rbs.parse_sig("(Integer) { (String, Item) -> bool } -> Integer", "bs")
 puts [bs.params.join(","), bs.block.params.join(","), bs.block.ret, bs.ret, bs.block.block.nil?].join(" | ")
 nb = Spinbind::Rbs.parse_sig("() { () -> void } -> void", "nb")

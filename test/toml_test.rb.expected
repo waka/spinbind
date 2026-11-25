@@ -9,4 +9,4 @@ true
 entries,esc,out
 missing ok
 true,false,false,true
-error: spin.toml:2: 文字列が閉じていません
+error: spin.toml:2: unclosed string

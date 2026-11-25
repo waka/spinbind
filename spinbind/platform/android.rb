@@ -1,53 +1,51 @@
-# Android 向けのネイティブビルド規則（Linux か macOS の上で、Android NDK の clang を使ってクロスビルドする）。
+# Android native build rules: cross-built on Linux or macOS with the Android NDK's clang.
 #
-# - 実機用（android-arm64。ABI は arm64-v8a）とエミュレーター用（android-x64。ABI は x86_64）の 2 つを作る
-# - Android のアプリは System.loadLibrary で .so を読むので、作るのは共有ライブラリだけ
-# - NDK の場所は ANDROID_NDK_HOME か ANDROID_NDK_ROOT で指定する（GitHub Actions の ubuntu ランナーは ANDROID_NDK_HOME が入っている）
-# - Spinel のランタイムは、Spinel のソースから NDK でクロスビルドしてキャッシュする（CrossRuntime）
-# - 最小の API レベルは API_LEVEL（Android 14）。Spinel のランタイムは、これより前の bionic に無い関数
-#   （backtrace は 33、statx は 30、__freadahead は 34 から）を使う
+# - Targets android-arm64 (arm64-v8a, devices) and android-x64 (x86_64, emulator)
+# - Shared libraries only, since apps load the .so with System.loadLibrary
+# - NDK location comes from ANDROID_NDK_HOME or ANDROID_NDK_ROOT (GitHub's ubuntu runners set ANDROID_NDK_HOME)
+# - The Spinel runtime is cross-built from source with the NDK and cached (CrossRuntime)
+# - Minimum API level is API_LEVEL (Android 14): the runtime uses bionic functions added late
+#   (backtrace in 33, statx in 30, __freadahead in 34)
 module Spinbind
   module Platform
     class Android
       API_LEVEL = "34"
       RUNTIMES = ["libspinel_rt_pic.a", "libspinel_rt_mt_pic.a"]
-      # bionic では libc に入っていて、別のライブラリとしては無いもの
+      # Part of libc on bionic; no separate libraries exist
       DROP_LIBS = ["-lpthread", "-lrt"]
 
-      # arm64 は実機用、x64 はエミュレーター用
       def initialize(tc, scratch, arch)
         @scratch = scratch
         @rid = "android-" + arch
-        @label = arch == "arm64" ? "Android（arm64-v8a）" : "Android（x86_64）"
+        @label = arch == "arm64" ? "Android (arm64-v8a)" : "Android (x86_64)"
         triple = arch == "arm64" ? "aarch64-linux-android" : "x86_64-linux-android"
         @cc = Util.shq(File.join(Android.toolchain_bin(scratch), triple + API_LEVEL + "-clang"))
-        # key の末尾の c1 はビルド方法の版（指定を変えたら上げる）
-        cr = CrossRuntime.new(tc, scratch, "android", @label + " ", @rid + "-" + API_LEVEL + "-c1")
+        # The trailing c1 versions the build recipe; bump it when the flags change
+        cr = CrossRuntime.new(tc, scratch, "android", @label, @rid + "-" + API_LEVEL + "-c1")
         @spinel_dir = cr.build(@cc, {}, RUNTIMES, "")
       end
 
-      # NDK の clang などがあるディレクトリ。NDK が見つからなければエラーにする
+      # The NDK toolchain bin directory; raises if the NDK is missing
       def self.toolchain_bin(scratch)
         ndk = ENV["ANDROID_NDK_HOME"].to_s
         ndk = ENV["ANDROID_NDK_ROOT"].to_s if ndk == ""
         if ndk == ""
-          raise Error, "Android 向けのビルドには Android NDK が必要です（ANDROID_NDK_HOME か ANDROID_NDK_ROOT に NDK のディレクトリを指定してください）"
+          raise Error, "building for Android needs the Android NDK (set ANDROID_NDK_HOME or ANDROID_NDK_ROOT to the NDK directory)"
         end
-        # macOS 用の NDK は、Apple Silicon でも darwin-x86_64 の下にユニバーサルバイナリを置いている
+        # The macOS NDK ships universal binaries under darwin-x86_64, even for Apple Silicon
         host = Util.host_os(scratch) == "macos" ? "darwin-x86_64" : "linux-x86_64"
         bin = File.join(ndk, "toolchains", "llvm", "prebuilt", host, "bin")
         unless File.exist?(File.join(bin, "aarch64-linux-android" + API_LEVEL + "-clang"))
-          raise Error, "Android NDK の clang（API #{API_LEVEL} 向け）が見つかりません（#{bin}）。NDK r26 以降を使ってください"
+          raise Error, "Android NDK clang for API #{API_LEVEL} not found (#{bin}); use NDK r26 or later"
         end
         bin
       end
 
-      # 出力先ディレクトリ名（.NET の RID と同じ表記）
+      # Output directory name (same spelling as a .NET RID)
       def rid
         @rid
       end
 
-      # 作業ディレクトリ（オブジェクトなどの中間生成物を置く）
       def scratch
         @scratch
       end
@@ -56,9 +54,9 @@ module Spinbind
         @cc
       end
 
-      # Linux と同じく公開シンボル以外は隠す。ヘッダはランタイムと同じソースのもの（キャッシュの lib/）を使う。
-      # -ftls-model=initial-exec は外す（Linux と同じ理由。System.loadLibrary も dlopen で読み込む）。
-      # clang は Spinel のランタイムのヘッダに多くの警告（コメント中の /* など）を出すが、spinbind では直せないので出さない
+      # Hide non-exported symbols as on Linux; headers come from the cached runtime's lib/.
+      # Drop -ftls-model=initial-exec (same reason as Linux: System.loadLibrary uses dlopen).
+      # -w silences clang's many warnings on the runtime headers, which spinbind cannot fix
       def compile_flags(info)
         lib = File.join(@spinel_dir, "lib")
         cflags = info.cflags.reject { |f| f.start_with?("-ftls-model=") }
@@ -70,15 +68,15 @@ module Spinbind
         unless info.links.empty?
           err = Native.carried_c_error(info.links, @rid)
           raise err unless err.nil?
-          raise Error, "Android 向けビルドは、Spinel 同梱のパッケージの C（#{info.links.map { |l| File.basename(l) }.join(", ")}）にまだ対応していません" \
-                       "（[spinbind] platforms から android を外せば、ほかのプラットフォーム向けはビルドできます）"
+          raise Error, "the Android build does not support the C code of Spinel's bundled packages (#{info.links.map { |l| File.basename(l) }.join(", ")}) yet" \
+                       " (remove android from [spinbind] platforms to build for the other platforms)"
         end
         name = info.defines.include?("-DSP_THREADS") ? "libspinel_rt_mt_pic.a" : "libspinel_rt_pic.a"
         [File.join(@spinel_dir, "lib", name)]
       end
 
-      # 共有ライブラリを作る。公開するもの・未解決シンボルの検出・dlclose の扱いは Linux と同じ。
-      # ページの大きさは NDK r28 以降の既定（16 KB。Google Play が求める）に任せず、古い NDK でも同じになるよう指定する
+      # Exports, undefined-symbol checks and dlclose handling match Linux.
+      # Set 16 KB pages explicitly (required by Google Play; only the default from NDK r28) so older NDKs match
       def link(lib, objs, info, exports, out_dir, scratch)
         shared = File.join(out_dir, "lib" + lib + ".so")
         nodelete = info.defines.include?("-DSP_THREADS") ? " -Wl,-z,nodelete" : ""
@@ -88,7 +86,7 @@ module Spinbind
         cmd = @cc + " -shared -o " + Util.shq(shared) + " " + objs.map { |o| Util.shq(o) }.join(" ") + " " +
               Util.shq_all(libs).join(" ") + " -Wl,--version-script=" + Util.shq(vs) + " -Wl,--exclude-libs,ALL -Wl,-z,defs" +
               " -Wl,-z,max-page-size=16384" + nodelete
-        raise Error, "#{@label} 向けの共有ライブラリのリンクに失敗しました" unless Util.run(cmd, true)
+        raise Error, "failed to link the shared library for #{@label}" unless Util.run(cmd, true)
         [shared]
       end
     end

@@ -6,7 +6,7 @@ package hogecore
 import java.lang.ref.Reference
 
 /**
- * Ruby の `TodoList` クラスのインスタンス（への参照）。GC で回収されるか close() で、Ruby 側の参照を手放す
+ * Reference to an instance of Ruby class `TodoList`. The Ruby reference is released on GC or close()
  */
 public class TodoList internal constructor(spbH: Long, @Suppress("UNUSED_PARAMETER") spbMark: SpbMark) : AutoCloseable {
     private val spbCell = SpbCell(spbH, SpbNative::release)
@@ -18,17 +18,17 @@ public class TodoList internal constructor(spbH: Long, @Suppress("UNUSED_PARAMET
             return spbCell.handle
         }
 
-    /** Ruby 側の参照をすぐに手放す（以後このオブジェクトは使えない） */
+    /** Releases the Ruby reference now; this object is unusable afterwards */
     public override fun close() {
         spbCleanable.clean()
     }
 
-    /** 同じ Ruby オブジェクトを指しているか（Ruby の `equal?`） */
+    /** Whether both refer to the same Ruby object (Ruby `equal?`) */
     public fun sameObject(other: TodoList): Boolean = spbHandle == other.spbHandle
 
     /**
      * `TodoList#name`: `() -> String`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     public fun name(): String {
         val spbR = try {
@@ -41,7 +41,7 @@ public class TodoList internal constructor(spbH: Long, @Suppress("UNUSED_PARAMET
 
     /**
      * `TodoList#add`: `(String) -> TodoItem`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     public fun add(title: String): TodoItem {
         val spbR = try {
@@ -54,7 +54,7 @@ public class TodoList internal constructor(spbH: Long, @Suppress("UNUSED_PARAMET
 
     /**
      * `TodoList#complete`: `(Integer) -> TodoItem`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     public fun complete(id: Long): TodoItem {
         val spbR = try {
@@ -67,7 +67,7 @@ public class TodoList internal constructor(spbH: Long, @Suppress("UNUSED_PARAMET
 
     /**
      * `TodoList#each_pending`: `() -> Integer`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     public fun eachPending(block: (TodoItem) -> Unit): Long {
         val spbBlk = SpbCb12_b(block)
@@ -83,7 +83,7 @@ public class TodoList internal constructor(spbH: Long, @Suppress("UNUSED_PARAMET
 
     /**
      * `TodoList#on_change`: `(^(String, TodoItem) -> void) -> void`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     public fun onChange(handler: ((String, TodoItem) -> Unit)) {
         try {
@@ -95,7 +95,7 @@ public class TodoList internal constructor(spbH: Long, @Suppress("UNUSED_PARAMET
 
     /**
      * `TodoList#tasks`: `() -> Array[TodoItem]`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     public fun tasks(): List<TodoItem> {
         val spbR = try {
@@ -108,7 +108,7 @@ public class TodoList internal constructor(spbH: Long, @Suppress("UNUSED_PARAMET
 
     /**
      * `TodoList.new`: `(String) -> TodoList`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     public constructor(name: String) : this(spbNew(name), SpbMark.mark)
 

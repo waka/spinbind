@@ -6,18 +6,18 @@ package hogecore
 import java.lang.ref.Cleaner
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Ruby 側で raise された例外 */
+/** An exception raised in Ruby */
 public class SpinelException(
-    /** 例外クラス名（ArgumentError など） */
+    /** Exception class name (e.g. ArgumentError) */
     public val className: String,
-    /** 例外メッセージ */
+    /** Exception message */
     public override val message: String,
 ) : RuntimeException("$className: $message") {
-    // JNI のグルーが、UTF-8 のクラス名とメッセージから作る
+    // Built by the JNI glue from the UTF-8 class name and message
     internal constructor(cls: ByteArray, msg: ByteArray) : this(cls.decodeToString(), msg.decodeToString())
 }
 
-/** ネイティブライブラリ（libhoge_core）の関数。グルー（JNI）が実装する */
+/** Functions of the native library (libhoge_core), implemented by the JNI glue */
 internal object SpbNative {
     init {
         System.loadLibrary("hoge_core")
@@ -49,7 +49,7 @@ internal object SpbNative {
     @JvmStatic external fun f20(a0: Long, a1: ByteArray?): Long
 }
 
-/** 公開クラスの new と区別するための印（ハンドルから包むコンストラクタに付ける） */
+/** Marker that distinguishes the wrap-a-handle constructor from the public `new` constructor */
 public class SpbMark internal constructor() {
     internal companion object {
         val mark = SpbMark()
@@ -60,7 +60,7 @@ internal object SpbRuntime {
     val cleaner: Cleaner = Cleaner.create()
 }
 
-/** ハンドル（や返した Proc の番号）を 1 回だけ手放す（Cleaner と close の両方から呼ばれる） */
+/** Releases a handle (or returned Proc id) exactly once; called from both the Cleaner and close() */
 internal class SpbCell(val handle: Long, private val rel: (Long) -> Unit) : Runnable {
     private val done = AtomicBoolean(false)
 
@@ -71,13 +71,13 @@ internal class SpbCell(val handle: Long, private val rel: (Long) -> Unit) : Runn
             try {
                 rel(handle)
             } catch (e: SpinelException) {
-                // Cleaner のスレッドでは投げる先が無い
+                // Nowhere to throw on the Cleaner thread
             }
         }
     }
 }
 
-/** ブロック・Proc として渡した関数が投げたもの。グルーが Ruby の例外（cls / msg）にする */
+/** Something thrown by a function passed as a block/Proc; the glue turns it into a Ruby exception (cls / msg) */
 internal class SpbFail(@JvmField val cls: ByteArray, @JvmField val msg: ByteArray) {
     companion object {
         fun of(e: Throwable): SpbFail =
@@ -89,13 +89,13 @@ internal class SpbFail(@JvmField val cls: ByteArray, @JvmField val msg: ByteArra
     }
 }
 
-/** 借りたハンドルに参照を 1 つ足す（包んだオブジェクトが Cleaner で手放す） */
+/** Adds a reference to a borrowed handle (released by the wrapping object's Cleaner) */
 internal fun spbRetained(h: Long): Long {
     SpbNative.retain(h)
     return h
 }
 
-/** 不正な UTF-8 は置き換えずに EncodingError にする */
+/** Invalid UTF-8 raises EncodingError instead of being replaced */
 internal fun spbStr(b: ByteArray, what: String = "returned from Ruby"): String =
     try {
         b.decodeToString(throwOnInvalidSequence = true)

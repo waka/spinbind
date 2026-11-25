@@ -1,5 +1,5 @@
-/* concurrent（ホストからの呼び出しを並行に実行する）を C から確かめる e2e テスト（test/e2e/conc_core）。
-   時間は環境で変わるので、標準出力には判定だけを出す（実際の時間は標準エラー） */
+/* e2e test for concurrent (host calls run in parallel) from C (test/e2e/conc_core).
+   Timings vary by machine, so stdout gets only verdicts (actual times go to stderr) */
 #include "conc.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -25,7 +25,7 @@ static int64_t add(int64_t a, int64_t b) {
   return out;
 }
 
-/* ---- 1. 遅い呼び出しの最中に、ほかの呼び出しが先に終わる（例外も混ざらない） ---- */
+/* ---- 1. Other calls finish during a slow call (and exceptions do not get mixed up) ---- */
 static double slow_done, fast_done[3];
 static int fast_bad[3];
 
@@ -61,7 +61,7 @@ static void *fast(void *a) {
   return NULL;
 }
 
-/* ---- 2. 同時の遅い呼び出しが重なって進む ---- */
+/* ---- 2. Concurrent slow calls overlap ---- */
 static void *burst(void *a) {
   (void)a;
   int64_t out;
@@ -70,14 +70,14 @@ static void *burst(void *a) {
   return NULL;
 }
 
-/* ---- 3. ブロックは呼び出したスレッドで動き、中からコアを呼べる ---- */
+/* ---- 3. Blocks run on the calling thread and can call the core ---- */
 typedef struct { pthread_t me; int wrong; } blkctx;
 
 static int32_t square_plus(void *ctx, int64_t a0, int64_t *out, spb_error *err) {
   (void)err;
   blkctx *c = (blkctx *)ctx;
   if (!pthread_equal(pthread_self(), c->me)) c->wrong++;
-  *out = add(a0 * a0, 0);   /* ブロックの中からコアを呼ぶ */
+  *out = add(a0 * a0, 0);   /* call the core from the block */
   return 0;
 }
 
@@ -99,7 +99,7 @@ static void *blocks(void *a) {
   return NULL;
 }
 
-/* ---- 4. ブロックの合間に待つ呼び出しの最中も、ほかの呼び出しが進む ---- */
+/* ---- 4. Other calls make progress while a call waits between blocks ---- */
 static int each_calls;
 static int32_t count_each(void *ctx, int64_t a0, spb_error *err) {
   (void)ctx; (void)a0; (void)err;
@@ -117,7 +117,7 @@ static void *slow_each(void *a) {
   return NULL;
 }
 
-/* ---- 5. 共有するオブジェクト ---- */
+/* ---- 5. Shared object ---- */
 static void *counter;
 static void *bump(void *a) {
   (void)a;
@@ -129,7 +129,7 @@ static void *bump(void *a) {
   return NULL;
 }
 
-/* ---- 7. 同時にオブジェクトを作って使って手放す（ハンドル表の retain / release と、コアの GC が同時に走る） ---- */
+/* ---- 7. Create, use and release objects concurrently (handle-table retain / release races with core GC) ---- */
 static int churn_bad;
 static pthread_mutex_t churn_lock = PTHREAD_MUTEX_INITIALIZER;
 static void *churn(void *a) {
@@ -157,7 +157,7 @@ static void *churn(void *a) {
   return NULL;
 }
 
-/* ---- 6. Proc: 呼び出しの中なら呼び出したスレッド、コアの Thread からならそれ以外のスレッド ---- */
+/* ---- 6. Procs: within a call they run on the calling thread; from a core Thread, on some other thread ---- */
 static pthread_t main_thread;
 static int on_main, off_main;
 static int64_t got_sum;
@@ -166,7 +166,7 @@ static int32_t handler(void *ctx, int64_t a0, spb_error *err) {
   (void)ctx; (void)err;
   pthread_mutex_lock(&cb_lock);
   if (pthread_equal(pthread_self(), main_thread)) on_main++; else off_main++;
-  got_sum += add(a0, 0);   /* 中からコアを呼ぶ */
+  got_sum += add(a0, 0);   /* call the core from inside */
   pthread_mutex_unlock(&cb_lock);
   return 0;
 }
@@ -176,7 +176,7 @@ int main(void) {
   main_thread = pthread_self();
   int64_t out;
   spb_error err;
-  /* 初回の呼び出し（init と pool の起動） */
+  /* First call (starts init and the pool) */
   printf("add: %lld\n", (long long)add(40, 2));
 
   /* 1 */
@@ -196,7 +196,7 @@ int main(void) {
   for (int i = 0; i < 16; i++) pthread_join(ts[i], NULL);
   double el = now_ms() - t0;
   fprintf(stderr, "16 x work(200): %.0f ms\n", el);
-  /* 1 本ずつなら 16 x 200 ms で必ず 3.2 秒以上かかる（混んでいても短くはならない）ので、それより短ければ重なっている */
+  /* Serially 16 x 200 ms takes at least 3.2 s (load cannot make it shorter), so less means overlap */
   printf("16 slow calls overlapped: %s\n", el < 3000 ? "yes" : "no");
 
   /* 3 */
@@ -241,7 +241,7 @@ int main(void) {
   printf("procs: on the calling thread %d, from a core thread %d, sum %lld\n", on_main, off_main, (long long)got_sum);
   pthread_mutex_unlock(&cb_lock);
 
-  /* 1 本のスレッドから続けて呼んだときの 1 回の時間（標準エラーだけ）。pool の Thread が増えたままのときと、減った後 */
+  /* Per-call time of back-to-back calls from one thread (stderr only), with the pool grown and after it shrinks */
   int n = 20000;
   t0 = now_ms();
   for (int i = 0; i < n; i++) add(i, 1);

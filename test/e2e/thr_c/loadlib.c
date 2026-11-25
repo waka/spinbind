@@ -1,9 +1,8 @@
-/* スレッドを使うコアの DLL を、C# と同じく実行時に LoadLibrary で読み込んで呼ぶ（Windows 用）。
-   FreeLibrary しても DLL が外れないことを確かめる。外れると、init で起こした Thread が
-   解放されたコードの上で動いて落ちる。
-   外れない理由は 2 つ重なっている: shim が初回の呼び出しで GetModuleHandleExW の PIN をかけることと、
-   UCRT の _beginthreadex（winpthread が使う）が、動いているスレッドの関数があるモジュールの参照を
-   持ち続けること。このテストではどちらが効いているかは区別できない（PIN を外しても通る） */
+/* Loads the threaded core's DLL at runtime with LoadLibrary, as C# does, and calls it (Windows).
+   Checks that FreeLibrary does not unload the DLL; otherwise the Thread started in init would
+   crash running freed code. Two things keep it loaded: the shim pins it with GetModuleHandleExW
+   on the first call, and UCRT's _beginthreadex (used by winpthread) holds a reference to the
+   module of each running thread's function. This test cannot tell which one is in effect. */
 #include "thr.h"
 #include <stdio.h>
 #include <windows.h>
@@ -28,11 +27,11 @@ int main(void) {
   if (add(40, 2, &r, &e)) return 1;
   printf("loadlib add %lld\n", (long long)r);
 
-  /* 参照数が 0 になるまで FreeLibrary しても、モジュールは残る */
+  /* The module stays even after FreeLibrary drops the refcount to 0 */
   for (int i = 0; i < 4 && FreeLibrary(h); i++) {}
   printf("after FreeLibrary: loaded: %s\n", GetModuleHandleA("thr.dll") ? "yes" : "no");
 
-  /* init で起こした Thread（ticker）は動き続け、関数も呼べる */
+  /* The Thread started in init (ticker) keeps running, and calls still work */
   if (ticks(&t0, &e)) return 1;
   Sleep(100);
   if (ticks(&t1, &e)) return 1;

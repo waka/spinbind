@@ -1,7 +1,7 @@
-// ブロック（呼び出しの中で使い切るもの）を Kotlin のラムダで通す e2e テスト（test/e2e/blk_core）。
-// - ブロックはラムダ。外の変数をそのまま書き換えてよい
-// - ラムダが投げたものは Ruby の例外になり、呼び出しが失敗したら元のものが投げ直される
-// - 再入（ラムダの中からコアを呼ぶ。ブロックの入れ子も）と、ブロックの外へ持ち出したオブジェクト
+// e2e test for blocks (used up within the call) as Kotlin lambdas (test/e2e/blk_core).
+// - Lambdas may mutate outer variables
+// - A throw from a lambda becomes a Ruby exception; the original is rethrown when the call fails
+// - Reentrancy (calling the core from a lambda, nested blocks) and objects kept after the block
 import blk.Bag
 import blk.Blk
 import blk.Item
@@ -22,7 +22,7 @@ fun main() {
     println("render: ${Blk.render(3) { i, f -> "$i:$f" }}")
     println("scale: ${Blk.scale(1.5) { it + 1.0 }}")
 
-    // ラムダが投げたもの: 元のものがそのまま投げ直される
+    // A throw from a lambda is rethrown as is
     calls = 0
     try {
         Blk.eachN(5) { i ->
@@ -33,7 +33,7 @@ fun main() {
         println("error: ${e.message}, calls=$calls")
     }
 
-    // オブジェクト・再入・入れ子
+    // Objects, reentrancy, nesting
     val bag = Bag.build(3) { "item$it" }
     val names = mutableListOf<String>()
     var hits = 0L
@@ -46,16 +46,16 @@ fun main() {
         kept = item
     }
     println("each_item: ret=$r2 names=$names hits=$hits inner=$inner")
-    // ブロックの外に持ち出したオブジェクト
+    // Object kept after the block
     println("kept: ${kept!!.name()} hit=${kept!!.hit()}")
     println("count_if: ${bag.countIf(2) { name, k -> name.length + k > 6 }}")
-    // 中の呼び出しの例外（SpinelException）が外の呼び出しの例外になる
+    // An inner call's exception (SpinelException) becomes the outer call's exception
     try {
         Blk.eachN(1) { Blk.eachN(1) { throw SpinelException("KeyError", "inner") } }
     } catch (e: SpinelException) {
         println("nested error: ${e.className}: ${e.message}")
     }
-    // Ruby に無いクラス名の SpinelException
+    // SpinelException with a class name Ruby does not have
     try {
         Blk.eachN(1) { throw SpinelException("NoSuchError", "custom") }
     } catch (e: SpinelException) {

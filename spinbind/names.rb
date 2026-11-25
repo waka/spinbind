@@ -1,4 +1,4 @@
-# 生成物で使う名前の規則。
+# Naming rules for generated code.
 module Spinbind
   module Names
     # "HTTPClient" -> "http_client", "Hoge" -> "hoge"
@@ -21,7 +21,7 @@ module Spinbind
       out
     end
 
-    # メソッド名の記号を識別子に使える形にする（"valid?" -> "valid_p"）
+    # "valid?" -> "valid_p", "save!" -> "save_bang"
     def self.meth_ident(meth)
       m = meth
       m = m[0, m.length - 1] + "_p" if m.end_with?("?")
@@ -29,9 +29,9 @@ module Spinbind
       m
     end
 
-    # shim が公開する関数名: spb_<lib>_<module>_<method>
-    #   クラスの new / インスタンスメソッドは spb_<lib>_<class>_<method>（new は _new）、
-    #   クラスメソッドは spb_<lib>_<class>_s_<method>（インスタンスメソッドと区別する）
+    # Exported shim function name: spb_<lib>_<module>_<method>.
+    #   Class new / instance methods: spb_<lib>_<class>_<method> (new is _new);
+    #   class methods: spb_<lib>_<class>_s_<method> (to keep them apart from instance methods).
     def self.shim_func(lib, entry)
       if entry.role == "proc_call" || entry.role == "proc_drop"
         base = "spb_" + lib + "_" + snake(entry.cls) + (entry.proc_of == "cmethod" ? "_s_" : "_") + meth_ident(entry.rmeth)
@@ -42,7 +42,7 @@ module Spinbind
       "spb_" + lib + "_" + snake(entry.mod) + "_" + meth_ident(entry.meth)
     end
 
-    # "todo_list" -> "TodoList"、"hoge-core" -> "HogeCore"、"valid?" -> "Valid"（_ - ? ! を区切りにして落とす）
+    # "todo_list" -> "TodoList", "hoge-core" -> "HogeCore", "valid?" -> "Valid" (_ - ? ! are separators and dropped)
     def self.pascal(name)
       out = ""
       up = true
@@ -57,7 +57,7 @@ module Spinbind
       out
     end
 
-    # "find_index" -> "findIndex"（引数名。Swift のラベルと C# の引数名）
+    # "find_index" -> "findIndex" (Swift labels and C# parameter names)
     def self.camel(name)
       parts = name.split("_").reject { |w| w == "" }
       return name if parts.empty?
@@ -66,13 +66,13 @@ module Spinbind
       out
     end
 
-    # メソッドが返す Proc を包む型の名前（Rust / C#）: "Maker.adder" -> "MakerAdderProc"
+    # Wrapper type name for a Proc returned by a method (Rust / C#): "Maker.adder" -> "MakerAdderProc"
     def self.proc_struct(entry)
       owner = entry.role == "fn" ? entry.mod : entry.cls
       owner + (entry.role == "cmethod" || entry.proc_of == "cmethod" ? "S" : "") + pascal(entry.rmeth) + "Proc"
     end
 
-    # 生成コード内部で使う識別子（モジュールとメソッドから一意に作る）
+    # Internal identifier for generated code, unique per module and method.
     def self.local(entry)
       if entry.role == "proc_call" || entry.role == "proc_drop"
         return snake(entry.cls) + "__" + (entry.proc_of == "cmethod" ? "s__" : "") + meth_ident(entry.rmeth) + "__" + entry.role

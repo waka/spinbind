@@ -1,7 +1,7 @@
-// スレッドを使うコアで、ブロックを Rust のクロージャで通す e2e テスト（test/e2e/blkt_core）。
-// - クロージャは呼び出したスレッドで動く（Send でない Rc も閉じ込められる）
-// - クロージャの中からコアを呼べる。さらにクロージャを渡して呼べる（入れ子）
-// - 複数のスレッドから同時にクロージャを渡して呼べる
+// e2e test for blocks in a threaded core as Rust closures (test/e2e/blkt_core).
+// - Closures run on the calling thread (so non-Send Rc can be captured)
+// - A closure can call the core, and can pass another closure (nesting)
+// - Several threads can pass closures at the same time
 use blkt::blkt as b;
 use std::cell::Cell;
 use std::rc::Rc;

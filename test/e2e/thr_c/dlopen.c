@@ -1,8 +1,7 @@
-/* スレッドを使うコアの .so を、C# と同じく実行時に dlopen で読み込んで呼ぶ。
-   起動時にリンクした .so と違い、dlopen した .so は initial-exec の TLS に
-   ランタイムのスレッドローカル状態（1 スレッドあたり約 600 KB）を置けない。
-   あわせて、dlclose しても外れないこと（-z nodelete）と、fork した子プロセスでの呼び出しが
-   待ち続けずに ThreadError になることを確かめる */
+/* Loads the threaded core's .so at runtime with dlopen, as C# does, and calls it.
+   Unlike a .so linked at startup, a dlopen'ed .so cannot keep the runtime's thread-local state
+   (about 600 KB per thread) in initial-exec TLS. Also checks that dlclose does not unload it
+   (-z nodelete) and that a call in a forked child fails with ThreadError instead of hanging */
 #include "thr.h"
 #include <dlfcn.h>
 #include <stdio.h>
@@ -52,7 +51,7 @@ int main(int argc, char **argv) {
   printf("dlopen gc ran: %s\n", r > 0 ? "yes" : "no");
   release(tally);
 
-  /* dlclose しても外れない。init で起こした Thread（ticker）が動き続けても落ちず、関数も呼べる */
+  /* dlclose does not unload it: the Thread started in init (ticker) keeps running, and calls still work */
   get_fn ticks = (get_fn)sym(h, "spb_thr_thr_ticks");
   dlclose(h);
   if (!dlopen(argv[1], RTLD_NOW | RTLD_LOCAL | RTLD_NOLOAD)) { fprintf(stderr, "unloaded by dlclose\n"); return 1; }
@@ -63,7 +62,7 @@ int main(int argc, char **argv) {
   if (ticks(&t1, &e)) return 1;
   printf("after dlclose: ticker advances: %s\n", t1 > t0 ? "yes" : "no");
 
-  /* fork した子プロセスでの呼び出しは、待ち続けずに ThreadError を返す */
+  /* A call in a forked child returns ThreadError instead of hanging */
   fflush(stdout);
   pid_t pid = fork();
   if (pid == 0) {

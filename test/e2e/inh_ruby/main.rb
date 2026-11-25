@@ -1,6 +1,6 @@
-# 継承とポリモーフィズムを Ruby から通す e2e テスト（test/e2e/inh_core）
-# - Ruby の継承はそのまま Ruby のクラスの継承。Dog は Animal の引数に渡せる
-# - 親の型で返ったものも、実際のクラスのオブジェクトなので is_a? / case で子として扱える
+# e2e test for inheritance and polymorphism from Ruby (test/e2e/inh_core)
+# - Ruby inheritance maps to Ruby class inheritance; a Dog can be passed as an Animal
+# - Values returned as the parent type are objects of their actual class (is_a? / case work)
 require "inh"
 
 include InhCore
@@ -9,14 +9,14 @@ dog = Dog.new("rex")
 cat = Zoo.cat("tama")
 pup = Puppy.new("chibi")
 
-# 親のメソッドを子で呼ぶ（Animal#speak は Ruby 側で子の実装に振り分けられる）
+# Parent methods called on subclasses (Animal#speak dispatches to the subclass in Ruby)
 puts "dog: #{dog.name} #{dog.speak} #{dog.fetch}"
 puts "puppy: #{pup.name} #{pup.speak} #{pup.fetch}"
 puts "cat: #{cat.name} #{cat.speak}"
 puts "hear: #{Zoo.hear(dog)} / #{Zoo.hear(cat)} / #{Zoo.hear(pup)}"
 puts "walk(puppy): #{Zoo.walk(pup)}"
 
-# 親の型で返ったものを調べる
+# Inspect values returned as the parent type
 a0 = Zoo.any(0)
 a1 = Zoo.any(1)
 puts "is: a0 is Dog=#{a0.is_a?(Dog)} a1 is Dog=#{a1.is_a?(Dog)} a1 is Cat=#{a1.is_a?(Cat)}"
@@ -35,13 +35,13 @@ dogs = Zoo.dogs
 puts "dogs: #{dogs.length} / walk_all: #{Zoo.walk_all(dogs)}"
 puts "walk_all(dogs): #{Zoo.walk_all([dog, Dog.new("x")])}"
 puts "cats: #{Zoo.cats.map(&:name).join(",")}"
-# Dog の配列に Cat は渡せない
+# A Cat cannot go into a Dog array
 begin
   Zoo.walk_all([dog, cat])
 rescue TypeError => e
   puts "walk_all(cat): #{e.message}"
 end
-# クラスメソッド。継承したものも子クラスから呼べ、子から呼ぶと Ruby 側も子から呼ぶ
+# Class methods: inherited ones work on subclasses, and the core sees the call on the subclass
 puts "Dog.create is Dog: #{Dog.create("made").is_a?(Dog)}, Puppy.create is Puppy: #{Puppy.create("pp").is_a?(Puppy)}"
 puts "Cat.add: #{Cat.add(2, 3)} / Dog.kind: #{Dog.kind} / Puppy.kind: #{Puppy.kind}"
 num = Zoo.numbered

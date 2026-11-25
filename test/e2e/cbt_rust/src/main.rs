@@ -1,7 +1,7 @@
-// スレッドを使うコアで、保存して後で呼ぶ Proc を Rust のクロージャで通す e2e テスト（test/e2e/cbt_core）。
-// - ホストの呼び出しの中で呼ばれたクロージャは、呼び出したスレッドで動く
-// - コアの Thread から呼ばれたクロージャは、その Thread（ホストのどのスレッドでもない）で動き、中からコアを呼べる
-// - コアが手放すと、クロージャが drop される
+// e2e test for stored Procs in a threaded core as Rust closures (test/e2e/cbt_core).
+// - Called within a host call, a closure runs on the calling thread
+// - Called from a core Thread, it runs on that Thread (not a host thread) and can call the core
+// - The closure is dropped when the core releases it
 use cbt::cbt as c;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
@@ -30,7 +30,7 @@ fn handler(main: ThreadId, k: Arc<Counts>, released: Arc<AtomicI64>) -> impl Fn(
         } else {
             k.off_main.fetch_add(1, Ordering::SeqCst);
         }
-        // 中からコアを呼ぶ（コアの Thread の上からでも、ふつうの呼び出しになる）
+        // Calling the core from here is an ordinary call, even on a core Thread
         k.sum.fetch_add(c::add(x, 100)?, Ordering::SeqCst);
         Ok(())
     }

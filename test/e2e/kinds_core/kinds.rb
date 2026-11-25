@@ -1,4 +1,4 @@
-# すべての型の組み合わせを通すための e2e 用コア
+# e2e core covering every combination of types
 module Kinds
   @count = 0
 
@@ -60,7 +60,7 @@ module Kinds
     nil
   end
 
-  # モジュールのインスタンス変数は nil になりうるので Integer? になる
+  # A module instance variable may be nil, so this is Integer?
   #: () -> Integer?
   def self.bumped = @count
 
@@ -75,19 +75,19 @@ module Kinds
     r
   end
 
-  # UTF-8 として不正なバイト列を返す
+  # Returns bytes that are invalid UTF-8
   #: () -> String
   def self.binary = "\xff\xfe".b
 
-  # nil を要素に含む配列（RBS とは食い違う値）
+  # Array containing nil (a value that contradicts the RBS)
   #: () -> Array[Integer]
   def self.nil_elem = [1, nil, 3].compact.length == 2 ? [1, 2] : [0]
 
-  # 生成コードのローカル変数（out / err / rc）と同じ名前の引数が、隠されずに届く
+  # Params named like generated-code locals (out / err / rc) must not be shadowed
   #: (Integer, String, Array[String]) -> Integer
   def self.shadow(out, err, rc) = out * 100 + err.length * 10 + rc.length
 
-  # UTF-8 として不正なキーを持つ Hash（ホスト側でキーの変換に失敗する。値の領域も解放されること）
+  # Hash with invalid UTF-8 keys (key conversion fails on the host; values must still be freed)
   #: () -> Hash[String, String]
   def self.bad_key
     h = {}

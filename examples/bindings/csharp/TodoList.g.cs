@@ -5,7 +5,7 @@ using System.Collections.Generic;
 
 namespace HogeCore
 {
-    /// <summary>Ruby の <c>TodoList</c> クラスのインスタンス（への参照）。使い終わったら Dispose する</summary>
+    /// <summary>A reference to an instance of the Ruby <c>TodoList</c> class. Dispose when done</summary>
     public sealed unsafe class TodoList : IDisposable
     {
         internal readonly SpbHandle Spb;
@@ -14,10 +14,10 @@ namespace HogeCore
 
         internal static TodoList SpbWrap(IntPtr h) => new TodoList(new SpbHandle(h));
 
-        /// <summary>参照を手放す。最後の参照が手放されると Ruby 側で GC の対象になる</summary>
+        /// <summary>Releases the reference. The Ruby object becomes collectable once the last reference is released</summary>
         public void Dispose() => Spb.Dispose();
 
-        /// <summary>同じ Ruby オブジェクトを指しているか（Ruby の <c>equal?</c>）</summary>
+        /// <summary>Whether both refer to the same Ruby object (Ruby's <c>equal?</c>)</summary>
         public bool SameObject(TodoList other)
         {
             ArgumentNullException.ThrowIfNull(other);
@@ -25,7 +25,7 @@ namespace HogeCore
         }
 
         /// <summary><c>TodoList#name</c>: <c>() -&gt; String</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public string Name()
         {
             SpbBytes spbOut = default;
@@ -44,11 +44,11 @@ namespace HogeCore
             }
         }
 
-        /// <summary><c>TodoList#name</c> の async 版（スレッドプールで <see cref="Name"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>TodoList#name</c> (runs <see cref="Name"/> on the thread pool)</summary>
         public global::System.Threading.Tasks.Task<string> NameAsync() => global::System.Threading.Tasks.Task.Run(() => Name());
 
         /// <summary><c>TodoList#add</c>: <c>(String) -&gt; TodoItem</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public TodoItem Add(string title)
         {
             using var spbArgs = new ArgBuffer();
@@ -70,11 +70,11 @@ namespace HogeCore
             }
         }
 
-        /// <summary><c>TodoList#add</c> の async 版（スレッドプールで <see cref="Add"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>TodoList#add</c> (runs <see cref="Add"/> on the thread pool)</summary>
         public global::System.Threading.Tasks.Task<TodoItem> AddAsync(string title) => global::System.Threading.Tasks.Task.Run(() => Add(title));
 
         /// <summary><c>TodoList#complete</c>: <c>(Integer) -&gt; TodoItem</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public TodoItem Complete(long id)
         {
             void* spbOut = null;
@@ -93,13 +93,13 @@ namespace HogeCore
             }
         }
 
-        /// <summary><c>TodoList#complete</c> の async 版（スレッドプールで <see cref="Complete"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>TodoList#complete</c> (runs <see cref="Complete"/> on the thread pool)</summary>
         public global::System.Threading.Tasks.Task<TodoItem> CompleteAsync(long id) => global::System.Threading.Tasks.Task.Run(() => Complete(id));
 
         /// <summary><c>TodoList#each_pending</c>: <c>() { (TodoItem) -&gt; void } -&gt; Integer</c></summary>
-        /// <remarks>ブロックはこの呼び出しの中で、呼び出したスレッドで実行される。ブロックが投げた例外は Ruby の例外になり、
-        /// 呼び出しが失敗したときは、ブロックが投げた元の例外が投げ直される</remarks>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <remarks>The block runs during this call, on the calling thread. An exception it throws becomes a Ruby exception,
+        /// and if the call then fails, the block's original exception is rethrown</remarks>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public long EachPending(Action<TodoItem> block)
         {
             ArgumentNullException.ThrowIfNull(block);
@@ -142,10 +142,10 @@ namespace HogeCore
         }
 
         /// <summary><c>TodoList#on_change</c>: <c>(^(String, TodoItem) -&gt; void) -&gt; void</c></summary>
-        /// <remarks>Proc 型の引数のデリゲートはコアが保存し、後で呼ぶ。ホストの呼び出しの中で呼ばれたら呼び出したスレッドで、
-        /// コアの Thread から呼ばれたらその Thread で実行される。投げた例外は Ruby の例外になる。
-        /// コアが手放すと（GC で回収されると）デリゲートへの参照が外れる</remarks>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <remarks>Proc-typed delegates are stored by the core and called later: on the calling thread if invoked
+        /// during a host call, or on the core Thread that invokes them. Exceptions become Ruby exceptions.
+        /// The delegate is released once the core drops the Proc (is GC'd)</remarks>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public void OnChange(Action<string, TodoItem> handler)
         {
             ArgumentNullException.ThrowIfNull(handler);
@@ -178,11 +178,11 @@ namespace HogeCore
             }
         }
 
-        /// <summary><c>TodoList#on_change</c> の async 版（スレッドプールで <see cref="OnChange"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>TodoList#on_change</c> (runs <see cref="OnChange"/> on the thread pool)</summary>
         public global::System.Threading.Tasks.Task OnChangeAsync(Action<string, TodoItem> handler) => global::System.Threading.Tasks.Task.Run(() => OnChange(handler));
 
         /// <summary><c>TodoList#tasks</c>: <c>() -&gt; Array[TodoItem]</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public TodoItem[] Tasks()
         {
             SpbList spbOut = default;
@@ -204,11 +204,11 @@ namespace HogeCore
             }
         }
 
-        /// <summary><c>TodoList#tasks</c> の async 版（スレッドプールで <see cref="Tasks"/> を呼ぶ）</summary>
+        /// <summary>Async version of <c>TodoList#tasks</c> (runs <see cref="Tasks"/> on the thread pool)</summary>
         public global::System.Threading.Tasks.Task<TodoItem[]> TasksAsync() => global::System.Threading.Tasks.Task.Run(() => Tasks());
 
         /// <summary><c>TodoList.new</c>: <c>(String) -&gt; TodoList</c></summary>
-        /// <exception cref="SpinelException">Ruby 側で例外が raise されたとき</exception>
+        /// <exception cref="SpinelException">When Ruby raises an exception</exception>
         public TodoList(string name) : this(new SpbHandle(SpbNew(name))) { }
 
         private static IntPtr SpbNew(string name)

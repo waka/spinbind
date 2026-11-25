@@ -1,5 +1,5 @@
-/* spinbind が生成した C ABI を直接呼ぶ動作確認用ホスト。
-   共有ライブラリ版と静的ライブラリ版の両方をこのプログラムで確認する。 */
+/* Example host that calls the spinbind-generated C ABI directly.
+   Used to check both the shared and the static library builds. */
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -10,7 +10,7 @@ static void show_err(spb_error *e) {
   spb_hoge_core_error_free(e);
 }
 
-/* 別スレッドから大量に呼ぶ（mutex での直列化と GC を確認する） */
+/* Calls heavily from other threads (checks mutex serialization and GC) */
 static void *worker(void *arg) {
   intptr_t id = (intptr_t)arg;
   for (int i = 0; i < 2000; i++) {
@@ -26,9 +26,9 @@ static void *worker(void *arg) {
   return 0;
 }
 
-/* ---- タスク管理: クラスとオブジェクト、ブロック、保存して後で呼ぶ Proc、例外 ---- */
+/* ---- Todo list: classes and objects, blocks, stored Procs, exceptions ---- */
 
-/* 項目の title を出す（item は借りたハンドルでもよい） */
+/* item may be a borrowed handle */
 static void print_title(void *item) {
   spb_bytes t;
   spb_error e;
@@ -37,8 +37,8 @@ static void print_title(void *item) {
   spb_hoge_core_free(t.ptr);
 }
 
-/* on_change に渡す Proc（(String, TodoItem) -> void）。item は呼び出しの間だけ借りたハンドル。
-   コアが保存して、add と complete のたびに呼ぶ */
+/* Proc for on_change ((String, TodoItem) -> void). item is borrowed for the call only.
+   The core stores it and calls it on every add and complete */
 static int32_t on_change(void *ctx, const uint8_t *event, size_t event_len, void *item, spb_error *err) {
   (void)ctx; (void)err;
   printf("change: %.*s ", (int)event_len, (const char *)event);
@@ -47,10 +47,10 @@ static int32_t on_change(void *ctx, const uint8_t *event, size_t event_len, void
   return 0;
 }
 
-/* each_pending に渡すブロック（(TodoItem) -> void）。ctx で数を数える */
+/* Block for each_pending ((TodoItem) -> void). Counts calls in ctx */
 static int32_t print_pending(void *ctx, void *item, spb_error *err) {
   int64_t id;
-  if (spb_hoge_core_todo_item_id(item, &id, err) != 0) return 1;   /* 中の呼び出しの例外を、そのままブロックの例外にする */
+  if (spb_hoge_core_todo_item_id(item, &id, err) != 0) return 1;   /* propagate the inner call's exception as the block's */
   printf("pending: #%lld ", (long long)id);
   print_title(item);
   printf("\n");
@@ -62,12 +62,12 @@ static void todo_demo(void) {
   spb_error err;
   void *list, *milk = NULL, *item;
   if (spb_hoge_core_todo_list_new((const uint8_t *)"home", 4, &list, &err) != 0) { show_err(&err); return; }
-  /* 解放の関数は NULL（ctx に手放すものが無い） */
+  /* No free function: ctx owns nothing */
   if (spb_hoge_core_todo_list_on_change(list, on_change, NULL, NULL, &err) != 0) show_err(&err);
   const char *titles[] = { "milk", "bread", "eggs" };
   for (int i = 0; i < 3; i++) {
     if (spb_hoge_core_todo_list_add(list, (const uint8_t *)titles[i], strlen(titles[i]), &item, &err) != 0) { show_err(&err); continue; }
-    /* 戻り値のハンドルは参照を 1 つ持つ。使わないものはすぐ手放す */
+    /* Returned handles hold one reference; release the unused ones at once */
     if (i == 0) milk = item; else spb_hoge_core_release(item);
   }
   int64_t id;
@@ -81,7 +81,7 @@ static void todo_demo(void) {
     if (seen != n) printf("mismatch: the block ran %d times\n", seen);
   }
 
-  /* 同じ Ruby オブジェクトなので、complete の結果が milk からも見える */
+  /* Same Ruby object, so milk sees the result of complete */
   uint8_t done;
   if (spb_hoge_core_todo_item_done_p(milk, &done, &err) == 0) printf("milk done?: %s\n", done ? "true" : "false");
 
@@ -110,7 +110,7 @@ int main(void) {
 
   if (spb_hoge_core_hoge_add(40, 2, &i64, &err) == 0) printf("add: %lld\n", (long long)i64);
 
-  /* 埋め込み NUL を含む文字列も長さ付きで往復する */
+  /* Strings with embedded NULs round-trip because they carry a length */
   const char nm[] = "Wo\0rld";
   if (spb_hoge_core_hoge_greet((const uint8_t *)nm, 6, &s, &err) == 0) {
     printf("greet: len=%zu ", s.len);

@@ -1,6 +1,6 @@
-# スレッドを使うコア。spinbind の shim がディスパッチスレッド方式になることを確かめる。
+# Threaded core. Checks that the spinbind shim uses the dispatch-thread model.
 
-# 複数のスレッドから共有されるオブジェクト（排他は Ruby の Mutex で行う）
+# Object shared by several threads (locked with a Ruby Mutex)
 class Tally
   #: () -> void
   def initialize
@@ -19,7 +19,7 @@ module Thr
   @m = Mutex.new
   @churned = 0
   @ticks = 0
-  # init の中で常駐スレッドを始める（呼び出しが無くても動き続ける）
+  # Starts a resident thread in init (keeps running with no calls)
   @ticker = Thread.new do
     loop do
       @m.synchronize { @ticks += 1 }
@@ -30,7 +30,7 @@ module Thr
   #: (Integer, Integer) -> Integer
   def self.add(a, b) = a + b
 
-  # 裏のスレッドで割り当てを繰り返して GC を起こす。すぐ返る
+  # Allocates repeatedly on a background thread to trigger GC. Returns at once
   #: (Integer, Tally) -> Integer
   def self.churn(n, tally)
     Thread.new do

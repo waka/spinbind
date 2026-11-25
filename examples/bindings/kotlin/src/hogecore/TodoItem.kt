@@ -6,7 +6,7 @@ package hogecore
 import java.lang.ref.Reference
 
 /**
- * Ruby の `TodoItem` クラスのインスタンス（への参照）。GC で回収されるか close() で、Ruby 側の参照を手放す
+ * Reference to an instance of Ruby class `TodoItem`. The Ruby reference is released on GC or close()
  */
 public class TodoItem internal constructor(spbH: Long, @Suppress("UNUSED_PARAMETER") spbMark: SpbMark) : AutoCloseable {
     private val spbCell = SpbCell(spbH, SpbNative::release)
@@ -18,17 +18,17 @@ public class TodoItem internal constructor(spbH: Long, @Suppress("UNUSED_PARAMET
             return spbCell.handle
         }
 
-    /** Ruby 側の参照をすぐに手放す（以後このオブジェクトは使えない） */
+    /** Releases the Ruby reference now; this object is unusable afterwards */
     public override fun close() {
         spbCleanable.clean()
     }
 
-    /** 同じ Ruby オブジェクトを指しているか（Ruby の `equal?`） */
+    /** Whether both refer to the same Ruby object (Ruby `equal?`) */
     public fun sameObject(other: TodoItem): Boolean = spbHandle == other.spbHandle
 
     /**
      * `TodoItem#id`: `() -> Integer`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     public fun id(): Long {
         val spbR = try {
@@ -41,7 +41,7 @@ public class TodoItem internal constructor(spbH: Long, @Suppress("UNUSED_PARAMET
 
     /**
      * `TodoItem#title`: `() -> String`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     public fun title(): String {
         val spbR = try {
@@ -54,7 +54,7 @@ public class TodoItem internal constructor(spbH: Long, @Suppress("UNUSED_PARAMET
 
     /**
      * `TodoItem#done?`: `() -> bool`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     public fun isDone(): Boolean {
         val spbR = try {
@@ -67,7 +67,7 @@ public class TodoItem internal constructor(spbH: Long, @Suppress("UNUSED_PARAMET
 
     /**
      * `TodoItem#complete`: `() -> void`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     public fun complete() {
         try {
@@ -79,7 +79,7 @@ public class TodoItem internal constructor(spbH: Long, @Suppress("UNUSED_PARAMET
 
     /**
      * `TodoItem.new`: `(Integer, String) -> TodoItem`
-     * @throws SpinelException Ruby 側で例外が raise されたとき
+     * @throws SpinelException if Ruby raises an exception
      */
     public constructor(id: Long, title: String) : this(spbNew(id, title), SpbMark.mark)
 

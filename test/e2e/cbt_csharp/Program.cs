@@ -1,6 +1,6 @@
-// スレッドを使うコアで、保存して後で呼ぶ Proc を C# のデリゲートで通す e2e テスト（test/e2e/cbt_core）。
-// - ホストの呼び出しの中で呼ばれたデリゲートは、呼び出したスレッドで動く
-// - コアの Thread から呼ばれたデリゲートは、その Thread（.NET のどのスレッドでもない）で動き、中からコアを呼べる
+// e2e test for stored Procs in a threaded core as C# delegates (test/e2e/cbt_core).
+// - Called within a host call, a delegate runs on the calling thread
+// - Called from a core Thread, it runs on that Thread (not a .NET thread) and can call the core
 using CbtCore;
 
 int mainId = Environment.CurrentManagedThreadId;
@@ -12,7 +12,7 @@ for (int k = 0; k < 2; k++)
     {
         if (Environment.CurrentManagedThreadId == mainId) Interlocked.Increment(ref onMain[j]);
         else Interlocked.Increment(ref offMain[j]);
-        // 中からコアを呼ぶ（コアの Thread の上からでも、ふつうの呼び出しになる）
+        // Calling the core from here is an ordinary call, even on a core Thread
         Interlocked.Add(ref sums[j], Cbt.Add(x, 100));
     });
     if (k == 1) Console.WriteLine($"handlers {n}");

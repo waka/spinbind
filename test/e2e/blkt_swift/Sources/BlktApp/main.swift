@@ -1,7 +1,7 @@
-// スレッドを使うコアで、ブロックを Swift のクロージャで通す e2e テスト（test/e2e/blkt_core）。
-// - クロージャは呼び出したスレッドで動く
-// - クロージャの中からコアを呼べる。さらにクロージャを渡して呼べる（入れ子）
-// - 複数のスレッドから同時にクロージャを渡して呼べる
+// e2e test for blocks in a threaded core as Swift closures (test/e2e/blkt_core).
+// - Closures run on the calling thread
+// - A closure can call the core, and can pass another closure (nesting)
+// - Several threads can pass closures at the same time
 import Dispatch
 import Foundation
 import BlktCore

@@ -1,70 +1,175 @@
 # spinbind
 
-[Spinel](https://github.com/matz/spinel)（Ruby の AOT コンパイラ）で書いたロジックを、Rust / C# / Swift / Ruby / Kotlin から呼べるようにするバインディング生成ツールです。
+English | [日本語](README_ja.md)
 
-`spin.toml` に公開したいメソッドを書いて `spin run spinbind` を実行すると、次のものがまとめて生成されます。
+spinbind generates bindings that let Rust, C#, Swift, Ruby and Kotlin call logic written with [Spinel](https://github.com/matz/spinel) (an AOT compiler for Ruby).
 
-- ネイティブライブラリ（Linux: `.so` / `.a`、Windows: `.dll`、macOS: `.dylib` / `.a`、iOS: `.a`、Android: `.so`）
-- Rust の crate
-- C# のプロジェクト
-- Swift のパッケージ（SwiftPM. Linux・macOS・iOS）
-- Ruby の gem（CRuby から ffi gem で呼ぶ）
-- Kotlin のソース（JNI。Android と JVM。アルファ版）
+## Contents
 
-iOS・Android 向けと Kotlin は**アルファ版**です（後述の「モバイル向け（アルファ版）」）。
+- [What spinbind does](#what-spinbind-does)
+- [Requirements](#requirements)
+  - [Common](#common)
+  - [For Linux apps](#for-linux-apps)
+  - [For macOS apps](#for-macos-apps)
+  - [For Windows apps](#for-windows-apps)
+  - [For iOS and Android apps (alpha)](#for-ios-and-android-apps-alpha)
+  - [For Rust, C#, Swift, Ruby, Kotlin and C](#for-rust-c-swift-ruby-kotlin-and-c)
+- [Usage](#usage)
+  - [Setup](#setup)
+  - [Examples](#examples)
+  - [Command](#command)
+  - [The `[spinbind]` section](#the-spinbind-section)
+  - [Types](#types)
+  - [Classes and objects](#classes-and-objects)
+  - [Blocks](#blocks)
+  - [Stored Procs](#stored-procs)
+  - [Cores that use threads](#cores-that-use-threads)
+  - [Async calls](#async-calls)
+  - [Generated files](#generated-files)
+  - [Using the bindings](#using-the-bindings)
+- [Architecture](#architecture)
+- [Caveats](#caveats)
+- [Developer guide](#developer-guide)
+- [License](#license)
 
-spinbind 自身は CRuby を使いません（Spinel でコンパイルされて動きます）。Ruby のバインディングは、Spinel で書いたライブラリを CRuby のアプリから使うためのものです。
+## What spinbind does
+
+Spinel compiles Ruby code to native code. spinbind turns that code (the "core") into an ordinary library that apps written in other languages can call. The idea is to write the logic once in Ruby and use it from Linux, macOS and Windows apps, and from iOS and Android apps.
+
+List the methods to publish in `spin.toml` and run `spin run spinbind`. It generates all of the following at once:
+
+- Native libraries (Linux: `.so` / `.a`, Windows: `.dll`, macOS: `.dylib` / `.a`, iOS: `.a`, Android: `.so`) and a header for a flat C ABI
+- A Rust crate
+- A C# project
+- A Swift package (SwiftPM; Linux, macOS and iOS)
+- A Ruby gem (called from CRuby through the ffi gem)
+- Kotlin sources (JNI; Android and the JVM; alpha)
+
+What can cross between the core and the app:
+
+- Calls to module functions (`def self.xxx`). Arguments and return values can be Integer / Float / bool / String / nilable / arrays / Hashes
+- Class instances (`new`, instance methods, class methods, inheritance)
+- Blocks (used up within the call), Procs that the core stores and calls later, and Procs that the core returns
+- Ruby exceptions (they become each language's exceptions or error values)
+- Cores that use threads (`Thread` / `Mutex` / `Queue`), and running host calls concurrently (`concurrent`)
+- Async versions of functions for Swift and C#
+
+The iOS and Android targets and Kotlin are **alpha** (see [Caveats](#mobile-alpha)).
+
+spinbind itself does not use CRuby (it is compiled by Spinel and runs as a native program). The Ruby bindings are for using a library written with Spinel from a CRuby app.
+
+An example project layout:
 
 ```
 your-project/
-  core/                  ← Spinel で書いたコア（spin パッケージ）
-    spin.toml            ← [spinbind] セクションを書く
+  core/                  ← the core written with Spinel (a spin package)
+    spin.toml            ← add a [spinbind] section
     hoge_core.rb
     hoge_core/*.rb
-    bin/spinbind.rb      ← 2 行のラッパー
-  bindings/              ← 生成される
+    bin/spinbind.rb      ← a two-line wrapper
+  bindings/              ← generated
     native/
     rust/
     csharp/
     swift/<Module>/
     ruby/
+    kotlin/
   app/
-    rust/                ← bindings/rust をパス依存で使う
-    csharp/              ← bindings/csharp をプロジェクト参照で使う
-    swift/               ← bindings/swift/<Module> をパス依存で使う
-    ruby/                ← bindings/ruby を Gemfile の path で使う
+    rust/                ← uses bindings/rust as a path dependency
+    csharp/              ← uses bindings/csharp as a project reference
+    swift/               ← uses bindings/swift/<Module> as a path dependency
+    ruby/                ← uses bindings/ruby through a Gemfile path
 ```
 
-## 必要なもの
+## Requirements
 
-| 用途 | 必要なもの |
+### Common
+
+| Requirement | Notes |
 |---|---|
-| 必須 | Spinel（`spinel` と `spin`）、C コンパイラ（`cc`）、`objcopy` / `ar`（binutils） |
-| 必須 | Spinel の版: `spinel 2026.10.25+7675`（コミット [ff8ee97e2](https://github.com/matz/spinel/commit/ff8ee97e214f33fc1f5b9d6226f18e6c15aa6893)。#12504 の取り込み）以降。CI は `2026.10.25+7754`（コミット [b535b42d1](https://github.com/matz/spinel/commit/b535b42d139a6dc9edfe9b9c10e08fb2149fe481)）で確認しています（`.github/workflows/ci.yml` の `SPINEL_COMMIT`）。それより前の Spinel は確認していません |
-| 必須 | Spinel の PIC 版ランタイム（Spinel のソースで `make runtime-pic`）。Spinel を更新したら `make && make runtime-pic` をやり直してください（ランタイムのヘッダより古い `spinel` やランタイムがあると、spinbind が警告を出します） |
-| Windows 用 DLL | mingw-w64（`sudo apt install --no-install-recommends gcc-mingw-w64-x86-64-posix`）、`make`、`flock`（util-linux）、Spinel のソース（git リポジトリ）。clang と lld（`sudo apt install clang lld`）もあれば、それでビルドします（おすすめ。後述） |
-| macOS 用のライブラリ | macOS と Xcode のコマンドラインツール（`cc`、`ld`、`ar`）、`make`、Spinel のソース（git リポジトリ）。Spinel も macOS の上でビルドしておく。spinbind は macOS 用のランタイムを、静的ライブラリからランタイムのシンボルを隠せるよう `-fno-common` を付けて Spinel のソースからビルドし直し、キャッシュします（初回のみ） |
-| iOS 用のライブラリ | Apple Silicon の Mac と Xcode（iOS と iOS シミュレーターの SDK）、`make`、Spinel のソース（git リポジトリ。iOS 用のランタイムをそこからビルドします） |
-| Android 用のライブラリ | Android NDK r26 以降（r30 で確認。`ANDROID_NDK_HOME` か `ANDROID_NDK_ROOT` で場所を指定）、`make`、Spinel のソース（git リポジトリ。Android 用のランタイムをそこからビルドします）。Linux か macOS の上でビルドできます |
-| Rust から使う | Rust（cargo） |
-| C# から使う | .NET 10 SDK |
-| Swift から使う | Swift 5.9 以降（6.4.3 で確認。Linux なら [swiftly](https://www.swift.org/install/linux/) で入れられます） |
-| Kotlin から使う | 生成（Linux・macOS 向けのライブラリに入れる JNI のグルーのビルド）に JDK（`jni.h`。`JAVA_HOME` か PATH の `javac` から探す。21 で確認）。使う側は Kotlin 2.x と Java 9 以降（`java.lang.ref.Cleaner` を使う。2.4.21 で確認）。Android 向けだけなら JDK は要りません |
-| Ruby から使う | CRuby 3.1 以降と ffi gem 1.15 以降（確認は最新の安定版の Ruby（4.0）と ffi 1.17 だけ） |
+| Spinel (`spinel` and `spin`) | `spinel 2026.10.25+7675` (commit [ff8ee97e2](https://github.com/matz/spinel/commit/ff8ee97e214f33fc1f5b9d6226f18e6c15aa6893), which merged #12504) or later. CI checks `2026.10.25+7754` (commit [b535b42d1](https://github.com/matz/spinel/commit/b535b42d139a6dc9edfe9b9c10e08fb2149fe481); `SPINEL_COMMIT` in `.github/workflows/ci.yml`). Earlier versions are not checked |
+| Spinel's PIC runtime | Build it with `make runtime-pic` in the Spinel source. After updating Spinel, run `make && make runtime-pic` again (spinbind warns when `spinel` or the runtime is older than the runtime headers) |
+| A C compiler (`cc`), `objcopy` / `ar` (binutils) | Used to build the native libraries |
 
-## セットアップ
+Native libraries are built for each OS the app runs on. Where each one can be built (the names go in `[spinbind] platforms`):
 
-### 1. コアに spinbind を依存として追加する
+| OS the app runs on | `platforms` | Built on |
+|---|---|---|
+| Linux | `"linux"` | Linux |
+| macOS | `"macos"` | macOS |
+| Windows | `"windows"` | Cross-built on Linux (including WSL) |
+| iOS (alpha) | `"ios"` | Cross-built on macOS (Apple Silicon) |
+| Android (alpha) | `"android"` | Cross-built on Linux or macOS |
+
+Platforms that the current host cannot build are skipped with a warning, so the same `spin.toml` works on both Linux and macOS.
+
+### For Linux apps
+
+Only the [common](#common) requirements are needed to build on Linux (`platforms = ["linux"]`, the default). x64 and arm64 are supported.
+
+### For macOS apps
+
+Build on macOS (add `"macos"` to `platforms`). spinbind does not cross-build for macOS from Linux.
+
+- macOS with the Xcode command line tools (`cc`, `ld`, `ar`), and `make`
+- The Spinel source (a git repository). Build Spinel on macOS as well
+- spinbind rebuilds Spinel's runtime for macOS from the source and caches it (first time only), adding `-fno-common` so that the runtime's symbols can be hidden in the static library
+- Xcode (`xcodebuild`) is needed to put an xcframework into the Swift package
+
+macOS is checked only on GitHub Actions' macos-latest (Apple Silicon), not on Intel Macs.
+
+### For Windows apps
+
+The Windows DLL is cross-built with mingw-w64 on Linux, including WSL (add `"windows"` to `platforms`). Running spinbind on Windows itself is not supported. On a Windows machine, WSL is the easiest way:
+
+1. Run `spin run spinbind` in WSL to generate `bindings/native/win-x64/<lib>.dll` and the bindings for each language
+2. Build the Windows app (C#, Rust and so on) against the generated bindings. C# copies the DLL into the app's output directory automatically, and Rust copies it into `target/` at build time
+
+What WSL (Linux) needs:
+
+- mingw-w64 (`sudo apt install --no-install-recommends gcc-mingw-w64-x86-64-posix`), `make` and `flock` (util-linux)
+- The Spinel source (a git repository). spinbind builds Spinel's runtime for Windows from it automatically, the first time only (about a minute)
+- clang and lld (`sudo apt install clang lld`; recommended). spinbind uses clang when they are present. Ubuntu's mingw GCC 13 compiles thread-local variables to emutls (a function call on every access), which makes cores that use threads more than 3× slower than with clang and Windows' native TLS (about 175 ns versus 50 ns per iteration of an allocation-heavy loop). Cores without threads run at about the same speed. The mingw-w64 package is still needed with clang, which uses its headers and libraries
+
+Windows itself only needs what the app's language needs (the .NET 10 SDK for C#, Rust from rustup for Rust). The DLL depends only on DLLs that ship with Windows (including the UCRT), so no other runtime is needed.
+
+### For iOS and Android apps (alpha)
+
+| | Built on | Requirements |
+|---|---|---|
+| iOS (`"ios"`) | An Apple Silicon Mac | Xcode (the iOS and iOS Simulator SDKs), `make`, the Spinel source (a git repository; the iOS runtime is built from it) |
+| Android (`"android"`) | Linux or macOS | Android NDK r26 or later (checked with r30; set `ANDROID_NDK_HOME` or `ANDROID_NDK_ROOT`), `make`, the Spinel source (a git repository; the Android runtime is built from it) |
+
+iOS supports Swift and C, and Android supports Kotlin and C. See [Mobile (alpha)](#mobile-alpha) for the limitations.
+
+### For Rust, C#, Swift, Ruby, Kotlin and C
+
+| Language | Requirements |
+|---|---|
+| Rust | Rust (cargo) |
+| C# | .NET 10 SDK |
+| Swift | Swift 5.9 or later (checked with 6.4.3; on Linux, [swiftly](https://www.swift.org/install/linux/) can install it) |
+| Ruby | CRuby 3.1 or later and ffi gem 1.15 or later (checked only with the latest stable Ruby, 4.0, and ffi 1.17). Neither a C compiler nor Spinel is needed |
+| Kotlin (alpha) | Generating needs a JDK (`jni.h`, for building the JNI glue that goes into the Linux and macOS libraries; found through `JAVA_HOME` or `javac` on PATH; checked with 21). Using the bindings needs Kotlin 2.x and Java 9 or later (they use `java.lang.ref.Cleaner`; checked with 2.4.21). Android-only builds need no JDK |
+| C | A C compiler. Use the generated header `bindings/native/<lib>.h` and the libraries |
+
+Only the languages listed in `targets` are generated. Generating does not need the language's toolchain (except the JDK for Kotlin).
+
+## Usage
+
+### Setup
+
+#### 1. Add spinbind to the core's dependencies
 
 ```toml
 # core/spin.toml
 [dependencies]
-spinbind = { git = "https://github.com/waka/spinbind" }   # または { path = "../spinbind" }
+spinbind = { git = "https://github.com/waka/spinbind" }   # or { path = "../spinbind" }
 ```
 
-版を固定するときは、タグを `ref` で指定します（例: `{ git = "https://github.com/waka/spinbind", ref = "v0.1.0" }`）。
+To pin a version, give a tag as `ref` (for example `{ git = "https://github.com/waka/spinbind", ref = "v0.1.0" }`).
 
-### 2. `bin/spinbind.rb` を置く
+#### 2. Add `bin/spinbind.rb`
 
 ```ruby
 # core/bin/spinbind.rb
@@ -72,9 +177,9 @@ require "spinbind"
 Spinbind.run(ARGV)
 ```
 
-spin には依存パッケージの実行ファイルを直接動かす仕組みがありません。そのため、コア側の `bin/` から呼び出す形にしています。
+spin cannot run a dependency's executables directly, so spinbind is started from the core's own `bin/`.
 
-### 3. `[spinbind]` セクションを書く
+#### 3. Write the `[spinbind]` section
 
 ```toml
 [spinbind]
@@ -90,7 +195,7 @@ crate = "hoge_core"
 namespace = "HogeCore"
 ```
 
-### 4. 公開するメソッドに inline RBS を書く
+#### 4. Annotate the published methods with inline RBS
 
 ```ruby
 # core/hoge_core.rb
@@ -103,24 +208,26 @@ module Hoge
 end
 ```
 
-### 5. 生成する
+#### 5. Generate
 
 ```sh
 cd core
 spin run spinbind
 ```
 
-## 使用例
+Then reference the generated `bindings/` from the app (see [Using the bindings](#using-the-bindings)).
 
-`examples/` に、動く全体の例があります。`examples/core` がコアで、`examples/app/<言語>/` がそれを使うアプリです（C / Rust / C# / Swift / Ruby / Kotlin）。各アプリは同じことをするので、言語ごとの書き方を見比べられます。期待する出力は各アプリの `expected.txt` です。
+### Examples
 
-| コア | 使っている機能 |
+`examples/` holds a complete, working example. `examples/core` is the core and `examples/app/<language>/` are apps that use it (C / Rust / C# / Swift / Ruby / Kotlin). All the apps do the same thing, so they show how each language writes it. Each app's expected output is in its `expected.txt`.
+
+| Core | Features used |
 |---|---|
-| `hoge_core.rb`、`hoge_core/text.rb`（`Hoge` モジュール） | モジュール関数、Integer / Float / bool / String / nil 許容、配列、Hash、例外、複数スレッドからの呼び出し |
-| `hoge_core/todo.rb`（`TodoList` と `TodoItem`） | クラスと `new`、オブジェクトの受け渡しとその配列、ブロック（`each_pending`）、保存して後で呼ぶ Proc（`on_change`。`add` と `complete` のたびに呼ばれる）、組み込みの例外クラス（`KeyError`） |
+| `hoge_core.rb`, `hoge_core/text.rb` (the `Hoge` module) | Module functions, Integer / Float / bool / String / nilable, arrays, Hashes, exceptions, calls from several threads |
+| `hoge_core/todo.rb` (`TodoList` and `TodoItem`) | Classes and `new`, passing objects and arrays of them, a block (`each_pending`), a stored Proc (`on_change`, called on every `add` and `complete`), a built-in exception class (`KeyError`) |
 
 ```kotlin
-// examples/app/kotlin/Main.kt から
+// From examples/app/kotlin/Main.kt
 TodoList("home").use { list ->
     list.onChange { event, item -> println("change: $event ${item.title()}") }
     val milk = list.add("milk")
@@ -129,70 +236,70 @@ TodoList("home").use { list ->
 }
 ```
 
-以下の節の例は、機能ごとの細かい形を示すために、結合テスト用のコア（`test/e2e/*_core`）のものも使っています。
+To show each feature in detail, the sections below also use the cores from the end-to-end tests (`test/e2e/*_core`).
 
-## コマンド
+### Command
 
 ```
 spin run spinbind [-- OPTIONS]
 ```
 
-`spin run` に渡す引数は、`--` の後ろに書きます（例: `spin run spinbind -- --dump-ir`）。
+Arguments for `spin run` go after `--` (for example `spin run spinbind -- --dump-ir`).
 
-| オプション | 意味 |
+| Option | Meaning |
 |---|---|
-| （なし） | 解析し、ネイティブライブラリと `targets` のバインディングを生成する |
-| `--dump-ir` | 解析結果（各メソッドの引数・戻り値の型、C の型、注釈の場所）を表示する。生成も行う |
-| `--no-build` | 解析だけ行う。ネイティブライブラリもバインディングも生成しない。`--dump-ir` と組み合わせて型の確認に使う |
-| `-h`, `--help` | ヘルプを表示する |
+| (none) | Analyze, then generate the native libraries and the bindings for `targets` |
+| `--dump-ir` | Print the analysis (each method's argument and return types, C types and annotation locations). Also generates |
+| `--no-build` | Analyze only; generate neither native libraries nor bindings. Combine with `--dump-ir` to check types |
+| `-h`, `--help` | Show help |
 
-カレントディレクトリから上へたどって `spin.toml` を探すので、コアの中ならどこで実行しても構いません。
+spinbind looks for `spin.toml` upward from the current directory, so it can be run from anywhere inside the core.
 
-### 環境変数
+#### Environment variables
 
-| 変数 | 意味 |
+| Variable | Meaning |
 |---|---|
-| `SPINEL_PATH` | `spinel` の実行ファイル、またはそれを含むディレクトリ（`bin/` を含むチェックアウトでも可）。未指定なら `PATH` から探す。`spin` は `spinel` と同じディレクトリから探す |
-| `SPINEL_HDR_DIR` | Spinel ランタイムの `lib` ディレクトリ。未指定なら `spinel` の位置からたどる |
-| `CC` | Linux 向けの C コンパイラ（既定: `cc`）。`make` と同じく、`ccache cc` のように引数を含めて書けます（空白を含むパスは使えません） |
-| `SPINBIND_MINGW_CC` | Windows 向けの C コンパイラ。既定では、`clang` と `ld.lld` があれば clang（`--target=x86_64-w64-mingw32`）、無ければ `x86_64-w64-mingw32-gcc-posix`。`CC` と同じく引数を含めて書けます |
-| `SPINEL_WINDOWS_RUNTIME_DIR` | Windows 用にクロスビルドした Spinel のディレクトリ。未指定なら自動でビルドしてキャッシュする（後述） |
-| `JAVA_HOME` | JDK のディレクトリ（`targets` に `"kotlin"` があるとき、Linux・macOS 向けの JNI のグルーのビルドで `include/jni.h` を使う。未指定なら PATH の `javac` から探す） |
-| `ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT` | Android NDK のディレクトリ（`platforms` に `"android"` があるときに使う。`ANDROID_NDK_HOME` を先に見る） |
-| `XDG_CACHE_HOME` | キャッシュの場所（既定: `~/.cache`）。spinbind がビルドした Windows 用・macOS 用・iOS 用・Android 用の Spinel ランタイムを `spinbind/spinel-windows/`・`spinbind/spinel-macos/`・`spinbind/spinel-ios/`・`spinbind/spinel-android/` に置く |
-| `SPINBIND_VERBOSE` | 空でなければ、実行する外部コマンドを表示する |
+| `SPINEL_PATH` | The `spinel` executable or a directory containing it (a checkout with `bin/` also works). Defaults to a search of `PATH`. `spin` is looked for in the same directory as `spinel` |
+| `SPINEL_HDR_DIR` | The `lib` directory of the Spinel runtime. Defaults to a path derived from the location of `spinel` |
+| `CC` | The C compiler for Linux (default: `cc`). As with `make`, it may include arguments, as in `ccache cc` (paths containing spaces are not supported) |
+| `SPINBIND_MINGW_CC` | The C compiler for Windows. Defaults to clang (`--target=x86_64-w64-mingw32`) when `clang` and `ld.lld` are present, otherwise `x86_64-w64-mingw32-gcc-posix`. May include arguments, like `CC` |
+| `SPINEL_WINDOWS_RUNTIME_DIR` | A directory with Spinel cross-built for Windows. When unset, spinbind builds and caches one (see [Architecture](#cross-building-the-runtime)) |
+| `JAVA_HOME` | The JDK directory (with `"kotlin"` in `targets`, its `include/jni.h` is used to build the JNI glue for Linux and macOS). When unset, it is found from `javac` on PATH |
+| `ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT` | The Android NDK directory (used with `"android"` in `platforms`; `ANDROID_NDK_HOME` is checked first) |
+| `XDG_CACHE_HOME` | The cache location (default: `~/.cache`). The Spinel runtimes that spinbind builds for Windows, macOS, iOS and Android go in `spinbind/spinel-windows/`, `spinbind/spinel-macos/`, `spinbind/spinel-ios/` and `spinbind/spinel-android/` |
+| `SPINBIND_VERBOSE` | When not empty, print the external commands that are run |
 
-## `[spinbind]` の設定
+### The `[spinbind]` section
 
-| キー | 既定値 | 意味 |
+| Key | Default | Meaning |
 |---|---|---|
-| `entries` | `[]` | 公開するモジュール関数。`"Module.method"` の形で並べる（`spin ext` の `[ext] entries` と同じ書式）。対象は `def self.xxx` だけ |
-| `classes` | `[]` | インスタンスを受け渡すクラス。`new` と public インスタンスメソッドが公開される（後述の「クラスとオブジェクト」）。`entries` と `classes` のどちらかは必須 |
-| `entry` | `"<package name>.rb"` | spinel に渡す入口ファイル。公開するメソッドがすべて `require` で届く必要がある |
-| `out` | `"bindings"` | 出力先ディレクトリ（`spin.toml` からの相対パス） |
-| `targets` | `["rust", "csharp"]` | 生成するバインディング（`"rust"` / `"csharp"` / `"swift"` / `"ruby"` / `"kotlin"`）。`kotlin` はアルファ版 |
-| `platforms` | `["linux"]` | ネイティブライブラリを作るプラットフォーム（`"linux"` / `"windows"` / `"macos"` / `"ios"` / `"android"`）。`windows` は Linux から mingw-w64 でクロスビルドし、`macos` は macOS の上でビルドする。`ios` は macOS の上で、実機用とシミュレーター用の静的ライブラリをクロスビルドする。`android` は Linux か macOS の上で、NDK で arm64-v8a 用と x86_64 用の共有ライブラリをクロスビルドする（`ios` と `android` はアルファ版）。そのホストでビルドできないものは、警告を出して飛ばす（同じ `spin.toml` を Linux と macOS の両方で使える） |
-| `concurrent` | `false` | ホストからの呼び出しを並行に実行する（`true` か、Thread の数の上限）。後述の「呼び出しを並行に実行する」 |
-| `lib` | package name | ネイティブライブラリ名（`lib<lib>.so`、`<lib>.dll`）と、C の関数名の接頭辞（`spb_<lib>_`） |
+| `entries` | `[]` | Module functions to publish, written as `"Module.method"` (the same format as `[ext] entries` for `spin ext`). Only `def self.xxx` methods |
+| `classes` | `[]` | Classes whose instances cross the boundary. `new` and the public instance methods are published (see [Classes and objects](#classes-and-objects)). At least one of `entries` and `classes` is required |
+| `entry` | `"<package name>.rb"` | The entry file passed to spinel. Every published method must be reachable from it through `require` |
+| `out` | `"bindings"` | The output directory (relative to `spin.toml`) |
+| `targets` | `["rust", "csharp"]` | The bindings to generate (`"rust"` / `"csharp"` / `"swift"` / `"ruby"` / `"kotlin"`). `kotlin` is alpha |
+| `platforms` | `["linux"]` | The platforms to build native libraries for (`"linux"` / `"windows"` / `"macos"` / `"ios"` / `"android"`). Where each can be built is shown in the table under [Requirements](#common) (`ios` and `android` are alpha). Platforms the current host cannot build are skipped with a warning |
+| `concurrent` | `false` | Run host calls concurrently (`true`, or the maximum number of Threads). See [Running calls concurrently](#running-calls-concurrently-concurrent) |
+| `lib` | package name | The native library name (`lib<lib>.so`, `<lib>.dll`) and the prefix of the C function names (`spb_<lib>_`) |
 
-| キー | 既定値 | 意味 |
+| Key | Default | Meaning |
 |---|---|---|
-| `[spinbind.rust] crate` | package name | 生成する Rust のクレート名。`core` / `std` / `alloc` / `proc_macro` / `test` は使えない |
-| `[spinbind.csharp] namespace` | package name の PascalCase | 生成する C# の名前空間 |
-| `[spinbind.swift] module` | package name の PascalCase | 生成する Swift のモジュール名（パッケージ名と、`bindings/swift/<module>/` のディレクトリ名にもなる）。C のヘッダは `C<module>` というモジュールで読み込む |
-| `[spinbind.ruby] module` | package name の PascalCase | 公開するモジュールとクラスを入れる Ruby の名前空間（`HogeCore::Hoge.add`） |
-| `[spinbind.kotlin] package` | package name の英数字を小文字にしたもの（`hoge_core` → `hogecore`） | 生成する Kotlin のパッケージ（`com.example.hogecore` のように `.` でつなげる。小文字の英数字と `_` だけ） |
-| `[spinbind.ruby] gem` | package name | 生成する gem の名前（`require` する名前。`bindings/ruby/<gem>.gemspec` と `lib/<gem>.rb`） |
+| `[spinbind.rust] crate` | package name | The name of the generated Rust crate. `core` / `std` / `alloc` / `proc_macro` / `test` are not allowed |
+| `[spinbind.csharp] namespace` | package name in PascalCase | The namespace of the generated C# code |
+| `[spinbind.swift] module` | package name in PascalCase | The name of the generated Swift module (also the package name and the directory name `bindings/swift/<module>/`). The C header is imported as a module named `C<module>` |
+| `[spinbind.ruby] module` | package name in PascalCase | The Ruby namespace that holds the published modules and classes (`HogeCore::Hoge.add`) |
+| `[spinbind.ruby] gem` | package name | The name of the generated gem (the name to `require`; `bindings/ruby/<gem>.gemspec` and `lib/<gem>.rb`) |
+| `[spinbind.kotlin] package` | the package name's letters and digits in lowercase (`hoge_core` → `hogecore`) | The package of the generated Kotlin code (join parts with `.`, as in `com.example.hogecore`; lowercase letters, digits and `_` only) |
 
-spin 自体は `[spinbind]` セクションを読まずに無視するので、`spin build` や `spin test` には影響しません。
+spin itself ignores the `[spinbind]` section, so it does not affect `spin build` or `spin test`.
 
-`[package]` の `name` には英数字と `_` `-`、`version` には英数字と `.` `+` `-` だけが使えます（生成するコードに埋め込むため）。
+In `[package]`, `name` may contain only letters, digits, `_` and `-`, and `version` only letters, digits, `.`, `+` and `-` (they are embedded in the generated code).
 
-## 型の対応
+### Types
 
-公開するメソッドには inline RBS（`#: (引数の型) -> 戻り値の型`）が必須です。注釈は `def` の直前のコメント行に書いてください。
+Published methods must have an inline RBS annotation (`#: (argument types) -> return type`) on the comment line right before `def`.
 
-| RBS | Rust 引数 | Rust 戻り値 | C# 引数 | C# 戻り値 |
+| RBS | Rust argument | Rust return | C# argument | C# return |
 |---|---|---|---|---|
 | `Integer` | `i64` | `i64` | `long` | `long` |
 | `Float` | `f64` | `f64` | `double` | `double` |
@@ -200,41 +307,43 @@ spin 自体は `[spinbind]` セクションを読まずに無視するので、`
 | `String` | `&str` | `String` | `string` | `string` |
 | `Array[Integer]` | `&[i64]` | `Vec<i64>` | `long[]` | `long[]` |
 | `Array[Float]` | `&[f64]` | `Vec<f64>` | `double[]` | `double[]` |
-| `Array[String]` | `&[S]`（`S: AsRef<str>`） | `Vec<String>` | `IReadOnlyList<string>` | `string[]` |
+| `Array[String]` | `&[S]` (`S: AsRef<str>`) | `Vec<String>` | `IReadOnlyList<string>` | `string[]` |
 | `Hash[String, Integer]` | `impl IntoIterator<Item = (K, V)>` | `HashMap<String, i64>` | `IEnumerable<KeyValuePair<string, long>>` | `Dictionary<string, long>` |
-| `Hash[String, String]` | 同上 | `HashMap<String, String>` | 同上 | `Dictionary<string, string>` |
-| `Hash[Integer, Integer]` | 同上 | `HashMap<i64, i64>` | 同上 | `Dictionary<long, long>` |
-| `Hash[Integer, String]` | 同上 | `HashMap<i64, String>` | 同上 | `Dictionary<long, string>` |
-| `void`（戻り値のみ） | — | `()` | — | `void` |
-| `classes` のクラス（例: `TodoList`） | `&TodoList` | `TodoList` | `TodoList` | `TodoList` |
-| `Array[TodoList]`（`classes` のクラスの配列） | `&[I]`（`I: Borrow<TodoList>`） | `Vec<TodoList>` | `IReadOnlyList<TodoList>` | `TodoList[]` |
-| `Hash[String, TodoList]`（`classes` のクラスを値にする Hash） | `impl IntoIterator<Item = (K, V)>`（`K: AsRef<str>`、`V: Borrow<TodoList>`） | `HashMap<String, TodoList>` | `IEnumerable<KeyValuePair<string, TodoList>>` | `Dictionary<string, TodoList>` |
-| `Hash[Integer, TodoList]` | `impl IntoIterator<Item = (K, V)>`（`K: Borrow<i64>`、`V: Borrow<TodoList>`） | `HashMap<i64, TodoList>` | `IEnumerable<KeyValuePair<long, TodoList>>` | `Dictionary<long, TodoList>` |
-| `T?`（`bool` 以外） | `Option<T>`（※） | `Option<T>` | `T?` | `T?` |
+| `Hash[String, String]` | same as above | `HashMap<String, String>` | same as above | `Dictionary<string, string>` |
+| `Hash[Integer, Integer]` | same as above | `HashMap<i64, i64>` | same as above | `Dictionary<long, long>` |
+| `Hash[Integer, String]` | same as above | `HashMap<i64, String>` | same as above | `Dictionary<long, string>` |
+| `void` (return only) | — | `()` | — | `void` |
+| A class in `classes` (e.g. `TodoList`) | `&TodoList` | `TodoList` | `TodoList` | `TodoList` |
+| `Array[TodoList]` (an array of a class in `classes`) | `&[I]` (`I: Borrow<TodoList>`) | `Vec<TodoList>` | `IReadOnlyList<TodoList>` | `TodoList[]` |
+| `Hash[String, TodoList]` (a Hash whose values are a class in `classes`) | `impl IntoIterator<Item = (K, V)>` (`K: AsRef<str>`, `V: Borrow<TodoList>`) | `HashMap<String, TodoList>` | `IEnumerable<KeyValuePair<string, TodoList>>` | `Dictionary<string, TodoList>` |
+| `Hash[Integer, TodoList]` | `impl IntoIterator<Item = (K, V)>` (`K: Borrow<i64>`, `V: Borrow<TodoList>`) | `HashMap<i64, TodoList>` | `IEnumerable<KeyValuePair<long, TodoList>>` | `Dictionary<long, TodoList>` |
+| `T?` (except `bool`) | `Option<T>` (*) | `Option<T>` | `T?` | `T?` |
 
-Ruby では、元の Ruby と同じ型をそのまま受け渡します（`Integer`、`Float`、`true` / `false`、`String`、`Array`、`Hash`、`classes` のクラスのオブジェクト、`nil`）。
+Ruby passes the same types as the original Ruby (`Integer`, `Float`, `true` / `false`, `String`, `Array`, `Hash`, objects of the classes in `classes`, `nil`).
 
-Swift では、`Integer` は `Int`、`Float` は `Double`、`bool` は `Bool`、`String` は `String`、配列は `[T]`、Hash は `[K: V]`、`classes` のクラスはクラス、`T?` は Optional です（引数も戻り値も同じ型）。`Int` は 64 ビットの環境だけを対象にしています。
+In Swift, `Integer` is `Int`, `Float` is `Double`, `bool` is `Bool`, `String` is `String`, arrays are `[T]`, Hashes are `[K: V]`, classes in `classes` are classes, and `T?` is an Optional (the same for arguments and return values). Only 64-bit platforms are supported for `Int`.
 
-※ Rust で nil 許容の `Array[String]` と Hash の引数は、`Option<&dyn StrList>` や `Option<&dyn StrIntMap>` などになります。`None` は型注釈なしで渡せ、`Some(&...)` には `Vec`、配列、スライス、`HashMap`、`BTreeMap` などをそのまま渡せます。nil 許容の `Hash[String, TodoList]` の引数は `Option<&[(&str, &TodoList)]>`、`Hash[Integer, TodoList]` の引数は `Option<&[(i64, &TodoList)]>`、`Array[TodoList]?` の引数は `Option<&[&TodoList]>` です（`Some(&[("a", &list)])` のように渡します）。
+In Kotlin, `Integer` is `Long`, `Float` is `Double`, `bool` is `Boolean`, arrays are `List`, Hashes are `Map`, and nilable types are `T?`.
 
-- `classes` のクラス以外の値は、すべて境界でコピーされます。
-- String は UTF-8 として受け渡します。Ruby から UTF-8 として不正なバイト列が返った場合は、`EncodingError` になります。
-- Hash のキーは C 文字列として渡るので、NUL 文字を含むキーは扱えません。
-- `Hash[Integer, TodoList]` を返すとき、キーに 64 ビットに入らない整数があると `TypeError` になります。
-- 上の表にない型はエラーになります。対応していないのは、Symbol、ネストした配列、`Hash[String, Float]` などです。ブロックは下の「ブロック」を見てください。
-- オブジェクトの配列の要素に nil は入れられません（引数なら NULL のハンドル、戻り値なら nil の要素はエラー）。
-- 引数名は `spb` で始められません（生成するコードが内部で使います）。
-- 生成する名前がぶつかる場合は、生成する前にまとめてエラーになります。たとえば次のような場合です。
-  - C の関数名が同じになる（`Foo.bar_baz` と `FooBar.baz`）
-  - 変換後のメソッド名が同じになる（`empty?` と `is_empty` は、どちらも Rust では `is_empty`、C# では `IsEmpty`）
-  - 生成物が使う名前と同じになる（C# の `Native`、Rust の `Error` や `fmt`、クラスの `dispose` や `same_object` など）
-  - C# でメソッド名が型名と同じになる（`Hoge.hoge`）
-- Rust で `r#` を付けても使えない名前（`crate` / `self` / `super` / `Self`）は、末尾に `_` を付けます（`crate` は `crate_()`）。
+(*) In Rust, nilable `Array[String]` and Hash arguments become `Option<&dyn StrList>`, `Option<&dyn StrIntMap>` and so on. `None` needs no type annotation, and `Some(&...)` accepts a `Vec`, an array, a slice, a `HashMap`, a `BTreeMap` and so on directly. A nilable `Hash[String, TodoList]` argument is `Option<&[(&str, &TodoList)]>`, a nilable `Hash[Integer, TodoList]` argument is `Option<&[(i64, &TodoList)]>`, and an `Array[TodoList]?` argument is `Option<&[&TodoList]>` (pass them as in `Some(&[("a", &list)])`).
 
-### エラーになる例
+- Everything except objects of the classes in `classes` is copied at the boundary.
+- Strings are passed as UTF-8. If Ruby returns bytes that are not valid UTF-8, the call fails with `EncodingError`.
+- Hash keys are passed as C strings, so keys containing NUL are not supported.
+- Returning a `Hash[Integer, TodoList]` whose keys do not fit in 64 bits raises `TypeError`.
+- Types not in the table are errors. Symbols, nested arrays and `Hash[String, Float]`, for example, are not supported. For blocks, see [Blocks](#blocks).
+- Arrays of objects cannot contain nil (a NULL handle in an argument, or a nil element in a return value, is an error).
+- Argument names cannot start with `spb` (the generated code uses such names internally).
+- Generated names that collide are all reported as errors before anything is generated. For example:
+  - Two C function names are the same (`Foo.bar_baz` and `FooBar.baz`)
+  - Two method names are the same after conversion (`empty?` and `is_empty` both become `is_empty` in Rust and `IsEmpty` in C#)
+  - A name is one that the generated code uses (C#'s `Native`, Rust's `Error` and `fmt`, a class's `dispose` and `same_object`, and so on)
+  - In C#, a method has the same name as its type (`Hoge.hoge`)
+- Names that cannot be used in Rust even with `r#` (`crate` / `self` / `super` / `Self`) get a trailing `_` (`crate` becomes `crate_()`).
 
-spinbind は、公開できないメソッドをまとめて報告します。
+#### Example errors
+
+spinbind reports every method it cannot publish at once (its messages are currently in Japanese):
 
 ```
 spinbind: エクスポートできないメソッドがあります:
@@ -244,11 +353,11 @@ spinbind: エクスポートできないメソッドがあります:
   Kinds.bumped (kinds.rb:60) の戻り値: RBS は `Integer` ですが、spinel のコンパイル結果は `sp_oint` です
 ```
 
-最後の例は、Spinel の推論で nil になりうると判断された値です（モジュールのインスタンス変数など）。注釈を `Integer?` に変えるか、nil にならない書き方にしてください。
+They say, in order: the annotation is missing (with the signature Spinel inferred); type `Symbol` cannot be exported; the RBS has 2 arguments but the method has 1; the RBS says `Integer` but Spinel compiled `sp_oint`. The last one is a value that Spinel's inference decided may be nil (a module's instance variable, for example). Change the annotation to `Integer?`, or write the code so the value cannot be nil.
 
-## クラスとオブジェクト
+### Classes and objects
 
-`[spinbind] classes` に書いたクラスは、インスタンスをホスト（Rust / C#）との間で受け渡せます。ホストは Ruby オブジェクトへの参照を持ち、メソッドを呼べます。
+Instances of the classes listed in `[spinbind] classes` can be passed between the core and the host (the app). The host holds references to Ruby objects and calls their methods.
 
 ```toml
 [spinbind]
@@ -273,7 +382,7 @@ class TodoList
 
   private
 
-  def secret = 42        # private は公開されない
+  def secret = 42        # private methods are not published
 end
 
 module Shop
@@ -282,30 +391,30 @@ module Shop
 end
 ```
 
-- **公開されるもの**: `new` と、public なインスタンスメソッドとクラスメソッド（`def self.xxx`）がすべて公開されます。親クラスから継承したメソッドも、子クラスのメソッドとして公開されます（注釈は定義したクラスのものを使い、親クラスは `classes` に無くても構いません）。`initialize` を継承している場合、`new` は親クラスの `initialize` の引数を取ります。`initialize` と公開するメソッドには、inline RBS が必須です（`initialize` の戻り値は `void` と書きます）。公開したくないメソッドは `private` にしてください。
-- **ほかの型での利用**: `classes` のクラスは、モジュール関数やほかのメソッドの引数・戻り値にも使えます（nil 許容の `TodoList?` も使えます）。
-- **参照の意味**: Ruby と同じく参照の受け渡しです。同じオブジェクトを指す参照はどれも、状態の変化を共有します。同じ Ruby オブジェクトが返ってきた場合は、同じハンドルになります。
-- **寿命**: ホストが参照を持っている間は、Ruby 側の GC から守られます。最後の参照を手放すと、GC の対象になります。
+- **What is published**: `new`, and every public instance method and class method (`def self.xxx`). Methods inherited from a parent class are published as the child class's methods too (the annotation of the defining class is used, and the parent class need not be in `classes`). If `initialize` is inherited, `new` takes the parent's `initialize` arguments. `initialize` and published methods need inline RBS (write `void` as `initialize`'s return type). Make methods you do not want to publish `private`.
+- **Use in other types**: Classes in `classes` can also be arguments and return values of module functions and other methods (nilable `TodoList?` too).
+- **Reference semantics**: As in Ruby, references are passed. All references to the same object share its state changes. When the same Ruby object comes back, it comes back as the same handle.
+- **Lifetime**: While the host holds a reference, the object is protected from Ruby's GC. Once the last reference is released, it can be collected.
 
-### Rust
+#### Rust
 
 ```rust
 use objs::{shop, Item, TodoList};
 
 let list = TodoList::new(3)?;            // TodoList.new
-list.add("milk")?;                        // &self で呼べる
+list.add("milk")?;                        // callable through &self
 let items: Vec<String> = list.items()?;
-let alias = list.clone();                 // 同じ Ruby オブジェクトへの参照を増やす
+let alias = list.clone();                 // another reference to the same Ruby object
 assert!(alias.same_object(&list));
 let apple = Item::new("apple", 120)?;
 shop::total(&apple, None)?;
 ```
 
-- クラスはクレート直下の構造体になります（`objs::TodoList`）。
-- `Drop` で参照を手放し、`Clone` で参照を増やします（中身は複製しません）。同一性は `same_object` で比べます。
-- `Send + Sync` なので、`Arc` で共有して複数のスレッドから呼べます。
+- Classes become structs at the crate root (`objs::TodoList`).
+- `Drop` releases a reference and `Clone` adds one (the contents are not copied). Compare identity with `same_object`.
+- They are `Send + Sync`, so they can be shared with `Arc` and called from several threads.
 
-### C#
+#### C#
 
 ```csharp
 using ObjsCore;
@@ -317,17 +426,19 @@ using var apple = new Item("apple", 120);
 Shop.Total(apple, null);
 ```
 
-- クラスは `IDisposable` な `public sealed class` になります。`Dispose` で参照を手放します。
-- `Dispose` を忘れても、ファイナライザが参照を手放します（`SafeHandle` を使っています）。
-- `Dispose` 済みの参照を使うと `ObjectDisposedException` になります。同一性は `SameObject` で比べます。
+- Classes become `IDisposable` `public sealed class`es. `Dispose` releases the reference.
+- If `Dispose` is forgotten, a finalizer releases the reference (they use `SafeHandle`).
+- Using a disposed reference throws `ObjectDisposedException`. Compare identity with `SameObject`.
 
-### クラスメソッド
+For classes in Swift, Ruby and Kotlin, see each language's section under [Using the bindings](#using-the-bindings).
 
-クラスの `def self.xxx` は、Rust では関連関数（`TodoList::make(...)`）、C# では静的メソッド（`TodoList.Make(...)`）になります。C の関数名は `spb_<lib>_<class>_s_<method>` です。子クラスには、継承したクラスメソッドも生成します。子クラスから呼ぶと Ruby 側も子クラスから呼ぶので、`def self.create(n) = new(n)` を `Dog` から呼べば `Dog` のインスタンスができます（戻り値の型は注釈どおりで、C# では実際のクラスのオブジェクトとして返ります）。クラスメソッドは `entries` には書けません（`classes` のクラスのものが自動で公開されます）。
+#### Class methods
 
-### 継承
+A class's `def self.xxx` becomes an associated function in Rust (`TodoList::make(...)`) and a static method in C# (`TodoList.Make(...)`). The C function name is `spb_<lib>_<class>_s_<method>`. Inherited class methods are generated for child classes too. Calling one through a child class calls it on the child class in Ruby as well, so calling `def self.create(n) = new(n)` through `Dog` creates a `Dog` (the return type follows the annotation; in C# the object comes back as its actual class). Class methods cannot be listed in `entries` (those of the classes in `classes` are published automatically).
 
-`classes` に親クラスと子クラスを並べると、ホスト側でも親子関係が使えます。オーバーライドしたメソッドは、親の型のまま呼んでも Ruby 側で子の実装に振り分けられます。
+#### Inheritance
+
+List a parent class and its child classes in `classes` and the host can use the relationship as well. Overridden methods dispatch to the child's implementation in Ruby, even when called through the parent type.
 
 ```ruby
 class Animal
@@ -346,46 +457,46 @@ end
 ```
 
 ```rust
-let dog = Dog::new("rex")?;           // Animal の initialize の引数を取る
-dog.speak()?;                          // Deref で Animal のメソッドが使える（"Woof"）
-zoo::hear(&dog)?;                      // &Dog は &Animal の引数に渡せる
-let a: Animal = zoo::any(0)?;          // 親の型で返ったもの
+let dog = Dog::new("rex")?;           // takes Animal's initialize arguments
+dog.speak()?;                          // Animal's methods through Deref ("Woof")
+zoo::hear(&dog)?;                      // &Dog can be passed for an &Animal argument
+let a: Animal = zoo::any(0)?;          // returned as the parent type
 if a.is::<Dog>() {
-    let d: Dog = a.downcast::<Dog>().unwrap();   // 違えば Err で元の値が戻る
+    let d: Dog = a.downcast::<Dog>().unwrap();   // gives back the original value as Err if it is not a Dog
 }
-let up: Animal = dog.clone().into();   // アップキャスト
+let up: Animal = dog.clone().into();   // upcast
 ```
 
 ```csharp
 using var dog = new Dog("rex");
-Zoo.Hear(dog);                         // Dog は Animal を継承している
-using var a = Zoo.Any(0);              // 実際のクラスのオブジェクト（Dog）として返る
+Zoo.Hear(dog);                         // Dog inherits from Animal
+using var a = Zoo.Any(0);              // comes back as an object of its actual class (Dog)
 if (a is Dog d) d.Fetch();
 ```
 
-- Rust: 子クラスは `Deref<Target = 親>`、`AsRef` / `Borrow` / `From`（すべての祖先）を実装します。nil 許容の引数（`Option<&Animal>`）には `Some(dog.as_ref())` のように渡します。
-- C#: 子クラスは親クラスを継承し、子孫の無いクラスだけが `sealed` です。オブジェクトを返すところ（配列の要素、Hash の値を含む）では、実際のクラスに一番近い公開クラスのオブジェクトを作ります。
-- 親クラスで公開しているメソッドは、子クラスには生成しません（継承や `Deref` で親のものを使います）。親クラスを `classes` に入れない場合は、継承したメソッドを子クラスに直接生成します。
-- 親クラスの配列（`Array[Animal]`）や Hash（`Hash[String, Animal]`）には、子クラスのインスタンスを混ぜて渡せ、混ざったものを受け取れます（C# では要素も実際のクラスのオブジェクトになります）。
+- Rust: a child class implements `Deref<Target = parent>`, and `AsRef` / `Borrow` / `From` for every ancestor. Pass it to a nilable argument (`Option<&Animal>`) as `Some(dog.as_ref())`.
+- C#: a child class inherits from its parent, and only classes without descendants are `sealed`. Wherever objects are returned (including array elements and Hash values), an object of the published class closest to the actual class is created.
+- Methods published on a parent class are not generated again on child classes (they are used from the parent through inheritance or `Deref`). If the parent class is not in `classes`, inherited methods are generated directly on the child class.
+- Arrays (`Array[Animal]`) and Hashes (`Hash[String, Animal]`) of a parent class can be passed and received with instances of child classes mixed in (in C#, the elements are also objects of their actual classes).
 
-### 公開できないもの
+#### What cannot be published
 
-次のものは、メソッドごとに理由を示してエラーまたは警告になります。
+The following are reported, per method and with a reason, as errors or warnings.
 
-| 対象 | 扱い |
+| Target | Result |
 |---|---|
-| RBS 注釈の無い public メソッド | エラー（`private` にするか、注釈を書く） |
-| Spinel が値型（構造体の値渡し）にしたクラス | エラー（Spinel は不変で小さなクラスを値型にすることがあります） |
-| `classes` に無いクラスを使う引数・戻り値 | エラー（`classes` に追加するよう案内する） |
-| 注釈にブロックの型が無い、ブロックを取るメソッド | 警告を出して飛ばす（下の「ブロック」） |
-| `attr_*` で作ったメソッド、演算子（`==`、`+` など）、セッター（`name=`） | 警告を出して飛ばす（未対応） |
-| 省略可能引数・可変長引数のあるメソッド | エラー |
-| RBS 注釈の無い public なクラスメソッド（`def self.xxx`） | エラー（`private_class_method` にするか、注釈を書く） |
-| 同じクラスの、同じ名前のクラスメソッドとインスタンスメソッド（`self.size` と `size`） | エラー（Rust・C# で同じ名前になる） |
+| A public method without an RBS annotation | Error (make it `private` or annotate it) |
+| A class that Spinel made a value type (a struct passed by value) | Error (Spinel can make small immutable classes value types) |
+| An argument or return value of a class not in `classes` | Error (suggests adding it to `classes`) |
+| A method that takes a block whose type is not in the annotation | Skipped with a warning (see [Blocks](#blocks)) |
+| Methods made by `attr_*`, operators (`==`, `+` and so on), setters (`name=`) | Skipped with a warning (not supported) |
+| Methods with optional or variable-length arguments | Error |
+| A public class method (`def self.xxx`) without an RBS annotation | Error (make it `private_class_method` or annotate it) |
+| A class method and an instance method with the same name in the same class (`self.size` and `size`) | Error (they get the same name in Rust and C#) |
 
-## ブロック
+### Blocks
 
-呼び出しの中で使い切るブロック（`each` のように、メソッドから戻る前に呼び終わるもの）は、ホストのクロージャ（Rust）やデリゲート（C#）として渡せます。ブロックの型は、標準の RBS の書き方で注釈に書きます。`yield` でも `&block` の `call` でも構いません。
+A block that is used up within the call (one that is finished before the method returns, as with `each`) can be passed as a closure (Rust) or a delegate (C#). Write the block's type in the annotation with the standard RBS syntax. Both `yield` and `&block` with `call` work.
 
 ```ruby
 module Blk
@@ -424,21 +535,21 @@ Blk.EachN(4, i => { sum += i; });
 long n = bag.CountIf(2, (name, k) => name.Length + k > 6);
 ```
 
-- **型**: ブロックの引数は `Integer` / `Float` / `bool` / `String` / `classes` のクラス、戻り値は `void` / `Integer` / `Float` / `bool` / `String` です。nil 許容の型は使えません。ブロックは省略できません（`?{ ... }` は書けません）。
-- **Rust**: ブロックの引数はクレートの関数の最後の引数で、型は `FnMut(<引数>) -> Result<<戻り値>>` です。`Send` も `'static` も要らないので、外の変数を `&mut` で借りたり、`Rc` を閉じ込めたりできます。文字列は `&str`、オブジェクトは `&Item`（呼び出しの間だけ借りたもの。`clone` すれば外に持ち出せます）として渡ります。
-- **C#**: ブロックの引数はメソッドの最後の引数で、型は `Action<...>` か `Func<..., R>` です。オブジェクトは参照を 1 つ持った `Item` として渡るので、そのまま外に持ち出せます（使い終わったら `Dispose` してください）。
-- **例外**: クロージャが `Err` を返すか、デリゲートが例外を投げると、ブロックを呼んだところで Ruby の例外になります。Ruby 側で rescue されなければ、呼び出し全体が失敗します。
-  - Rust: `Err` の `class` と `message` が、そのまま Ruby の例外のクラス名とメッセージになり、呼び出しの `Err` として戻ります。クロージャの中では、コアの呼び出しの `Err` を `?` でそのまま返せます。
-  - C#: 呼び出しが失敗すると、デリゲートが投げた元の例外が投げ直されます（`ArgumentException` なら `ArgumentException`）。Ruby の例外のクラス名は、`SpinelException` ならその `ClassName`、それ以外は `RuntimeError` です。
-  - Rust のクロージャの中の panic は、C の境界の手前で止め、呼び出しから戻った後に再開します。
-- **再入**: ブロックの中から、同じコアの関数を呼べます（さらにブロックを渡しても構いません）。
-- **スレッド**: ブロックは、呼び出したスレッドで実行されます。スレッドを使うコアでも同じです。ディスパッチスレッドは、ブロックの実行を呼び出したスレッドに依頼し、終わるのを GC の外で待ちます。
-  - ブロックの中で別のスレッドを起こしてコアを呼ばせ、それが終わるのを待つと、デッドロックします（外側の呼び出しが終わっていないため）。
-- **ブロックを保存しない**: コアがブロックを Proc としてインスタンス変数などに保存し、メソッドから戻った後に呼ぶことはできません（ホストのクロージャは、呼び出しが終わると無くなります）。保存して後で呼ぶものは、次の「保存して後で呼ぶ Proc」の書き方にします。
+- **Types**: Block arguments can be `Integer` / `Float` / `bool` / `String` / classes in `classes`, and the return value `void` / `Integer` / `Float` / `bool` / `String`. Nilable types are not supported. The block cannot be optional (`?{ ... }` is not supported).
+- **Rust**: The block is the last argument of the crate's function, of type `FnMut(<args>) -> Result<<return>>`. It needs neither `Send` nor `'static`, so it can borrow outer variables with `&mut` or capture an `Rc`. Strings come as `&str` and objects as `&Item` (borrowed for the call; `clone` it to keep it).
+- **C#**: The block is the method's last argument, of type `Action<...>` or `Func<..., R>`. Objects come as an `Item` that holds one reference, so it can be kept as is (`Dispose` it when done).
+- **Exceptions**: When the closure returns `Err` or the delegate throws, a Ruby exception is raised where the block was called. If Ruby does not rescue it, the whole call fails.
+  - Rust: the `Err`'s `class` and `message` become the Ruby exception's class name and message, and come back as the call's `Err`. Inside the closure, an `Err` from a call into the core can be returned with `?`.
+  - C#: when the call fails, the exception the delegate threw is rethrown as is (an `ArgumentException` stays an `ArgumentException`). The Ruby exception's class name is the `ClassName` for a `SpinelException`, otherwise `RuntimeError`.
+  - A panic inside a Rust closure is stopped before the C boundary and resumed after the call returns.
+- **Reentrancy**: The block can call functions of the same core (and pass blocks to them).
+- **Threads**: The block runs on the thread that made the call, also in cores that use threads. The dispatch thread asks the calling thread to run the block and waits outside the GC until it finishes.
+  - Starting another thread inside the block that calls into the core, and waiting for it, deadlocks (the outer call has not finished).
+- **Blocks cannot be stored**: The core cannot store a block as a Proc (in an instance variable, for example) and call it after the method returns (the host's closure is gone once the call ends). For things called later, use the form in [Stored Procs](#stored-procs).
 
-## 保存して後で呼ぶ Proc
+### Stored Procs
 
-コアがインスタンス変数などに保存し、メソッドから戻った後に呼ぶもの（イベントハンドラなど）は、ブロックではなく Proc 型の引数（`^(引数) -> 戻り値`）として注釈に書きます。ホストからは、クロージャ（Rust）やデリゲート（C#）として渡せます。
+Anything the core stores (in an instance variable, for example) and calls after the method returns, such as an event handler, is annotated as a Proc-typed argument (`^(args) -> return`) instead of a block. The host passes it as a closure (Rust) or a delegate (C#).
 
 ```ruby
 class Button
@@ -489,18 +600,19 @@ Bus.Emit(3);
 var btn = new Button("ok", (label, n) => Console.WriteLine($"{label} clicked {n}"));
 ```
 
-- **型**: Proc の引数と戻り値に使える型は、ブロックと同じです。Proc 型の引数は、モジュール関数・クラスメソッド・インスタンスメソッド・`new`（`initialize`）のどこにでも、いくつでも書けます。ブロックを取る Proc（`^(T) { ... } -> U`）は使えません。
-- **nil 許容**: `(^(T) -> U)?` と書くと、ホストから nil を渡せます。Rust では `Option<Box<dyn Fn(...) -> Result<...> + Send + Sync>>`（`None` に型注釈は要りません。渡すときは `Some(Box::new(|x| ...))`）、C# では `Action<...>?` / `Func<...>?` です。
-- **Rust**: 型は `Fn(<引数>) -> Result<<戻り値>> + Send + Sync + 'static` です。後でどのスレッドから呼ばれるか分からず、同時に呼ばれることもあるためです。状態を変えるなら、`Mutex` や `Atomic*` を使ってください。クロージャの中の panic は、Ruby の `RuntimeError` になります（呼び出しの後で再開する場所が無いため）。
-- **C#**: 型は `Action<...>` か `Func<..., R>` です。デリゲートが投げた例外は、Ruby の例外になります（クラス名は、`SpinelException` ならその `ClassName`、それ以外は `RuntimeError` で、メッセージは「型名: メッセージ」）。
-- **例外**: Proc を呼んだところで Ruby の例外になります。Ruby 側で rescue されなければ、そのとき実行中の呼び出し（`emit` など）が失敗します。
-- **再入**: Proc の中から、同じコアの関数を呼べます。
-- **スレッド**: ホストの呼び出しの中で呼ばれた Proc は、ブロックと同じく、呼び出したスレッドで実行されます。スレッドを使うコアの `Thread` から呼ばれた Proc は、その Thread（ホストのどのスレッドでもない OS スレッド）で実行されます。その間は GC を止めません。
-  - Proc の中からコアを呼ぶと、ふつうの呼び出しとして実行されます。ただし、その Thread の終わりを待っているホストの呼び出しがあると、デッドロックします（外側の呼び出しが終わっていないため）。
-- **寿命**: コアが Proc を手放して GC で回収されると、ホストのクロージャは drop され（Rust）、デリゲートへの参照は外れます（C#）。回収のタイミングは Spinel の GC 次第です。プロセスの終了時にまだ保存されているものは、解放しません（ホストはもう終了の処理に入っているため）。
-### Proc を返すメソッド
+- **Types**: A Proc's arguments and return value can use the same types as blocks. Proc-typed arguments can appear any number of times in module functions, class methods, instance methods and `new` (`initialize`). Procs that take a block (`^(T) { ... } -> U`) are not supported.
+- **Nilable**: Writing `(^(T) -> U)?` lets the host pass nil. In Rust it is `Option<Box<dyn Fn(...) -> Result<...> + Send + Sync>>` (`None` needs no type annotation; pass `Some(Box::new(|x| ...))`), and in C# `Action<...>?` / `Func<...>?`.
+- **Rust**: The type is `Fn(<args>) -> Result<<return>> + Send + Sync + 'static`, because it may be called later from any thread, and concurrently. Use `Mutex` or `Atomic*` to change state. A panic inside the closure becomes a Ruby `RuntimeError` (there is no place to resume it after the call).
+- **C#**: The type is `Action<...>` or `Func<..., R>`. An exception the delegate throws becomes a Ruby exception (the class name is the `ClassName` for a `SpinelException`, otherwise `RuntimeError`, with the message "type name: message").
+- **Exceptions**: A Ruby exception is raised where the Proc was called. If Ruby does not rescue it, the call running at that time (`emit`, for example) fails.
+- **Reentrancy**: The Proc can call functions of the same core.
+- **Threads**: A Proc called during a host call runs on the calling thread, like a block. A Proc called from a `Thread` of a core that uses threads runs on that Thread (an OS thread that is none of the host's threads). The GC is not stopped meanwhile.
+  - Calling into the core from inside the Proc runs as an ordinary call. But if a host call is waiting for that Thread to finish, it deadlocks (the outer call has not finished).
+- **Lifetime**: When the core lets go of the Proc and the GC collects it, the host's closure is dropped (Rust) and the reference to the delegate is removed (C#). When that happens depends on Spinel's GC. Procs still stored when the process exits are not released (the host is already shutting down).
 
-戻り値の型を Proc 型にすると（`#: (Integer) -> ^(Integer) -> Integer`）、コアが作った Proc をホストから呼べます。
+#### Methods that return Procs
+
+Make the return type a Proc type (`#: (Integer) -> ^(Integer) -> Integer`) and the host can call the Proc that the core created.
 
 ```ruby
 module Maker
@@ -511,120 +623,119 @@ end
 
 ```rust
 let add5 = maker::adder(5)?;        // crate::MakerAdderProc
-println!("{}", add5.call(10)?);     // 15。drop で手放す
+println!("{}", add5.call(10)?);     // 15; released on drop
 ```
 
 ```csharp
 using var add5 = Maker.Adder(5);    // MakerAdderProc
-Console.WriteLine(add5.Invoke(10)); // 15。Dispose で手放す
+Console.WriteLine(add5.Invoke(10)); // 15; released by Dispose
 ```
 
-- **型**: 返した Proc は、`<モジュールかクラス><メソッド名>Proc`（クラスメソッドなら `<クラス>S<メソッド名>Proc`）という型で包まれます。Rust では `call`（`&self`。`Send` / `Sync` なので別のスレッドへ送れます）、C# では `Invoke` で呼びます。Proc の引数と戻り値には、ふつうのメソッドの引数と戻り値と同じ型（配列やオブジェクトも）を使えます。`(^(T) -> U)?` なら、nil は Rust で `None`、C# で `null` になります。
-- **寿命**: ホストが手放すまで（Rust の drop、C# の Dispose か GC のファイナライザ）、コアの GC は Proc を回収しません。Proc が閉じ込めた値（インスタンスメソッドが返したなら `self`）も残ります。C# で Dispose した後に `Invoke` を呼ぶと `ObjectDisposedException` です。
-- **ホストが渡した Proc**: ホストが Proc 型の引数で渡したクロージャをコアがそのまま返すと、呼んだときにホストのクロージャが動きます。
+- **Type**: The returned Proc is wrapped in a type named `<module or class><method name>Proc` (`<class>S<method name>Proc` for class methods). Call it with `call` in Rust (`&self`; it is `Send` / `Sync`, so it can be sent to another thread) and `Invoke` in C#. The Proc's arguments and return value can use the same types as ordinary methods (arrays and objects too). With `(^(T) -> U)?`, nil is `None` in Rust and `null` in C#.
+- **Lifetime**: Until the host releases it (drop in Rust; Dispose or the GC finalizer in C#), the core's GC does not collect the Proc. Values the Proc captured (`self`, if an instance method returned it) stay alive too. Calling `Invoke` after Dispose in C# throws `ObjectDisposedException`.
+- **Procs passed by the host**: If the core returns a closure that the host passed as a Proc-typed argument, calling it runs the host's closure.
 
-## スレッドを使うコア
+### Cores that use threads
 
-コアが `Thread`、`Mutex`、`Queue` などを使うと、spinel はスレッド対応のランタイムでビルドします（`--print-build` に `-DSP_THREADS` が出ます）。spinbind はこれを自動で検出し、shim を次の方式に切り替えます。設定は要りません。
+When the core uses `Thread`, `Mutex`, `Queue` and so on, spinel builds it with the thread-aware runtime (`--print-build` shows `-DSP_THREADS`). spinbind detects this and switches the shim to the following scheme. No configuration is needed.
 
-- shim は専用のスレッド（ディスパッチスレッド）を 1 本立て、初期化もすべての呼び出しもそこで実行します。ホストのスレッドは依頼を渡して終わるのを待つだけなので、どのスレッドから呼んでも構いません。
-- 依頼を待っている間、ディスパッチスレッドは Spinel の GC から見て「外にいる」状態になります。コアの Thread が GC を起こしても、ホストの処理を待たずに進みます。
-- コアの Thread は、呼び出しから戻った後も動き続けます。トップレベルで常駐スレッドを始めても構いません。
-- 呼び出しは今までどおり 1 本ずつ実行されます。時間のかかる処理は、コアの中で Thread を起こしてすぐ返す形にするか、下の `concurrent` を使ってください（呼び出しの中で長く待つと、その間ほかの呼び出しが止まります）。
-- コアの Thread とホストからの呼び出しは、同じオブジェクトに同時にアクセスしえます。排他は Ruby の `Mutex` で行ってください。
-- 1 回の呼び出しには、スレッドを使わないコアよりもスレッドの受け渡しの分（1 µs 未満）が余分にかかります（手元の計測では 1 回あたり 0.7 µs 程度）。
+- The shim starts one dedicated thread (the dispatch thread) and runs the initialization and every call on it. Host threads only hand over the request and wait for it to finish, so calls can come from any thread.
+- While waiting for requests, the dispatch thread is "outside" from the point of view of Spinel's GC. When a core Thread triggers a GC, it proceeds without waiting for the host.
+- Core Threads keep running after the call returns. Starting a long-lived Thread at the top level is fine.
+- Calls still run one at a time. Make long-running work start a Thread in the core and return right away, or use `concurrent` below (waiting for a long time inside a call stops other calls meanwhile).
+- Core Threads and host calls can access the same object at the same time. Use Ruby's `Mutex` for mutual exclusion.
+- Each call costs the thread hand-off on top of a core without threads (less than 1 µs; about 0.7 µs per call in local measurements).
 
-- ライブラリは一度読み込むと外れません（Linux は `-z nodelete`、Windows は DLL を固定）。ディスパッチスレッドとコアの Thread を止める手段が無いためで、`dlclose` / `FreeLibrary` しても何も起きません。
-- fork した子プロセスからは呼べません（Linux）。子プロセスにはディスパッチスレッドが無いので、呼ぶと `ThreadError` が返ります。fork する前に一度も呼んでいなければ、子プロセスでも使えます。
-- プロセスが終了するときは、コアの Thread も一緒に終わります（Ruby のプログラムが終わるときと同じです）。終了の処理中にほかのスレッドから呼ぶことは避けてください。
+Building needs `lib/libspinel_rt_mt_pic.a`, which Spinel's `make runtime-pic` builds. Windows DLLs can be built too (the Windows runtime, including the threaded one, is built automatically). For notes on unloading the library, fork and process exit, see [Notes on cores that use threads](#notes-on-cores-that-use-threads).
 
-ビルドには Spinel の `make runtime-pic` で作られる `lib/libspinel_rt_mt_pic.a` が必要です。Windows 用 DLL も作れます（Windows 用のランタイムは、スレッド版も含めて自動でビルドされます）。
-
-### 呼び出しを並行に実行する（`concurrent`）
+#### Running calls concurrently (`concurrent`)
 
 ```toml
 [spinbind]
-concurrent = true   # または Thread の数の上限（2〜1024。true は 64）
+concurrent = true   # or the maximum number of Threads (2 to 1024; true means 64)
 ```
 
-ふつうは、ホストからの呼び出しは 1 本ずつに並びます。コアの中で I/O を待つ（HTTP、DB、`sleep` など）と、その間はほかのスレッドからの呼び出しも待たされます。`concurrent` を書くと、呼び出しをコアの中の Spinel の Thread の組（pool）で実行するので、別々のスレッドからの呼び出しが並行に進みます。Spinel の Thread は GVL なしで動くので、計算も複数の CPU で同時に進みます。
+Normally, host calls are queued one at a time. When the core waits for I/O (HTTP, a database, `sleep` and so on), calls from other threads wait too. With `concurrent`, calls run on a pool of Spinel Threads inside the core, so calls from different threads proceed concurrently. Spinel's Threads run without a GVL, so computation also runs on several CPUs at once.
 
-- 向いている使い方: Puma など複数のスレッドでリクエストを処理するサーバー、GUI のアプリ（裏で時間のかかる同期をしながら、UI のスレッドからコアを読む）、1 つの処理を複数のスレッドに分けてコアに投げるもの。
-- **コアは並行に呼ばれることを前提に書いてください。** 呼び出しどうしが同時に走るので、モジュールやオブジェクトの状態を書き換えるところは `Mutex` で守る必要があります（Spinel では、守らずに Array や Hash を同時に書き換えるとプロセスが落ちることがあります）。`concurrent` を書かなければ、今までどおり 1 本ずつです。
-- コアは自動でスレッドを使うコアになります（上の制約も同じです。コア自身が Thread を使う必要はありません）。
-- pool の Thread は 2 本から始まり、同時の呼び出しが増えると上限まで増えます。依頼が来なくなった Thread は 50 ms ほどで終わり、2 本に戻ります。上限を超えた呼び出しは、空くまで待ちます。
-- ブロックは、今までどおり呼び出したスレッドで動きます。ブロックの中からコアを呼んでも構いません（ほかの Thread が実行します）。保存して後で呼ぶ Proc も、呼び出しの中で呼ばれたものは呼び出したスレッドで、コアの Thread から呼ばれたものはその場で動きます。
-- 1 本のスレッドから続けて呼ぶときの 1 回の時間は、1 本ずつのときと同じくらいです（手元の計測で 1 µs 前後）。同時の呼び出しが増えた直後は、増えた Thread が減るまで少し遅くなります（数 µs）。
+- Good fits: servers that handle requests on several threads, such as Puma; GUI apps (reading from the core on the UI thread while a long sync runs in the background); work split across several threads that each call into the core.
+- **Write the core expecting to be called concurrently.** Calls run at the same time, so anything that changes module or object state must be protected by a `Mutex` (with Spinel, changing an Array or a Hash from several Threads at once without protection can crash the process). Without `concurrent`, calls run one at a time as before.
+- The core automatically becomes a core that uses threads (the same constraints apply; the core itself does not need to use Thread).
+- The pool starts with 2 Threads and grows up to the maximum as concurrent calls increase. A Thread that gets no requests for about 50 ms ends, back down to 2. Calls beyond the maximum wait until a Thread is free.
+- Blocks still run on the calling thread. They can call into the core (another Thread runs that call). Stored Procs also run on the calling thread when called during a call, and where they are when called from a core Thread.
+- Back-to-back calls from one thread take about as long as without `concurrent` (around 1 µs in local measurements). Right after concurrent calls increase, calls are slightly slower (a few µs) until the extra Threads wind down.
 
-## async で呼ぶ
+### Async calls
 
-Swift と C# には、ブロックを取らない関数・メソッドごとに async 版も生成します。中では、裏のスレッドで同期版を呼んで待ちます。GUI のアプリで、時間のかかる呼び出しで UI のスレッドを止めないために使います。
+For Swift and C#, an async version is also generated for each function and method that does not take a block. It calls the synchronous version on a background thread and waits. Use it in GUI apps to keep long calls off the UI thread.
 
 ```swift
-// Swift: 同じ名前の async throws 版（macOS 10.15 / iOS 13 以降）
+// Swift: an async throws version with the same name (macOS 10.15 / iOS 13 or later)
 let n = try await Hoge.add(a: 40, b: 2)
-async let a = Conc.work(ms: 300)       // 同時に待つ
+async let a = Conc.work(ms: 300)       // wait for both at once
 async let b = Conc.work(ms: 300)
 let (x, y) = try await (a, b)
 ```
 
 ```csharp
-// C#: Task を返す XxxAsync
+// C#: XxxAsync returning a Task
 long n = await Hoge.AddAsync(40, 2);
 long[] ws = await Task.WhenAll(Conc.WorkAsync(300), Conc.WorkAsync(300));
 ```
 
-- 呼び出しが並行に進むのは、[`concurrent`](#呼び出しを並行に実行するconcurrent) のコアだけです。そうでないコアでは、async 版でも呼び出しは 1 本ずつに並びます（UI のスレッドを止めない役には立ちます）。
-- ブロックを取るメソッドとコンストラクタ（`new`）には、async 版はありません。ブロックは呼び出したスレッドで動く約束なので、裏のスレッドで動かす async 版とは合わないためです。必要なら、裏のスレッドから同期版を呼んでください。
-- Swift: async 版は同期版と同じ名前なので、async の文脈（async 関数の中、SwiftUI の `.task` など）では async 版が選ばれ、`try await` が必要になります（付けないとコンパイルエラー）。async の文脈から同期のまま呼びたいときは、同期の関数の中から呼んでください。
-- C#: async 版の名前（`AddAsync` など）が、コアの別のメソッドの名前（`add_async` など）とぶつかるときは、その async 版は作らずに警告を出します。中は `Task.Run`（スレッドプール）です。
-- Rust には async 版を生成しません。tokio などでは `tokio::task::spawn_blocking(|| hoge_core::hoge::add(40, 2))` で包んでください（特定の async ランタイムに依存させないため）。
-- Ruby には async 版はありません。呼び出しの間は GVL を外すので、`Thread.new { ... }` で包めば並行に待てます。
+- Calls only run concurrently in a [`concurrent`](#running-calls-concurrently-concurrent) core. In other cores, async calls are still queued one at a time (they still keep the UI thread free).
+- Methods that take a block, and constructors (`new`), have no async version. Blocks are promised to run on the calling thread, which does not fit an async version that runs on a background thread. Call the synchronous version from a background thread if needed.
+- Swift: the async version has the same name as the synchronous one, so in an async context (inside an async function, SwiftUI's `.task` and so on) the async version is chosen and needs `try await` (it is a compile error without it). To call synchronously from an async context, call it from inside a synchronous function.
+- C#: when the async name (`AddAsync`, for example) collides with another method of the core (`add_async`, for example), that async version is not generated and a warning is printed. It uses `Task.Run` (the thread pool).
+- Rust gets no async versions. With tokio and the like, wrap calls in `tokio::task::spawn_blocking(|| hoge_core::hoge::add(40, 2))` (so the bindings do not depend on a particular async runtime).
+- Ruby gets no async versions. Calls release the GVL, so wrapping them in `Thread.new { ... }` waits concurrently.
+- Kotlin gets no async versions (wrap calls from coroutines in `withContext(Dispatchers.IO)` or the like).
 
-## 生成されるもの
+### Generated files
 
 ```
 bindings/
   native/
-    <lib>.h                   平坦な C ABI のヘッダ（全プラットフォーム共通）
+    <lib>.h                   the flat C ABI header (shared by all platforms)
     linux-x64/
-      lib<lib>.so             共有ライブラリ（C# など、実行時に読み込む用途）
-      lib<lib>.a              静的ライブラリ（Rust 用。ランタイム込み）
-      <lib>.libs              静的リンクするときに追加が必要なライブラリ（"-lm" など）
+      lib<lib>.so             shared library (for loading at run time, as C# does)
+      lib<lib>.a              static library (for Rust; includes the runtime)
+      <lib>.libs              extra libraries needed for static linking ("-lm" and so on)
     win-x64/
-      <lib>.dll               Windows 用 DLL
-      lib<lib>.dll.a          DLL のインポートライブラリ（mingw でリンクするとき用）
+      <lib>.dll               Windows DLL
+      lib<lib>.dll.a          the DLL's import library (for linking with mingw)
     osx-arm64/
-      lib<lib>.dylib          共有ライブラリ（install_name は @rpath/lib<lib>.dylib）
-      lib<lib>.a              静的ライブラリ（Rust / Swift 用。ランタイム込み）
+      lib<lib>.dylib          shared library (install_name is @rpath/lib<lib>.dylib)
+      lib<lib>.a              static library (for Rust / Swift; includes the runtime)
       <lib>.libs
-    ios-arm64/                iOS の実機用（iossimulator-arm64/ はシミュレーター用）
-      lib<lib>.a              静的ライブラリ（ランタイム込み。xcframework に入る）
+    ios-arm64/                for iOS devices (iossimulator-arm64/ is for the simulator)
+      lib<lib>.a              static library (includes the runtime; goes into the xcframework)
       <lib>.libs
-    android-arm64/            Android の arm64-v8a 用（android-x64/ は x86_64 用。主にエミュレーター）
-      lib<lib>.so             共有ライブラリ（ランタイム込み。アプリの jniLibs/<ABI>/ に置く）
+    android-arm64/            for Android arm64-v8a (android-x64/ is for x86_64, mainly the emulator)
+      lib<lib>.so             shared library (includes the runtime; goes in the app's jniLibs/<ABI>/)
   rust/
     Cargo.toml  build.rs  src/lib.rs
   csharp/
     <namespace>.csproj  Native.g.cs  <Module>.g.cs  <Class>.g.cs
   swift/<module>/
     Package.swift
-    Sources/C<module>/        module.modulemap と <lib>.h（C のヘッダを Swift に読み込む。Linux 用）
-    C<module>.xcframework/    macOS・iOS・iOS シミュレーター用の静的ライブラリ・ヘッダ・module map（macOS の上で生成したときだけ）
-    C<module>.libs            xcframework の静的ライブラリが必要とするシステムライブラリ
+    Sources/C<module>/        module.modulemap and <lib>.h (imports the C header into Swift; for Linux)
+    C<module>.xcframework/    static libraries, headers and module maps for macOS, iOS and the iOS Simulator (only when generated on macOS)
+    C<module>.libs            system libraries that the xcframework's static libraries need
     Sources/<module>/         Runtime.swift  <Module>.swift  <Class>.swift  Procs.swift
   ruby/
     <gem>.gemspec
-    lib/<gem>.rb              require するファイル
-    lib/<gem>/                runtime.rb（ネイティブライブラリの読み込みと ffi の宣言）  <module>.rb  <class>.rb  procs.rb
+    lib/<gem>.rb              the file to require
+    lib/<gem>/                runtime.rb (loads the native library and declares ffi functions)  <module>.rb  <class>.rb  procs.rb
   kotlin/
     src/<package>/            Runtime.kt  <Module>.kt  <Class>.kt
-    jniLibs/<ABI>/            Android 用の lib<lib>.so（arm64-v8a / x86_64。android をビルドしたときだけ）
+    jniLibs/<ABI>/            lib<lib>.so for Android (arm64-v8a / x86_64; only when android is built)
 ```
 
-中間生成物は `core/build/spinbind/` に置かれ、`spin clean` で消えます。中身は、spinel が出力した C、shim の C、Kotlin の JNI のグルーの C、オブジェクトファイル、クラス用に生成したファサード（`spinbind_facade.rb`）です。
+Intermediate files go in `core/build/spinbind/` and are removed by `spin clean`. They are the C that spinel produced, the shim's C, the C of the Kotlin JNI glue, object files, and the facade generated for classes (`spinbind_facade.rb`).
 
-### Rust
+### Using the bindings
+
+#### Rust
 
 ```toml
 # app/rust/Cargo.toml
@@ -641,35 +752,35 @@ fn main() -> Result<(), hoge_core::Error> {
     let i: Option<i64> = hoge::find_index(&[5, 7, 9], 9)?;
     let b = hoge::is_positive(-3)?;                  // Hoge.positive?
     match hoge::check(0) {
-        Err(e) => println!("{}: {}", e.class, e.message),   // Ruby の raise
+        Err(e) => println!("{}: {}", e.class, e.message),   // a Ruby raise
         Ok(_) => {}
     }
     Ok(())
 }
 ```
 
-- Ruby のモジュールごとに Rust のモジュールができます（`Hoge` は `hoge_core::hoge`）。
-- メソッド名は `foo?` が `is_foo`、`foo!` が `foo_bang` になります。Rust の予約語は `r#` を付けます。
-- 戻り値は `hoge_core::Result<T>`（`Error { class, message }`）です。
-- Windows では、どちらのターゲットでも同じ DLL を使います。ビルド時に DLL を `target/<profile>`（と `deps/`、`examples/`）へコピーするので、`cargo run` や `cargo test` でそのまま動きます。配布するときは、exe と同じ場所に `<lib>.dll` を置いてください。
+- Each Ruby module becomes a Rust module (`Hoge` is `hoge_core::hoge`).
+- `foo?` becomes `is_foo` and `foo!` becomes `foo_bang`. Rust keywords get `r#`.
+- Return values are `hoge_core::Result<T>` (`Error { class, message }`).
+- On Linux and macOS the static library is linked, so no `.so` / `.dylib` is needed at run time. The native library's location can be overridden with the environment variable `SPINBIND_<LIB>_NATIVE_DIR` (the `<rid>` directory itself).
+- On Windows, both targets use the same DLL. The build copies the DLL into `target/<profile>` (and `deps/` and `examples/`), so `cargo run` and `cargo test` work as is. When distributing, put `<lib>.dll` next to the exe.
 
-  | ビルドする場所 | ターゲット | 必要なもの |
+  | Built on | Target | Requirements |
   |---|---|---|
-  | Windows | `x86_64-pc-windows-msvc`（rustup の既定） | 追加なし（DLL を `raw-dylib` で参照する） |
-  | Linux / WSL（クロスビルド） | `x86_64-pc-windows-gnu` | mingw-w64（リンカ。同梱の `lib<lib>.dll.a` にリンクする） |
-  | Windows | `x86_64-pc-windows-gnu` | MSYS2 などの mingw-w64（リンカの `x86_64-w64-mingw32-gcc`） |
+  | Windows | `x86_64-pc-windows-msvc` (rustup's default) | Nothing extra (the DLL is referenced through `raw-dylib`) |
+  | Linux / WSL (cross-build) | `x86_64-pc-windows-gnu` | mingw-w64 (as the linker; links against the bundled `lib<lib>.dll.a`) |
+  | Windows | `x86_64-pc-windows-gnu` | mingw-w64 from MSYS2 or similar (the linker `x86_64-w64-mingw32-gcc`) |
 
-- Linux では静的ライブラリをリンクするので、実行時に `.so` は要りません。ネイティブライブラリの場所は、環境変数 `SPINBIND_<LIB>_NATIVE_DIR`（`<rid>` のディレクトリそのもの）で上書きできます。
-- nil 許容の String 配列や Hash の引数は、`Option<&dyn ...>` で受け取ります。
+- Nilable String arrays and Hash arguments are taken as `Option<&dyn ...>`.
   ```rust
-  // test/e2e/kinds_core の例
-  kinds::hsum_opt(None)?;                     // 型注釈は不要
+  // from test/e2e/kinds_core
+  kinds::hsum_opt(None)?;                     // no type annotation needed
   kinds::hsum_opt(Some(&map))?;               // HashMap / BTreeMap
   kinds::hsum_opt(Some(&[("a", 1), ("b", 2)]))?;
   kinds::count_strs(Some(&vec_of_strings))?;  // Vec<String> / [&str; N] / &[S]
   ```
 
-### C#
+#### C#
 
 ```xml
 <!-- app/csharp/HogeApp.csproj -->
@@ -689,13 +800,13 @@ try { Hoge.Check(0); }
 catch (SpinelException e) { Console.WriteLine($"{e.ClassName}: {e.RubyMessage}"); }
 ```
 
-- Ruby のモジュールごとに `public static class` ができ、メソッド名は PascalCase になります（`find_index` は `FindIndex`、`positive?` は `IsPositive`）。
-- `raise` は `SpinelException`（`ClassName`、`RubyMessage`）として投げられます。
-- null 非許容の引数に null を渡すと、`ArgumentNullException` になります。
-- ネイティブライブラリ（`<lib>.dll` / `lib<lib>.so` / `lib<lib>.dylib`）は、実行する OS と CPU のものが、参照しているアプリの出力ディレクトリへ自動でコピーされます。読み込むのは、バインディングのアセンブリと同じディレクトリからだけです（Windows で、`PATH` やカレントディレクトリに置かれた同じ名前の別の DLL を読み込まないため）。
-- 名前空間にモジュール名と同じ部分があると（`Hoge.Core` と `Hoge` など）、利用側で `Hoge.Add` が名前空間として解釈されてしまいます。spinbind はこの場合に警告を出します。
+- Each Ruby module becomes a `public static class`, with method names in PascalCase (`find_index` is `FindIndex`, `positive?` is `IsPositive`).
+- `raise` is thrown as a `SpinelException` (`ClassName`, `RubyMessage`).
+- Passing null for a non-nullable argument throws `ArgumentNullException`.
+- The native library for the running OS and CPU (`<lib>.dll` / `lib<lib>.so` / `lib<lib>.dylib`) is copied into the output directory of the referencing app automatically. It is loaded only from the directory of the bindings assembly (so that, on Windows, another DLL with the same name on `PATH` or in the current directory is never loaded).
+- If the namespace has a part with the same name as a module (`Hoge.Core` and `Hoge`, for example), `Hoge.Add` resolves to the namespace in the app. spinbind warns about this.
 
-### Swift
+#### Swift
 
 ```swift
 // app/swift/Package.swift
@@ -714,20 +825,20 @@ do { _ = try Hoge.check(n: 0) }
 catch let e as SpinelError { print("\(e.className): \(e.message)") }
 ```
 
-- Ruby のモジュールごとに `public enum` ができ、関数は `static func` です。関数名と引数ラベルは camelCase（`find_index` は `findIndex`、`positive?` は `isPositive`、`save!` は `saveBang`）で、引数ラベルは Ruby の引数名です。
-- `raise` は `SpinelError`（`className`、`message`）として投げられます。すべての関数は `throws` です。
-- クラスは Swift のクラスで、最後の参照が無くなると（`deinit`）Ruby 側で GC の対象になります。`sameObject(_:)` で同じ Ruby オブジェクトかを調べられます。Ruby の継承は Swift のクラスの継承になり、親の型で返ったものも実際のクラスのオブジェクトなので、`as?` / `is` で調べられます。クラスメソッドは `class func` です。
-- ブロックはエスケープしないクロージャ（`(Int) throws -> Void` など）です。クロージャが投げたエラーは Ruby の例外になり、呼び出しが失敗したときは元のエラーが投げ直されます。保存して後で呼ぶ Proc は `@escaping @Sendable` のクロージャ、Proc を返すメソッドは関数のように呼べる（`callAsFunction`）クラスを返します。
-- オブジェクトと、返した Proc を包むクラスは `Sendable` です（呼び出しはライブラリの中で直列化されます）。
-- ネイティブライブラリは静的リンクします。
-  - macOS と iOS: spinbind が macOS の上で `bindings/swift/<module>/C<module>.xcframework`（静的ライブラリ・ヘッダ・module map。`platforms` にあるもののうち macOS・iOS の実機・iOS シミュレーターの分）を作り、`Package.swift` はそれを `binaryTarget` として使います。`unsafeFlags` を使わないので、git の URL での依存や、Xcode のプロジェクトへの追加（File > Add Package Dependencies）でも使えます。xcframework を作るには Xcode（`xcodebuild`）が必要です。
-  - Linux（と xcframework の無い macOS）: `Package.swift` が `bindings/native/<rid>/lib<lib>.a` を `unsafeFlags` でリンクします。SwiftPM は `unsafeFlags` を使うパッケージを、パスでの依存（`.package(path:)`）からしか使わせないので、git の URL では依存できません。
-- git の URL で配るときは、`bindings/swift/<module>/`（xcframework を含む）をリポジトリの直下に置いてください（SwiftPM は `Package.swift` がリポジトリの直下にあることを求めます）。xcframework を zip にしてリリースに置く形（`url:` と `checksum:`）は対応予定です。
-- Linux（x64 / arm64）、macOS（arm64 / x64）、iOS（実機とシミュレーター。arm64）で使えます。macOS 向けは `platforms` に `"macos"`、iOS 向けは `"ios"` を足し、macOS の上で生成してください。
-- iOS は xcframework が必須です（`Package.swift` は iOS 向けのビルドでも macOS の上で評価されるため、`bindings/native` を直接リンクする方式は使えません）。`platforms` に `"ios"` があると、`Package.swift` の最小の iOS の版は 13.0 になります。使う側のアプリ（や Package.swift の `platforms`）も iOS 13.0 以上にしてください。
-- Swift のモジュール名とモジュール・クラスの名前が同じだと（既定の `Kinds` と `Kinds` モジュールなど）、利用側で `Kinds.Xxx` がモジュールを指せなくなります。spinbind はこの場合に警告を出します。
+- Each Ruby module becomes a `public enum` with `static func`s. Function names and argument labels are camelCase (`find_index` is `findIndex`, `positive?` is `isPositive`, `save!` is `saveBang`), and the argument labels are the Ruby argument names.
+- `raise` is thrown as a `SpinelError` (`className`, `message`). Every function `throws`.
+- Classes are Swift classes. When the last reference goes away (`deinit`), the object can be collected by Ruby's GC. `sameObject(_:)` tells whether two refer to the same Ruby object. Ruby inheritance becomes Swift class inheritance, and objects returned as a parent type are objects of their actual class, so `as?` / `is` work. Class methods are `class func`s.
+- Blocks are non-escaping closures (`(Int) throws -> Void` and so on). An error thrown by the closure becomes a Ruby exception, and when the call fails, the original error is rethrown. Stored Procs are `@escaping @Sendable` closures, and methods that return Procs return a class that can be called like a function (`callAsFunction`).
+- Objects and the classes that wrap returned Procs are `Sendable` (calls are serialized inside the library).
+- The native library is linked statically.
+  - macOS and iOS: on macOS, spinbind builds `bindings/swift/<module>/C<module>.xcframework` (static libraries, headers and module maps for whichever of macOS, iOS devices and the iOS Simulator are in `platforms`), and `Package.swift` uses it as a `binaryTarget`. No `unsafeFlags` are used, so the package also works as a git URL dependency and when added to an Xcode project (File > Add Package Dependencies). Building the xcframework needs Xcode (`xcodebuild`).
+  - Linux (and macOS without the xcframework): `Package.swift` links `bindings/native/<rid>/lib<lib>.a` through `unsafeFlags`. SwiftPM only allows packages with `unsafeFlags` as path dependencies (`.package(path:)`), so they cannot be used through a git URL.
+- To distribute through a git URL, put `bindings/swift/<module>/` (including the xcframework) at the root of the repository (SwiftPM requires `Package.swift` at the repository root). Distributing the xcframework as a zip in a release (`url:` and `checksum:`) is planned.
+- Works on Linux (x64 / arm64), macOS (arm64 / x64) and iOS (devices and the simulator; arm64). For macOS add `"macos"` to `platforms`, for iOS add `"ios"`, and generate on macOS.
+- iOS requires the xcframework (`Package.swift` is evaluated on macOS even when building for iOS, so linking `bindings/native` directly does not work). With `"ios"` in `platforms`, the minimum iOS version in `Package.swift` is 13.0. The app (and its Package.swift `platforms`) must target iOS 13.0 or later too.
+- If the Swift module name is the same as a module or class name (the default `Kinds` and a `Kinds` module, for example), `Kinds.Xxx` in the app cannot refer to the module. spinbind warns about this.
 
-### Ruby
+#### Ruby
 
 ```ruby
 # app/ruby/Gemfile
@@ -748,18 +859,18 @@ rescue ArgumentError => e
 end
 ```
 
-- API は元の Ruby と同じ形です。`[spinbind.ruby] module` の名前空間の下に、同じ名前のモジュールとクラスができ、メソッド名（`valid?` や `save!` も）と引数の並びもそのままです。
-- 呼び出しは [ffi gem](https://github.com/ffi/ffi) で `bindings/native/<rid>/` の共有ライブラリ（`lib<lib>.so` / `lib<lib>.dylib` / `<lib>.dll`）を呼びます。C コンパイラも Spinel も要りません。置き場所は環境変数 `SPINBIND_<LIB>_NATIVE_DIR`（rid のディレクトリ）で変えられます。gem にネイティブライブラリは入らないので、今はパスで依存して使います。
-- 呼び出しの間は GVL を外します（ffi の `blocking: true`）。ほかの Ruby のスレッドは止まりません。コアへの呼び出しそのものは、ほかの言語と同じく 1 つずつに並びます。コアの中で I/O を待つなら、[`concurrent`](#呼び出しを並行に実行するconcurrent) で並行にしてください（Puma などで複数のスレッドから呼ぶとき）。
-- Puma の cluster モードで `preload_app!` を使うときは、親プロセスでスレッドを使うコア（`concurrent` のコアも）を呼ばないでください。fork した子プロセスからは呼べなくなります（上の「スレッドを使うコア」）。
-- コアの例外は、組み込みの例外クラス（`ArgumentError`、`KeyError`、`Errno::ENOENT` など）ならそのクラスのまま投げます。コアで定義した例外クラスなど、それ以外は `<module>::SpinelError`（`class_name` に元のクラス名）になります。
-- 引数の型が違うと `TypeError`、64 ビットに入らない Integer は `RangeError` です。`bool` の引数は Ruby の真偽のとおりに扱います（`nil` は false）。String は UTF-8 にして渡し（UTF-8・US-ASCII・ASCII-8BIT の文字列はそのまま）、返った String は UTF-8 です。UTF-8 として不正なバイト列も、例外にせずにそのまま返します（`valid_encoding?` が false）。
-- クラスは Ruby のクラスで、Ruby の継承もそのままです。親の型で返ったものも実際のクラスのオブジェクトです。参照が無くなると（GC で）コア側でも GC の対象になります。同じコアのオブジェクトを指すものどうしは `==` / `eql?` / `hash` が等しくなります（包みは別のオブジェクトなので `equal?` は偽）。`new` を公開しないクラスは `new` が private です。
-- ブロックはふつうのブロックです。`break`・`next`・`throw`・例外も Ruby と同じ意味になります。ブロックを書いたメソッドから抜ける `return` だけは使えません（`LocalJumpError`）。保存して後で呼ぶ Proc の引数には、`call` に応えるもの（Proc、lambda、`Method` など）を渡せます。Proc を返すメソッドは、`call`（`[]`、`to_proc` も）で呼べるオブジェクトを返します。
-- ブロックと Proc は、C の関数の途中を `break` や例外で飛び越えないよう、別の Fiber の中で実行します。呼び出し元の Fiber ローカルな値（`Thread.current[:x]`）と Fiber の storage（`Fiber[:x]`）は、実行の前に写し、終わったら（例外で終わっても）呼び出し元に写し戻すので、ブロックからは呼び出し元の Fiber の中で動いているのと同じに見えます（写す分、値が多いほどブロック 1 回あたりの時間が少し増えます。値が 3 つと storage で 1 µs → 3 µs ほど）。コアの Thread から呼ばれた Proc は、ffi gem のコールバック用のスレッドで動きます。
-- Linux と macOS で確かめています。Windows の DLL も同じ仕組みで読めるはずですが、確かめていません。iOS は対象外です。
+- The API has the same shape as the original Ruby. Under the `[spinbind.ruby] module` namespace there are modules and classes with the same names, and method names (including `valid?` and `save!`) and argument order are unchanged.
+- Calls go through the [ffi gem](https://github.com/ffi/ffi) to the shared library in `bindings/native/<rid>/` (`lib<lib>.so` / `lib<lib>.dylib` / `<lib>.dll`). Neither a C compiler nor Spinel is needed. The location can be changed with the environment variable `SPINBIND_<LIB>_NATIVE_DIR` (the rid directory). The gem does not include the native library, so for now use it as a path dependency.
+- Calls release the GVL (ffi's `blocking: true`), so other Ruby threads keep running. Calls into the core themselves are still queued one at a time, as in the other languages. If the core waits for I/O, make it [`concurrent`](#running-calls-concurrently-concurrent) (when calling from several threads, as in Puma).
+- When using `preload_app!` in Puma's cluster mode, do not call a core that uses threads (including `concurrent` cores) in the parent process. It can no longer be called from forked children (see [Notes on cores that use threads](#notes-on-cores-that-use-threads)).
+- Core exceptions of built-in exception classes (`ArgumentError`, `KeyError`, `Errno::ENOENT` and so on) are raised as those classes. Others, such as exception classes defined in the core, become `<module>::SpinelError` (with the original class name in `class_name`).
+- Wrong argument types raise `TypeError`, and Integers that do not fit in 64 bits raise `RangeError`. `bool` arguments follow Ruby truthiness (`nil` is false). Strings are converted to UTF-8 when passed (UTF-8, US-ASCII and ASCII-8BIT strings are passed as is), and returned Strings are UTF-8. Bytes that are not valid UTF-8 are returned as is rather than raising (`valid_encoding?` is false).
+- Classes are Ruby classes, with Ruby inheritance kept as is. Objects returned as a parent type are objects of their actual class. When no references remain (after GC), the core object can be collected too. Wrappers of the same core object are `==` / `eql?` and have the same `hash` (they are different wrapper objects, so `equal?` is false). Classes that do not publish `new` have a private `new`.
+- Blocks are ordinary blocks. `break`, `next`, `throw` and exceptions mean the same as in Ruby. Only `return` out of the method that contains the block is not supported (`LocalJumpError`). Stored Proc arguments accept anything that responds to `call` (a Proc, a lambda, a `Method` and so on). Methods that return Procs return an object callable with `call` (also `[]` and `to_proc`).
+- Blocks and Procs run in a separate Fiber so that `break` and exceptions never jump over C frames. The caller Fiber's fiber-local values (`Thread.current[:x]`) and Fiber storage (`Fiber[:x]`) are copied in before running and copied back afterwards (even when it ends with an exception), so the block sees the same state as if it ran in the caller's Fiber (the copying adds a little time per block call as values grow; about 1 µs → 3 µs with three values and storage). Procs called from core Threads run on the ffi gem's callback thread.
+- Checked on Linux and macOS. The Windows DLL should load the same way but has not been checked. iOS is not supported.
 
-### Kotlin（アルファ版）
+#### Kotlin (alpha)
 
 ```kotlin
 import hogecore.Hoge
@@ -777,10 +888,10 @@ try {
 }
 ```
 
-- Ruby のモジュールは `object`、クラスは `class`、クラスメソッドは `companion object` の関数です（どれも `@JvmStatic` 付き）。メソッド名と引数名は camelCase（`valid?` は `isValid`、`save!` は `saveBang`）。Integer は `Long`、Float は `Double`、`bool` は `Boolean`、配列は `List`、Hash は `Map`、nil 許容は `T?` です。例外は `SpinelException`（`className` と `message`）で、不正な UTF-8 の文字列が返ると `EncodingError` になります。
-- 呼び出しは JNI です。spinbind が JNI のグルー（C）を生成して、ネイティブライブラリ（`lib<lib>.so` / `lib<lib>.dylib`）に一緒にリンクします。Kotlin 側は最初の呼び出しで `System.loadLibrary("<lib>")` を呼びます。グルーを入れるのは Linux・macOS・Android 向けのライブラリだけで、Windows と iOS 向けには入りません。
-- オブジェクトは、GC で回収されるときに（`java.lang.ref.Cleaner`）コア側の参照を手放します。`AutoCloseable` なので、`close()` や `use { }` で先に手放すこともできます。手放した後に使うと `IllegalStateException` です（別のスレッドで呼び出し中のオブジェクトを `close()` しないでください）。同じ Ruby オブジェクトかどうかは `sameObject` で調べます。Ruby の継承は Kotlin のクラスの継承になり、親の型で返ったものも実際のクラスのオブジェクトです（`is` / `as` が使えます）。
-- **ブロック**は、最後の引数の Kotlin のラムダ（`(Long) -> Unit` などの関数型）です。呼び出したスレッドで、呼び出しの間だけ呼ばれます。外の変数をそのまま書き換えてよく、中からコアを呼ぶこともできます（入れ子のブロックも）。ラムダが投げたものは Ruby の例外になり（`SpinelException` はそのクラス、それ以外は `RuntimeError`）、呼び出しが失敗したら元のものが投げ直されます。
+- Ruby modules become `object`s, classes become `class`es, and class methods become functions of the `companion object` (all with `@JvmStatic`). Method and argument names are camelCase (`valid?` is `isValid`, `save!` is `saveBang`). Exceptions are `SpinelException` (`className` and `message`), and a returned string that is not valid UTF-8 raises `EncodingError`.
+- Calls use JNI. spinbind generates the JNI glue (C) and links it into the native library (`lib<lib>.so` / `lib<lib>.dylib`). The Kotlin side calls `System.loadLibrary("<lib>")` on the first call. The glue goes only into the Linux, macOS and Android libraries, not the Windows and iOS ones.
+- Objects release their core reference when they are collected by the GC (`java.lang.ref.Cleaner`). They are `AutoCloseable`, so `close()` or `use { }` can release them earlier. Using one after it is released throws `IllegalStateException` (do not `close()` an object that another thread is calling). `sameObject` tells whether two refer to the same Ruby object. Ruby inheritance becomes Kotlin class inheritance, and objects returned as a parent type are objects of their actual class (`is` / `as` work).
+- **Blocks** are Kotlin lambdas as the last argument (function types such as `(Long) -> Unit`). They are called on the calling thread, only during the call. They may change outer variables directly and call into the core (with nested blocks too). Whatever the lambda throws becomes a Ruby exception (the class of a `SpinelException`, otherwise `RuntimeError`), and when the call fails, the original is rethrown.
 
   ```kotlin
   var sum = 0L
@@ -788,11 +899,10 @@ try {
   bag.countIf(2) { name, k -> name.length + k > 6 }
   ```
 
-- **保存して後で呼ぶ Proc** の引数も、Kotlin の関数型です（nil 許容なら `((Long) -> Unit)?`）。コアが保存し、後の呼び出しの中や、コアの Thread から呼ばれます。コアが Proc を手放すと、ラムダへの参照も外れます。コアの Thread（JVM のスレッドではない）から呼ばれたときは、グルーが用意する JVM のスレッド（`spinbind-jni`）で実行し、コアの Thread はその間待ちます。
-- **Proc を返すメソッド**は、`<Owner><Method>Proc` クラス（`MakerAdderProc` など）を返します。関数のように呼べ（`add5(10)`。`operator fun invoke`）、GC で回収されるか `close()` で手放します。
-- `async` 版の関数はありません（コルーチンから呼ぶときは `withContext(Dispatchers.IO)` などで包んでください）。
-- **JVM（Linux・macOS）**: `bindings/kotlin/src` をソースに加え、`java -Djava.library.path=bindings/native/<rid>` のように、ネイティブライブラリの場所を JVM に教えてください。
-- **Android**: `platforms` に `"android"` を足すと、`bindings/kotlin/jniLibs/<ABI>/lib<lib>.so` もできます。アプリのモジュールの `build.gradle.kts` で、ソースと jniLibs に加えてください。
+- **Stored Proc** arguments are Kotlin function types too (`((Long) -> Unit)?` if nilable). The core stores them and calls them during later calls or from core Threads. When the core lets go of the Proc, the reference to the lambda is removed. When called from a core Thread (not a JVM thread), the call runs on a JVM thread provided by the glue (`spinbind-jni`), and the core Thread waits meanwhile.
+- **Methods that return Procs** return an `<Owner><Method>Proc` class (`MakerAdderProc`, for example). It can be called like a function (`add5(10)`; `operator fun invoke`), and is released by the GC or by `close()`.
+- **JVM (Linux and macOS)**: add `bindings/kotlin/src` to the sources and tell the JVM where the native library is, as in `java -Djava.library.path=bindings/native/<rid>`.
+- **Android**: with `"android"` in `platforms`, `bindings/kotlin/jniLibs/<ABI>/lib<lib>.so` is generated too. Add the sources and jniLibs in the app module's `build.gradle.kts`.
 
   ```kotlin
   android {
@@ -802,102 +912,172 @@ try {
   }
   ```
 
-- 確認は、Linux の JVM と、Android のエミュレーター（API 34、x86_64。CI）の上で e2e のアプリを動かして行っています（`scripts/e2e.sh kotlin` と `android-run`）。Android のアプリ（APK）に組み込んだ形や、実機では確かめていません。
+- Checked by running the e2e apps on the Linux JVM and on an Android emulator (API 34, x86_64; in CI) (`scripts/e2e.sh kotlin` and `android-run`). Not checked inside an Android app (APK) or on real devices.
 
-### C（ほかの言語から使う場合）
+#### C (for other languages)
 
-`bindings/native/<lib>.h` の関数は、すべて次の形をしています。
+Every function in `bindings/native/<lib>.h` has this shape:
 
 ```c
-/* 戻り値: 0 = 成功、1 = 例外（spb_err に内容） */
-int32_t spb_<lib>_<module>_<method>(<引数...>, <出力...>, spb_error *spb_err);
+/* Returns 0 on success, 1 on an exception (details in spb_err) */
+int32_t spb_<lib>_<module>_<method>(<arguments...>, <outputs...>, spb_error *spb_err);
 ```
 
-- **引数**: String は `(const uint8_t *, size_t)`、配列は `(ptr, len)`、String の配列は `(ptrs, lens, len)` で渡します。Hash はキーの列と値の列、および要素数で渡します。nil 許容の引数には、末尾に `uint8_t <name>_nil` が付きます。
-- **戻り値**: 出力引数 `spb_out` に書き込まれます（Hash は `spb_out_keys` と `spb_out_vals`）。nil 許容の戻り値には `spb_out_nil` が付きます。
-- **解放**: 受け取った `spb_bytes` / `spb_list` の `ptr` は `spb_<lib>_free` で解放します。String の配列は1回で全体を解放できます。例外の内容は `spb_<lib>_error_free` で解放します。
-- **オブジェクト**: `void *` のハンドルで受け渡します（nil は `NULL`）。関数名は `spb_<lib>_<class>_new`、`spb_<lib>_<class>_<method>` で、インスタンスメソッドの第1引数はレシーバです。戻り値で受け取ったハンドルは参照を1つ持っているので、使い終わったら `spb_<lib>_release` で手放します。複製するときは `spb_<lib>_retain` で参照を増やします。オブジェクトの配列は、引数ならハンドルの配列と要素数（`void *const *`, `size_t`）で渡し、戻り値なら `spb_list`（`void *` の配列）で受け取ります。受け取った各ハンドルは 1 つずつ `spb_<lib>_release` し、配列自体は `spb_<lib>_free` で解放します。オブジェクトを値にする Hash も同じで、値はハンドルの配列になります。手放したハンドルを渡すと `ArgumentError` になります。ハンドルのクラスも確かめるので、別のクラスのハンドルを渡すと `TypeError`（`Item expected but got TodoList` など）になります。子クラスのハンドルは、親クラスの型の引数に渡せます。ハンドルの実際のクラスは `spb_<lib>_class_of`（一番近い公開クラスの番号。番号はヘッダの `spb_<lib>_class_<Cls>`）で、親子関係は `spb_<lib>_is_a(handle, cls)` で調べられます。ただし、手放した後に GC で回収されたオブジェクトのアドレスが別のオブジェクトに再利用されると、古いハンドルがその別のオブジェクトを指してしまいます。手放したハンドルは使わないでください（Rust と C# のバインディングでは、型の仕組みでこれが起きないようにしています）。
-- **スレッド**: 呼び出しはライブラリ内部で直列化されるので、どのスレッドから呼んでも構いません。初期化（コアのトップレベルの実行）は、最初の呼び出しのときに自動で行われます。
-- **スレッドを使うコア**: コアが `Thread` / `Mutex` / `Queue` などを使う場合も、ホストからの呼び方は同じです（上の「スレッドを使うコア」）。
-- **Proc（保存して後で呼ぶもの）**: Proc 型の引数は、関数ポインタ（`spb_<lib>_<module>_<method>_<name>_proc`。形はブロックの関数と同じ）、`void *<name>_ctx`、`spb_release_fn <name>_release`（`void (*)(void *ctx)`）の 3 つで渡します。コアが Proc を手放した後（GC で回収されたとき）か、呼び出しが Proc を渡す前に失敗したとき、`<name>_release(<name>_ctx)` が 1 回だけ呼ばれます。どのスレッドで呼ばれるかは決まっていません。プロセスの終了中は呼ばれません。nil 許容の Proc に nil を渡すときは、3 つとも `NULL` にします。
-- **Proc を返す関数**: 戻り値は返した Proc の番号（`int64_t`。nil なら 0）です。`spb_<lib>_<module>_<method>_proc_call(番号, <引数...>, <出力...>, spb_err)` で呼び、使い終わったら `spb_<lib>_<module>_<method>_proc_drop(番号, spb_err)` で手放します。手放した番号を呼ぶと `NoMethodError` になります。
-- **ブロック**: ブロックを取る関数は、出力の前に `spb_<lib>_<module>_<method>_block spb_blk, void *spb_blk_ctx` を取ります。ブロックの関数は `int32_t (*)(void *ctx, <引数...>, <出力>, spb_error *err)` の形で、0 を返すと成功、1 を返すと例外です。引数の型は `int64_t` / `double` / `uint8_t` / `(const uint8_t *, size_t)` / `void *`（オブジェクト。呼び出しの間だけ借りたハンドルなので、残すなら `spb_<lib>_retain` する）です。出力（ブロックの戻り値）は `int64_t *` / `double *` / `uint8_t *` / `spb_bytes *` です。文字列の戻り値と、例外の `cls` / `msg` は `spb_<lib>_alloc` で確保して書きます（shim がコピーして解放します）。例外は Ruby の例外として raise され、Ruby 側で rescue されなければ、呼び出し全体が同じクラスとメッセージの例外で失敗します。
+- **Arguments**: Strings are passed as `(const uint8_t *, size_t)`, arrays as `(ptr, len)`, and String arrays as `(ptrs, lens, len)`. Hashes are passed as a key array, a value array and the element count. Nilable arguments get an extra trailing `uint8_t <name>_nil`.
+- **Return values**: Written to the output argument `spb_out` (`spb_out_keys` and `spb_out_vals` for Hashes). Nilable return values get `spb_out_nil`.
+- **Freeing**: Free the `ptr` of a received `spb_bytes` / `spb_list` with `spb_<lib>_free`. A String array is freed with a single call. Free exception details with `spb_<lib>_error_free`.
+- **Objects**: Passed as `void *` handles (nil is `NULL`). Function names are `spb_<lib>_<class>_new` and `spb_<lib>_<class>_<method>`, and the first argument of an instance method is the receiver. A handle received as a return value holds one reference, so release it with `spb_<lib>_release` when done. To duplicate one, add a reference with `spb_<lib>_retain`. Arrays of objects are passed as a handle array and a count (`void *const *`, `size_t`) and received as an `spb_list` (an array of `void *`). Release each received handle with `spb_<lib>_release` and free the array itself with `spb_<lib>_free`. Hashes whose values are objects work the same way, with an array of handles as the values. Passing a released handle raises `ArgumentError`. Handle classes are checked too, so passing a handle of another class raises `TypeError` (`Item expected but got TodoList`, for example). Handles of child classes can be passed for arguments of the parent class's type. `spb_<lib>_class_of` gives a handle's actual class (the number of the closest published class; the numbers are `spb_<lib>_class_<Cls>` in the header), and `spb_<lib>_is_a(handle, cls)` checks ancestry. However, if a released object is collected by the GC and its address is reused for another object, an old handle points to that other object. Do not use released handles (the Rust and C# bindings prevent this through their types).
+- **Threads**: Calls are serialized inside the library, so they can come from any thread. Initialization (running the core's top level) happens automatically on the first call.
+- **Cores that use threads**: Calls look the same when the core uses `Thread` / `Mutex` / `Queue` and so on (see [Cores that use threads](#cores-that-use-threads)).
+- **Procs (stored and called later)**: A Proc-typed argument is passed as three values: a function pointer (`spb_<lib>_<module>_<method>_<name>_proc`, with the same shape as a block function), `void *<name>_ctx` and `spb_release_fn <name>_release` (`void (*)(void *ctx)`). `<name>_release(<name>_ctx)` is called exactly once, after the core lets go of the Proc (when the GC collects it) or when the call fails before handing over the Proc. Which thread calls it is not specified. It is not called while the process is exiting. To pass nil for a nilable Proc, make all three `NULL`.
+- **Functions that return Procs**: The return value is the number of the returned Proc (`int64_t`; 0 for nil). Call it with `spb_<lib>_<module>_<method>_proc_call(number, <arguments...>, <outputs...>, spb_err)` and release it with `spb_<lib>_<module>_<method>_proc_drop(number, spb_err)` when done. Calling a released number raises `NoMethodError`.
+- **Blocks**: A function that takes a block takes `spb_<lib>_<module>_<method>_block spb_blk, void *spb_blk_ctx` before the outputs. A block function has the shape `int32_t (*)(void *ctx, <arguments...>, <output>, spb_error *err)` and returns 0 on success and 1 on an exception. Argument types are `int64_t` / `double` / `uint8_t` / `(const uint8_t *, size_t)` / `void *` (an object; a handle borrowed for the call, so `spb_<lib>_retain` it to keep it). The output (the block's return value) is `int64_t *` / `double *` / `uint8_t *` / `spb_bytes *`. Allocate string return values and an exception's `cls` / `msg` with `spb_<lib>_alloc` (the shim copies and frees them). The exception is raised as a Ruby exception, and if Ruby does not rescue it, the whole call fails with an exception of the same class and message.
 
-## Windows 用 DLL について
+## Architecture
 
-`platforms = ["windows"]` を指定すると、Linux（WSL を含む）から mingw-w64 でクロスビルドします。
+spinbind wraps the C that Spinel produces for libraries in a flat C ABI that other languages can call safely, and generates the bindings for each language on top of it.
 
-- **初回のランタイムビルド**: Windows 用の Spinel ランタイム（通常版とスレッド版）を、初回だけ自動でビルドします（1 分程度）。Spinel のソースを作業ツリーに触れずに展開してビルドし（未コミットの変更も含みます）、`~/.cache/spinbind/spinel-windows/` にキャッシュします。Spinel のリビジョンが変わると作り直し、古いキャッシュは新しい順に 3 つまで残します。同時に実行した spinbind どうしでは、ビルドを 1 つずつ行います。
-- **コンパイラ**: clang と lld があれば clang を使います。Ubuntu の mingw GCC 13 はスレッドローカル変数を emutls（アクセスのたびに関数呼び出し）にするので、スレッドを使うコアの処理が clang（Windows ネイティブの TLS）より 3 倍以上遅くなります（割り当ての多いループで 1 周 約 175 ns と約 50 ns）。スレッドを使わないコアではほぼ同じです。clang を使う場合も、ヘッダやライブラリは mingw-w64 のものを使うので、mingw-w64 のパッケージは必要です。
-- **setjmp / longjmp**: Spinel の例外は setjmp / longjmp で実装されています。Windows では CRT のものもコンパイラの組み込み版も使わず、spinbind が DLL に入れる小さな実装を使います。UCRT の longjmp は .NET のように CFG（Control Flow Guard）が有効なプロセスで、mingw 製 DLL への longjmp を不正として強制終了させます。また clang 18 の組み込み版は、Windows x64 で一部の関数のフレームポインタを誤って保存します。
-- **依存 DLL**: DLL が依存するのは Windows 標準の DLL（UCRT を含む）だけです。
-- **公開シンボル**: 公開するのは `spb_<lib>_*` だけです。
+```
+core/*.rb + spin.toml [spinbind]
+   │
+   │ 1. Read the configuration (spinbind/config.rb, toml.rb)
+   ▼
+Facade (build/spinbind/spinbind_facade.rb)              ← only with classes or blocks
+   │ 2. Find the classes' public methods with spinel --ext-class, and wrap
+   │    new and instance methods in typed module functions (facade.rb)
+   ▼
+spinel -c --ext-entry ... --print-build                 → <lib>_core.c, the contract header <lib>_core.h, build inputs
+spinel --emit-types --ext-entry ...                     → method locations and inferred types (JSON)
+   │ 3. Match the contract header (C types), --emit-types (locations) and the inline RBS
+   │    right before each definition (Ruby types) into an intermediate representation (IR)
+   │    (contract.rb, emit_types.rb, rbs.rb, types.rb, ir.rb)
+   │    Name collisions are all checked before generating (name_check.rb)
+   ▼
+IR ──┬─ shim (the flat C ABI; generator/shim.rb) + the Kotlin JNI glue (generator/kotlin.rb)
+     │     │ 4. Build them with the Spinel runtime for each platform (native.rb, platform/*.rb)
+     │     ▼
+     │   bindings/native/<rid>/ (.so / .a / .dll / .dylib) and <lib>.h
+     │
+     └─ 5. The bindings for each language (generator/rust.rb, csharp.rb, swift.rb, ruby.rb, kotlin.rb)
+           → bindings/rust, csharp, swift, ruby, kotlin
+```
 
-## 制限事項
+### Components
 
-- 公開できるのは、トップレベルのモジュールの `def self.xxx` と、トップレベルのクラスだけです（`A::B.m` は spinel の `--ext-entry` が対応していません）。
-- 省略可能引数、可変長引数、キーワード引数のあるメソッドは公開できません。
-- ブロックを取る Proc（`^(T) { ... } -> U`）は、引数にも戻り値にもできません。
-- 引数を破壊的に変更するメソッドは、spinel がコンパイルを拒否します（値はコピーで渡るので、変更しても呼び出し側には届きません）。
-- C を同梱する spin パッケージ（`[package] sources`）に依存するコアは、ビルドできません（パッケージ名とファイル名を出して止まります）。spin はパッケージの C を実行ファイル向けにしかコンパイルしないので、共有ライブラリ用の位置独立コード（`-fPIC`）や Windows 向けのオブジェクトが無いためです。C を同梱しないパッケージに替えるか、その C のライブラリ（SDL など）はホスト（Rust / C#）から直接使ってください。Spinel に同梱のパッケージ（json など）は、Linux 向けなら使えます（`make runtime-pic` が位置独立版を作ります）。
-- macOS 向けのネイティブライブラリは、macOS の上でしかビルドできません（Linux からのクロスビルドはしません）。確認は GitHub Actions の macos-latest（Apple Silicon）だけで行っていて、Intel Mac では確かめていません。
-- iOS と Android 向けはアルファ版です（次の「モバイル向け（アルファ版）」）。
-- iOS 向けは静的ライブラリだけで、対象の言語は Swift と C です（Rust と C# の iOS 向けは生成しません）。シミュレーター用は Apple Silicon の Mac の上のもの（arm64）だけで、Intel Mac の上のシミュレーター（x86_64）は対象外です。Xcode でシミュレーターを選んで実行する（Debug）ぶんには問題ありませんが、x86_64 も含めてビルドする指定（`xcodebuild -destination 'generic/platform=iOS Simulator'` や、シミュレーター向けの Release のビルド）ではリンクに失敗します。その場合はアプリのビルド設定で `EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64` にしてください。確認は GitHub Actions の iOS シミュレーターで行っていて、実機ではリンクまでしか確かめていません。iOS のアプリはサンドボックスの中で動くので、コアの中で別のプロセスを起こすもの（`system`、バッククォート、`fork` など）は失敗します。
+| Component | Role |
+|---|---|
+| Facade | `spinel --ext-entry` can only publish a module's `def self.xxx`. To publish a class's `new` and instance methods, and methods that take blocks, spinbind generates Ruby that wraps them in typed module functions and uses it as spinel's entry |
+| Contract header and IR | The C types in the contract header that spinel produces (declarations such as `sp_int sp_Hoge_s_add(sp_int lv_a, sp_int lv_b);`) are matched against the Ruby types in the inline RBS. Mismatches and unsupported types are errors naming the method. Neither the contract header nor `--emit-types` tells whether a value is nilable, so the inline RBS is authoritative. Every generator looks only at the IR |
+| shim | Exposes only C primitive types, pointers and lengths to the host. Spinel runtime types (`sp_String` and so on), the GC and exceptions (setjmp / longjmp) are all handled inside the shim |
+| Language generators | Wrap the shim's C ABI in APIs that follow each language's conventions (Rust's `Result`, C#'s exceptions and `IDisposable`, Swift's `throws`, Ruby's original shape, Kotlin's `AutoCloseable`). Rust, C#, Swift and Ruby call the shim directly through their FFI (Rust's `extern "C"`, C#'s P/Invoke, a Swift C module, Ruby's ffi gem). Only Kotlin links JNI glue (C) generated by spinbind into the native library |
+| Platforms | OS differences such as file extensions, link flags and control of exported symbols are kept in `spinbind/platform/*.rb` |
 
-## モバイル向け（アルファ版）
+### How it works at run time
 
-iOS と Android 向けは、ビルドと一部の確認だけを行っている段階です。生成するものや使い方は、今後変わることがあります。
+- **Serialized calls**: The shim runs calls one at a time under a global mutex (with `concurrent`, on a pool of Spinel Threads), so the host can call from any thread.
+- **Initialization**: The core's top level runs once, on the first call. If it raises, every later call returns that exception.
+- **Passing values**: Arguments are built into Spinel values inside the shim and registered as GC roots during the call. Return values are copied from the GC heap into `malloc`ed memory (the host frees them with `spb_<lib>_free`). Objects are passed as reference-counted handles and kept as GC roots while the host holds them.
+- **Exceptions**: A Spinel raise is stopped inside the shim and turned into an `spb_error` (class name and message). Each language's bindings turn that into the language's exception or error value.
+- **Cores that use threads**: The dispatch thread runs every call, and host threads never touch Spinel (see [Cores that use threads](#cores-that-use-threads)).
+- **Exported symbols**: Native libraries export only `spb_<lib>_*` (plus JNI's `Java_*` in Kotlin shared libraries). The Spinel runtime's symbols are hidden inside the library.
 
-| | 作るもの | 使える言語 | 確認していること |
+### Cross-building the runtime
+
+For platforms other than Linux, spinbind rebuilds Spinel's runtime from the Spinel source (cross-building with mingw-w64 for Windows, Xcode's clang for iOS and the NDK's clang for Android; for macOS it rebuilds with `-fno-common`).
+
+- The Spinel source is built from a snapshot that includes uncommitted changes in the working tree (`git stash create`), extracted into a work directory. The working tree is never touched.
+- The result is cached in `~/.cache/spinbind/spinel-<kind>/` (first time only; about a minute for Windows). It is rebuilt when the Spinel revision changes, and the three newest caches are kept.
+- spinbind processes running at the same time take a lock and build one at a time.
+- On Windows, Spinel's exceptions (implemented with setjmp / longjmp) use neither the CRT's version nor the compiler's built-ins, but a small implementation that spinbind puts into the DLL. The UCRT's longjmp kills processes that have CFG (Control Flow Guard) enabled, such as .NET, when it longjmps into a mingw-built DLL, treating it as invalid. And clang 18's built-in saves the frame pointer of some functions incorrectly on Windows x64.
+
+## Caveats
+
+### Limitations
+
+- Only top-level modules' `def self.xxx` and top-level classes can be published (`A::B.m` is not supported by spinel's `--ext-entry`).
+- Methods with optional, variable-length or keyword arguments cannot be published.
+- Procs that take a block (`^(T) { ... } -> U`) can be neither arguments nor return values.
+- spinel refuses to compile methods that destructively modify their arguments (values are passed as copies, so changes would never reach the caller).
+- Cores that depend on a spin package bundling C (`[package] sources`) cannot be built (spinbind stops, naming the package and file). spin compiles a package's C only for executables, so there is no position-independent code (`-fPIC`) for shared libraries and no objects for Windows. Switch to a package without C, or use that C library (SDL and so on) directly from the host (Rust / C#). Packages bundled with Spinel (json and so on) work for Linux (`make runtime-pic` builds position-independent versions).
+- Native libraries for macOS can only be built on macOS (no cross-building from Linux).
+- Native libraries for Windows can only be built on Linux (including WSL).
+
+### Notes on cores that use threads
+
+- Once loaded, the library is never unloaded (`-z nodelete` on Linux; the DLL is pinned on Windows). There is no way to stop the dispatch thread and core Threads, so `dlclose` / `FreeLibrary` do nothing.
+- Forked child processes cannot call it (Linux). The child has no dispatch thread, so calls return `ThreadError`. If it was never called before the fork, the child can use it.
+- When the process exits, core Threads end with it (as when a Ruby program ends). Avoid calling from other threads while the process is exiting.
+
+### Mobile (alpha)
+
+iOS and Android are at the stage where only building and some checks are done. What is generated and how it is used may change.
+
+| | Produces | Languages | What is checked |
 |---|---|---|---|
-| iOS | 実機用とシミュレーター用の静的ライブラリ（arm64） | Swift、C | GitHub Actions の iOS シミュレーターで C と Swift のアプリを動かす。実機はリンクまで |
-| Android | arm64-v8a 用と x86_64 用の共有ライブラリ（Kotlin の JNI のグルー入り） | Kotlin（アルファ版）、C | GitHub Actions の Android エミュレーター（API 34、x86_64）で C と Kotlin のアプリを動かす（Kotlin は APK にせず `app_process` で）。arm64-v8a はリンクまで。実機では確かめていません |
+| iOS | Static libraries for devices and the simulator (arm64) | Swift, C | The C and Swift apps run on GitHub Actions' iOS Simulator. Devices: linking only |
+| Android | Shared libraries for arm64-v8a and x86_64 (with the Kotlin JNI glue) | Kotlin (alpha), C | The C and Kotlin apps run on GitHub Actions' Android emulator (API 34, x86_64; Kotlin through `app_process`, not as an APK). arm64-v8a: linking only. Not checked on real devices |
 
-Android 向けの補足:
+iOS notes:
 
-- **最小の API レベルは 34（Android 14）** です。Spinel のランタイムが、それより前の Android の libc（bionic）に無い関数（`__freadahead` など）を使うためです。
-- 共有ライブラリは、16 KB のページサイズの端末でも読み込めるようにリンクします（Google Play の要件）。
-- `String#crypt` は使えません（bionic に `crypt` がありません）。使うとリンクに失敗します。
-- iOS と同じく、Spinel 同梱のパッケージの C（json など）を使うコアはビルドできません。
-- Android のアプリもサンドボックスの中で動くので、コアの中で別のプロセスを起こすものは失敗することがあります。
+- Static libraries only, for Swift and C (Rust and C# are not generated for iOS).
+- The simulator build covers only simulators on Apple Silicon Macs (arm64), not simulators on Intel Macs (x86_64). Running on a simulator selected in Xcode (Debug) works, but builds that include x86_64 (`xcodebuild -destination 'generic/platform=iOS Simulator'`, or Release builds for the simulator) fail to link. In that case, set `EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64` in the app's build settings.
+- iOS apps run in a sandbox, so anything in the core that starts another process (`system`, backticks, `fork` and so on) fails.
 
-## 開発
+Android notes:
+
+- **The minimum API level is 34 (Android 14).** Spinel's runtime uses functions (`__freadahead` and others) that earlier Android libc (bionic) lacks.
+- Shared libraries are linked so that they load on devices with a 16 KB page size (a Google Play requirement).
+- `String#crypt` is not available (bionic has no `crypt`). Using it fails to link.
+- As with iOS, cores that use the C of a package bundled with Spinel (json and so on) cannot be built.
+- Android apps run in a sandbox too, so anything in the core that starts another process may fail.
+
+## Developer guide
 
 ```sh
-# ユニットテスト（spin test。期待出力は test/*.rb.expected）
+# Unit tests (spin test; expected output in test/*.rb.expected)
 spin test
 
-# 結合テスト: examples/core と test/e2e/*_core から生成し、
-# C（.so / .a / dlopen / Windows DLL）・Rust・C#・Swift・Ruby・Kotlin のアプリで期待出力と比較する
+# End-to-end tests: generate from examples/core and test/e2e/*_core and compare the output of
+# the C (.so / .a / dlopen / Windows DLL), Rust, C#, Swift, Ruby and Kotlin apps with the expected output
 SPINEL_PATH=~/src/github.com/waka/spinel scripts/e2e.sh
 
-# 段階を指定して、その段階だけを流す（gen 以外は生成済みのバインディングを使う）
+# Run only the given stages (all but gen use bindings that were already generated)
 scripts/e2e.sh gen swift
 
-# Windows 側で手動確認するために、C# のアプリと DLL をコピーする
+# Copy the C# apps and DLLs to Windows for manual checks
 scripts/export-windows-check.sh /mnt/c/Users/<name>/spinbind-check
 ```
 
-`scripts/e2e.sh` は、段階を指定しなければ全部を流します。`gen`（全部のコアの生成。spinbind を 1 回だけビルドして、各コアのディレクトリで動かす）と `c` を順に実行し、残りの `rust` / `rust-win`（Windows の cargo）/ `rust-xgnu`（Linux から Windows 向けのクロスビルド）/ `csharp` / `swift` / `ruby` / `kotlin` / `android`（Kotlin を生成するコアを Android 向けに `build/android/` へ生成して、NDK でリンクする）を並列に走らせます。`android-run`（`android` の生成物を、adb でつないだ端末の上で動かす）は、指定したときだけ流します。CI（`.github/workflows/ci.yml`）は、`gen` のジョブの生成物を、言語ごとのジョブ（`c` / `rust` / `csharp` / `swift` / `ruby` / `kotlin`）で並列に確かめます。`android` は Spinel のソースが要るので、`gen` のジョブの中で行います。その生成物を、`android` のジョブが Android のエミュレーター（API 34、x86_64）の上で動かします（`android-run`）。
+With no stages, `scripts/e2e.sh` runs everything: `gen` (generate every core; builds spinbind once and runs it in each core's directory) and `c` in order, then the rest in parallel: `rust` / `rust-win` (cargo on Windows) / `rust-xgnu` (cross-building for Windows from Linux) / `csharp` / `swift` / `ruby` / `kotlin` / `android` (generates the cores that produce Kotlin for Android into `build/android/` and links them with the NDK). `android-run` (runs the `android` output on a device connected through adb) runs only when given.
 
-`scripts/e2e.sh` の Windows と C# の確認は、それぞれの環境があるときだけ実行されます。Windows で動かす Rust / C# のアプリの一覧は `scripts/apps.sh` にあり、`e2e.sh` と `export-windows-check.sh` の両方がこれを使います。
+Each stage of `scripts/e2e.sh` runs only when its environment is available. The list of Rust / C# apps run on Windows is in `scripts/apps.sh`, which both `e2e.sh` and `export-windows-check.sh` use.
 
-- **Windows DLL**: mingw-w64 と WSL 相互運用が必要です。
-- **C#**: .NET 10 SDK が必要です。WSL に無ければ、Windows 側の `dotnet.exe` を使います。
-- **macOS**: `scripts/e2e-macos.sh` が同じことを macOS で確かめます（C の静的ライブラリ / dylib / dlopen、Rust、Swift、C#。iOS は C と Swift のアプリを iOS シミュレーターで動かし、実機用はリンクまで）。CI の `.github/workflows/macos.yml` で実行しています。
-- **Ruby**: `ruby` があれば実行します。ffi gem が無ければ `~/.cache/spinbind/ruby-gems` に入れて使います（手元の Ruby の環境は変えません）。
-- **Kotlin**: 生成に JDK（`JAVA_HOME` か PATH の `javac`）が必要です。`kotlinc`（PATH か環境変数 `KOTLINC`）と `java` があれば、Linux の JVM でアプリを動かして確かめます。
-- **Android**: `ANDROID_NDK_HOME` か `ANDROID_NDK_ROOT` があれば、Kotlin を生成するコアを Android 向けに生成し、C のアプリを両方の ABI でリンクして、公開シンボル・16 KB のアラインメント・jniLibs を確かめます（`android`）。`android-run` は、adb でつないだ端末（エミュレーターでも可）に C のアプリと、Kotlin のアプリ（kotlinc で jar にし、D8 で dex にしたもの）を送り、`app_process` で動かして期待出力と比べます。adb・kotlinc・java と、D8 の入った `r8.jar`（環境変数 `R8_JAR`。Google の Maven の `com.android.tools:r8`）が必要です。
-- **Swift**: `swift` が PATH にあるか、swiftly で `~/.local/share/swiftly` に入れてあれば、Linux で `swift run` して確かめます。
+- **Windows DLL**: needs mingw-w64 and WSL interop.
+- **C#**: needs the .NET 10 SDK. If WSL has none, Windows' `dotnet.exe` is used.
+- **macOS**: `scripts/e2e-macos.sh` checks the same things on macOS (the C static library / dylib / dlopen, Rust, Swift, C#; for iOS, the C and Swift apps run on the iOS Simulator and device builds are linked).
+- **Ruby**: runs when `ruby` is available. If the ffi gem is missing, it is installed into `~/.cache/spinbind/ruby-gems` (the local Ruby environment is left alone).
+- **Kotlin**: generating needs a JDK (`JAVA_HOME` or `javac` on PATH). With `kotlinc` (on PATH or in the `KOTLINC` environment variable) and `java`, the apps run on the Linux JVM.
+- **Android**: with `ANDROID_NDK_HOME` or `ANDROID_NDK_ROOT`, the cores that produce Kotlin are generated for Android, the C apps are linked for both ABIs, and the exported symbols, 16 KB alignment and jniLibs are checked (`android`). `android-run` pushes the C apps and the Kotlin apps (built into a jar with kotlinc and dexed with D8) to a device connected through adb (an emulator works too), runs them with `app_process` and compares the output. It needs adb, kotlinc, java, and an `r8.jar` containing D8 (the `R8_JAR` environment variable; `com.android.tools:r8` from Google's Maven).
+- **Swift**: when `swift` is on PATH, or installed with swiftly in `~/.local/share/swiftly`, the apps run with `swift run` on Linux.
 
-| ディレクトリ | 内容 |
+### CI
+
+- `.github/workflows/ci.yml` (Linux): the `gen` job builds Spinel and generates every core, and per-language jobs (`c` / `rust` / `csharp` / `swift` / `ruby` / `kotlin`) check that output in parallel. `android` needs the Spinel source, so it runs inside the `gen` job, and the `android` job runs its output on an Android emulator (API 34, x86_64) (`android-run`).
+- `.github/workflows/macos.yml` (macOS): runs `scripts/e2e-macos.sh`.
+- The Spinel version is pinned by `SPINEL_COMMIT` in both workflows. Run the e2e tests locally before bumping it.
+
+### Directory layout
+
+| Directory | Contents |
 |---|---|
-| `spinbind/` | 本体（設定、解析、shim / Rust / C# の生成、ネイティブビルド） |
-| `test/` | ユニットテスト |
-| `test/e2e/` | 結合テスト用のコアとアプリ（`*_kotlin` は Kotlin のアプリ。`kinds_*`: 全種類の型、`objs_*`: クラスとオブジェクト、`thr_*`: スレッドを使うコア、`inh_*`: 継承、`blk_*` / `blkt_*`: ブロック、`cb_*` / `cbt_*`: 保存して後で呼ぶ Proc） |
-| `examples/` | 使用例（コア、生成物、C / Rust / C# / Swift / Ruby / Kotlin のアプリ。上の「使用例」） |
-| `scripts/` | 結合テストと補助スクリプト |
+| `spinbind/` | The tool itself (configuration, analysis, facade, IR, native builds) |
+| `spinbind/generator/` | Generators (shim, Rust, C#, Swift, Ruby, Kotlin) |
+| `spinbind/platform/` | Per-platform build rules (Linux, Windows, macOS, iOS, Android, cross-building the runtime) |
+| `test/` | Unit tests |
+| `test/e2e/` | Cores and apps for the end-to-end tests (`*_kotlin` are Kotlin apps; `kinds_*`: every type, `objs_*`: classes and objects, `thr_*`: cores that use threads, `inh_*`: inheritance, `blk_*` / `blkt_*`: blocks, `cb_*` / `cbt_*`: stored Procs, `conc_*`: `concurrent`) |
+| `examples/` | Examples (the core, the generated files, and C / Rust / C# / Swift / Ruby / Kotlin apps; see [Examples](#examples)) |
+| `scripts/` | End-to-end tests and helper scripts |
 
-## ライセンス
+## License
 
-MIT（[LICENSE](LICENSE)）
+MIT ([LICENSE](LICENSE))

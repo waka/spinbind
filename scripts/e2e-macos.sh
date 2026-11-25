@@ -311,7 +311,7 @@ fi
 
 # Xcode のビルドシステムで、iOS（実機・シミュレーター）向けにビルドできること（Xcode のプロジェクトから使うときと同じ経路）。
 # シミュレーターは起動したものを指定する（Xcode でシミュレーターを選んで実行するときと同じく、この Mac の CPU（arm64）向けだけをビルドする）。
-# generic/platform=iOS Simulator は x86_64 も作ろうとするが、シミュレーター用のライブラリは arm64 だけなのでリンクできない（README の制限事項）
+# generic/platform=iOS Simulator は x86_64 も作ろうとするが、シミュレーター用のライブラリは arm64 だけなのでリンクできない（README の「モバイル向け（アルファ版）」）
 if command -v xcodebuild > /dev/null 2>&1; then
   for dest in "platform=iOS Simulator,id=$UDID" "generic/platform=iOS"; do
     if (cd examples/app/swift && xcodebuild build -scheme HogeApp -destination "$dest" -derivedDataPath "$TMP/dd_ios" -quiet \

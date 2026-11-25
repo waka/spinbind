@@ -61,7 +61,7 @@ module Spinbind
           "git -C " + Util.shq(src) + " archive " + Util.shq(commit) + " > " + Util.shq(tmp + ".tar"),
           "tar -x -C " + Util.shq(tmp) + " -f " + Util.shq(tmp + ".tar") + " && rm -f " + Util.shq(tmp + ".tar"),
         ]
-        # name はサブディレクトリを含んでよい（netinet/tcp_fsm.h など）
+        # name はサブディレクトリを含んでよい（dir/name.h など）
         files.each do |name, body|
           f = File.join(@scratch, name.gsub("/", "__"))
           File.write(f, body)

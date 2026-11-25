@@ -40,7 +40,7 @@ your-project/
 | 用途 | 必要なもの |
 |---|---|
 | 必須 | Spinel（`spinel` と `spin`）、C コンパイラ（`cc`）、`objcopy` / `ar`（binutils） |
-| 必須 | Spinel の版: `spinel 2026.10.25+7269`（コミット [a74a14fa2](https://github.com/matz/spinel/commit/a74a14fa24c37570f75d90002f44e88b65fc9aab)。#12379 の取り込み）以降。CI は `2026.10.25+7371`（コミット [0f6b64241](https://github.com/matz/spinel/commit/0f6b64241dc028c4da88f4aef6dffe67a7740d9e)）で確認しています（`.github/workflows/ci.yml` の `SPINEL_COMMIT`）。それより前の Spinel は確認していません |
+| 必須 | Spinel の版: `spinel 2026.10.25+7675`（コミット [ff8ee97e2](https://github.com/matz/spinel/commit/ff8ee97e214f33fc1f5b9d6226f18e6c15aa6893)。#12504 の取り込み）以降。CI は `2026.10.25+7754`（コミット [b535b42d1](https://github.com/matz/spinel/commit/b535b42d139a6dc9edfe9b9c10e08fb2149fe481)）で確認しています（`.github/workflows/ci.yml` の `SPINEL_COMMIT`）。それより前の Spinel は確認していません |
 | 必須 | Spinel の PIC 版ランタイム（Spinel のソースで `make runtime-pic`）。Spinel を更新したら `make && make runtime-pic` をやり直してください（ランタイムのヘッダより古い `spinel` やランタイムがあると、spinbind が警告を出します） |
 | Windows 用 DLL | mingw-w64（`sudo apt install --no-install-recommends gcc-mingw-w64-x86-64-posix`）、`make`、`flock`（util-linux）、Spinel のソース（git リポジトリ）。clang と lld（`sudo apt install clang lld`）もあれば、それでビルドします（おすすめ。後述） |
 | macOS 用のライブラリ | macOS と Xcode のコマンドラインツール（`cc`、`ld`、`ar`）、`make`、Spinel のソース（git リポジトリ）。Spinel も macOS の上でビルドしておく。spinbind は macOS 用のランタイムを、静的ライブラリからランタイムのシンボルを隠せるよう `-fno-common` を付けて Spinel のソースからビルドし直し、キャッシュします（初回のみ） |
@@ -435,7 +435,6 @@ long n = bag.CountIf(2, (name, k) => name.Length + k > 6);
 - **スレッド**: ブロックは、呼び出したスレッドで実行されます。スレッドを使うコアでも同じです。ディスパッチスレッドは、ブロックの実行を呼び出したスレッドに依頼し、終わるのを GC の外で待ちます。
   - ブロックの中で別のスレッドを起こしてコアを呼ばせ、それが終わるのを待つと、デッドロックします（外側の呼び出しが終わっていないため）。
 - **ブロックを保存しない**: コアがブロックを Proc としてインスタンス変数などに保存し、メソッドから戻った後に呼ぶことはできません（ホストのクロージャは、呼び出しが終わると無くなります）。保存して後で呼ぶものは、次の「保存して後で呼ぶ Proc」の書き方にします。
-- **Spinel の版**: ブロックの型を書いた inline RBS は、Spinel の [#12351](https://github.com/matz/spinel/pull/12351) 以降で使えます（コミット 530fc983f。それより前の Spinel は、ブロックの型を含む注釈を丸ごと無視します）。
 
 ## 保存して後で呼ぶ Proc
 
@@ -523,8 +522,6 @@ Console.WriteLine(add5.Invoke(10)); // 15。Dispose で手放す
 - **型**: 返した Proc は、`<モジュールかクラス><メソッド名>Proc`（クラスメソッドなら `<クラス>S<メソッド名>Proc`）という型で包まれます。Rust では `call`（`&self`。`Send` / `Sync` なので別のスレッドへ送れます）、C# では `Invoke` で呼びます。Proc の引数と戻り値には、ふつうのメソッドの引数と戻り値と同じ型（配列やオブジェクトも）を使えます。`(^(T) -> U)?` なら、nil は Rust で `None`、C# で `null` になります。
 - **寿命**: ホストが手放すまで（Rust の drop、C# の Dispose か GC のファイナライザ）、コアの GC は Proc を回収しません。Proc が閉じ込めた値（インスタンスメソッドが返したなら `self`）も残ります。C# で Dispose した後に `Invoke` を呼ぶと `ObjectDisposedException` です。
 - **ホストが渡した Proc**: ホストが Proc 型の引数で渡したクロージャをコアがそのまま返すと、呼んだときにホストのクロージャが動きます。
-
-- **Spinel の版**: Proc 型を書いた inline RBS は、Spinel の [#12379](https://github.com/matz/spinel/pull/12379)（コミット a74a14fa2）以降で使えます（それより前の Spinel は、Proc 型を含む注釈を丸ごと無視して警告を出します。ファサードを通すので、警告が出るだけで動作は変わりません）。
 
 ## スレッドを使うコア
 

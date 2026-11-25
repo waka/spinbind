@@ -1,6 +1,6 @@
 # spinbind
 
-English | [日本語](README_ja.md)
+English | [日本語](README_ja.md) | [Changelog](CHANGELOG.md)
 
 spinbind generates bindings that let Rust, C#, Swift, Ruby and Kotlin call logic written with [Spinel](https://github.com/matz/spinel) (an AOT compiler for Ruby).
 

@@ -1,6 +1,6 @@
 # spinbind
 
-[English](README.md) | 日本語
+[English](README.md) | 日本語 | [変更履歴（英語）](CHANGELOG.md)
 
 [Spinel](https://github.com/matz/spinel)（Ruby の AOT コンパイラ）で書いたロジックを、Rust / C# / Swift / Ruby / Kotlin から呼べるようにするバインディング生成ツールです。
 
